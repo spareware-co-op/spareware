@@ -132,6 +132,20 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .room-tag .room-name { font-weight: 650; fill: var(--ink); }
 .dw .room-tag .room-state { fill: var(--danger); }
 
+/* A site (job 14.16): each tile's ground edge and contours as the server filled them, under
+   everything, picked by its ground, so what stands on it is drawn over it and picked first; a
+   major contour thicker and labelled with its elevation; selected, its cell's points with theirs. */
+.dw .site-hit { fill: transparent; stroke: transparent; stroke-width: 10px; vector-effect: non-scaling-stroke; pointer-events: all; cursor: pointer; }
+.dw .site-outline { fill: none; stroke: var(--ink-2); stroke-width: 1.5px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .site-outline.sel { stroke: var(--app-strong); stroke-width: 2px; }
+.dw .site-contour { fill: none; stroke: var(--ink-3); stroke-width: .6px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .site-contour.major { stroke: var(--ink-2); stroke-width: 1.2px; }
+.dw .site-contour-label, .dw .site-point-elevation, .dw .site-words, .dw .site-pick-elevation { pointer-events: none; fill: var(--ink-2); }
+.dw .site-words { fill: var(--danger); }
+.dw .site-point { fill: var(--page); stroke: var(--ink-2); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .site-point.sel { stroke: var(--app-strong); }
+.dw .site-sketch { pointer-events: none; }
+
 /* Dimensions: the open view's own are picked by a band along the offset line, arc or leader; the text is never picked. */
 .dw .dim.own { cursor: pointer; }
 .dw .dim-hit { fill: none; stroke: transparent; stroke-width: 10px; vector-effect: non-scaling-stroke; }
@@ -193,6 +207,10 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .snap-guide { stroke: var(--app-strong); stroke-width: 1px; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
 .stack-snaps fieldset { margin: 8px 0; }
 .stack-snaps label { display: block; margin: 2px 0; }
+/* Zoom in region (ZR, core/nav2d.js): the view shows a crosshair over everything in it, whatever
+   pointer its own parts show, while the box to zoom to is chosen; the box is drawn over the view. */
+.nav2d-region, .nav2d-region * { cursor: crosshair !important; }
+.nav2d-box { position: fixed; z-index: 50; pointer-events: none; border: 1px solid var(--info); background: var(--info-tint); opacity: .5; }
 
 /* More than one chosen in the plan (core/selection.js): each marked, and the box being drawn, solid
    for a window (what lies wholly inside), dashed for a crossing (what it touches). */

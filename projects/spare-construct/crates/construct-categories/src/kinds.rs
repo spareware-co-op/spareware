@@ -11,7 +11,7 @@ use crate::{
     AREAS, CEILINGS, COLUMNS, CURTAIN_WALLS, CategoryError, CategoryId, DETAIL_COMPONENTS,
     DETAIL_LINES, DIMENSIONS, DOORS, FILLED_REGIONS, FLOORS, GENERIC_MODELS, GRIDS, LEVELS,
     MASKING_REGIONS, OPENINGS, RAILINGS, REFERENCE_PLANES, ROOFS, ROOMS, SCHEDULES, SHEETS,
-    SPOT_DIMENSIONS, STAIRS, TEXT_NOTES, VIEWPORTS, VIEWS, WALLS,
+    SPOT_DIMENSIONS, STAIRS, TEXT_NOTES, TOPOGRAPHY, VIEWPORTS, VIEWS, WALLS,
 };
 
 /// Every element kind that exists, with its category, sorted by kind name.
@@ -55,6 +55,9 @@ const KINDS: &[(&str, CategoryId)] = &[
     ("room.line", ROOMS),
     ("schedule", SCHEDULES),
     ("sheet", SHEETS),
+    // A site's tile, its ground in one cell of its grid (job 14.16); the site's own record and
+    // its cells' points have no shape.
+    ("site.tile", TOPOGRAPHY),
     // Spot elevations and spot coordinates, and the survey point they read from (job 14.12).
     ("spot.coordinate", SPOT_DIMENSIONS),
     ("spot.elevation", SPOT_DIMENSIONS),

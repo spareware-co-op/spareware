@@ -2,7 +2,7 @@
 
 import { late } from './late.js';
 import { entries } from './registry.js';
-import { C, api, fileUrl, levelIdOf, levelOf, modelUrl, say } from './state.js';
+import { C, api, fileUrl, inThisPlan, levelOf, modelUrl, say } from './state.js';
 import { showPackage } from './open.js';
 import { letGo, send, watchSince } from './channel.js';
 import { hasShape, refreshSide } from './parameters.js';
@@ -111,9 +111,11 @@ async function shapeFor(model, record, into, fill) {
 
 /** Whether a recipe reads records: an argument that is an object, such as `{"wall":"type"}`. */
 // A placed family reads the document's record of its family: the server hands back the recipe with
-// the family's text in it, which is how a family no library holds is built here.
+// the family's text in it, which is how a family no library holds is built here. A site's tile
+// reads its site's record and the points of the cells round it: the server hands back its ground.
 const readsRecords = (recipe) =>
   (recipe?.op === 'family.instance' && recipe?.owner === 'construct') ||
+  (recipe?.op === 'site.tile' && recipe?.owner === 'construct') ||
   Object.values(recipe?.args || {}).some((arg) => arg !== null && typeof arg === 'object' && !Array.isArray(arg));
 
 /** The server's filling of `record`'s recipe in `model`: `{head, recipe}` or `{head, failed}`; null when it reads nothing. */
@@ -586,15 +588,32 @@ function compareCheckpoint(entry) {
  * (door D-101 was not drawn on a page that had been to Level 2 and back, issue #1436). The same holds
  * for an answer for a model the page has closed: it holds nothing of the model that is open now.
  */
+/** The view's box `[x0, y0, x1, y1]` in millimetres: what the page loads the plan's pieces for. */
+function viewBox4() {
+  const [x, y, w, h] = VB[S.view];
+  return [x, y, x + w, y + h];
+}
+
+/** Whether a kind of element says the piece `id` cannot be in the view (register.elements, `near`). */
+const outOfView = (id) => entries('elements').some((entry) => entry.near?.(id, viewBox4()) === false);
+
 async function loadPieces(model = C.model?.id, into = C.elements) {
   if (!model) return;
   const level = levelOf();
   C.level = level;
   // Whether this ask is still the page's: the level and the model (or the linked model's map) it was made for.
   const wanted = () => C.level === level && (into === C.elements ? C.model?.id === model : C.linked.get(model) === into);
-  const [x, y, w, h] = VB[S.view];
-  const area = `level=${encodeURIComponent(level)}&x0=${x}&y0=${y}&x1=${x + w}&y1=${y + h}`;
+  const [x0, y0, x1, y1] = viewBox4();
+  const area = `level=${encodeURIComponent(level)}&x0=${x0}&y0=${y0}&x1=${x1}&y1=${y1}`;
   const seen = await api(`${modelUrl(model)}/area?${area}`);
+  // A kind every plan holds (register.elements, `everyPlan`: a site's tile) stands on no level, so it
+  // is listed by its kind, but for the pieces that cannot be in the view (`near`); what came after
+  // the older of the two listings is asked for again.
+  for (const kind of new Set(entries('elements').map((entry) => entry.everyPlan).filter(Boolean))) {
+    const listed = await api(`${modelUrl(model)}/kind/${encodeURIComponent(kind)}`);
+    for (const [id, hash] of Object.entries(listed.pieces)) if (!outOfView(id)) seen.pieces[id] = hash;
+    seen.through = Math.min(seen.through, listed.through);
+  }
   if (!wanted()) return;
   // Regeneration can be behind the log, so ask for what came after what this shows.
   if (seen.through < C.head) watchSince(model, seen.through);
@@ -657,7 +676,7 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
   // A hosted element is built as its wall seats it once the wall is here (`seatFamilies`): a
   // placed family turned to stand in it, anything in a wall at an angle with its seat.
   const unseated = into === C.elements && (late.isFamily(record) || hostIdOf(record) !== null);
-  if (levelIdOf(record) === levelOf()) {
+  if (inThisPlan(record)) {
     const piece = { el: readElement(record), ...answer, hash, seq, fill, ...(unseated ? { stale: true } : {}) };
     into.set(id, piece);
     // An entry applied while this load was on its way asked again for what this piece is filled
@@ -733,5 +752,5 @@ export {
   ARC, LAYERED, STEPS_PER_MM, alongOn, applying, arcOf, around, buildHostAgain, buildOn, builderFor,
   compareCheckpoint, cutsIn, fillAgain, followTheLevel, fromStored, hostIdOf, hostOf, lineOf,
   loadClaims, loadGeometry, loadLinks, loadPiece, loadPieces, nearestMm, noteChange, onArc, outlineOf,
-  overtaken, partsOf, placementOf, refill, seatAtAngle, shapeFor, steps, storedMm,
+  outOfView, overtaken, partsOf, placementOf, refill, seatAtAngle, shapeFor, steps, storedMm,
 };

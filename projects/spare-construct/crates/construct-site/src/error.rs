@@ -1,0 +1,154 @@
+//! Why a site, its points or its stored text were refused: every refusal a value the caller can
+//! read, and words a person can act on ([`SiteError`]'s `Display`), which construct-api hands back
+//! beside the tool that asked.
+
+use std::fmt;
+
+/// Why a site was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SiteError {
+    /// Stored text or a recipe that is not in its one spelling; the words say what is wrong.
+    Malformed(String),
+    /// A record that is not a site's.
+    NotASite(String),
+    /// Two points stand at one place in plan.
+    PointsMeet {
+        /// The place, as [`crate::points::place`] writes it.
+        at: String,
+    },
+    /// A point lies beyond the grid's reach in plan.
+    PointFar {
+        /// The place, as [`crate::points::place`] writes it.
+        at: String,
+    },
+    /// A point's elevation is beyond [`crate::ELEVATION_LIMIT`] above or below the project's zero.
+    ElevationFar {
+        /// The point's place, as [`crate::points::place`] writes it.
+        at: String,
+    },
+    /// No point of the site stands at a place a command names.
+    NoPoint {
+        /// The place, as [`crate::points::place`] writes it.
+        at: String,
+    },
+    /// Fewer than three points: no ground.
+    TooFew {
+        /// How many there are.
+        count: usize,
+    },
+    /// Every point lies on one line, so they enclose no ground.
+    OnOneLine,
+    /// A cell would hold more than [`crate::MOST_IN_CELL`] points.
+    CellFull {
+        /// The cell's least corner, as [`crate::points::place`] writes it.
+        at: String,
+    },
+    /// The site's outline would reach more than [`crate::MOST_TILES`] cells.
+    TooManyTiles {
+        /// How many it would reach.
+        count: u64,
+    },
+    /// A cell size below [`crate::LEAST_CELL`] or above [`crate::MOST_CELL`].
+    CellSize,
+    /// A site's ID longer than [`crate::MOST_SITE_ID`] characters.
+    IdLong,
+    /// A thickness that is not above zero, or more than [`crate::MOST_THICKNESS`].
+    Thickness,
+    /// A contour interval below [`crate::LEAST_INTERVAL`] or above [`crate::MOST_INTERVAL`].
+    Interval,
+    /// A major contour count of zero or more than [`crate::MOST_MAJOR`].
+    MajorEvery,
+    /// The interval would draw more than [`crate::MOST_CONTOURS`] contour elevations over the
+    /// site's rise.
+    TooManyContours {
+        /// How many elevations it would draw.
+        count: u64,
+    },
+    /// The site's lowest point less its thickness is beyond the elevation limit.
+    TooDeep,
+    /// A tile asked of a cell the site's outline does not reach into.
+    NoGround,
+    /// The triangulation library refused the points, or a tile could not be cut: neither
+    /// happens for records a command wrote; kept so a refusal is a value, never a crash.
+    Triangulation(String),
+}
+
+impl fmt::Display for SiteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Malformed(why) => write!(f, "the site's stored form does not read: {why}"),
+            Self::NotASite(what) => write!(f, "{what}, not a site"),
+            Self::PointsMeet { at } => write!(f, "two points stand at {at}"),
+            Self::PointFar { at } => write!(f, "the point at {at} is too far from the origin"),
+            Self::ElevationFar { at } => write!(
+                f,
+                "the point at {at} is more than {} above or below the project's zero",
+                crate::ELEVATION_LIMIT
+            ),
+            Self::NoPoint { at } => write!(f, "the site has no point at {at}"),
+            Self::TooFew { count } => write!(
+                f,
+                "a site needs at least three points, and this one has {count}"
+            ),
+            Self::OnOneLine => write!(
+                f,
+                "the points all lie on one line, so they enclose no ground: add a point off it"
+            ),
+            Self::CellFull { at } => write!(
+                f,
+                "the cell from {at} would hold more than {} points: make the site with smaller \
+                 cells",
+                crate::MOST_IN_CELL
+            ),
+            Self::TooManyTiles { count } => write!(
+                f,
+                "the site's outline reaches {count} cells, and the most is {}: make the site with \
+                 larger cells",
+                crate::MOST_TILES
+            ),
+            Self::CellSize => write!(
+                f,
+                "a site's cells are from {} to {} across",
+                crate::LEAST_CELL,
+                crate::MOST_CELL
+            ),
+            Self::IdLong => write!(
+                f,
+                "a site's ID is at most {} characters",
+                crate::MOST_SITE_ID
+            ),
+            Self::Thickness => write!(
+                f,
+                "a site's thickness is above zero and at most {}",
+                crate::MOST_THICKNESS
+            ),
+            Self::Interval => write!(
+                f,
+                "a contour interval is from {} to {}",
+                crate::LEAST_INTERVAL,
+                crate::MOST_INTERVAL
+            ),
+            Self::MajorEvery => write!(
+                f,
+                "every major contour is one of 1 to {} contours",
+                crate::MOST_MAJOR
+            ),
+            Self::TooManyContours { count } => write!(
+                f,
+                "that interval draws {count} contours over the site's rise, and the most is {}: \
+                 choose a wider interval",
+                crate::MOST_CONTOURS
+            ),
+            Self::TooDeep => write!(
+                f,
+                "the site's bottom, its thickness under its lowest point, is more than {} below \
+                 the project's zero",
+                crate::ELEVATION_LIMIT
+            ),
+            Self::NoGround => write!(f, "the site's ground does not reach into that cell"),
+            Self::Triangulation(why) => write!(f, "the points could not be joined up: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for SiteError {}

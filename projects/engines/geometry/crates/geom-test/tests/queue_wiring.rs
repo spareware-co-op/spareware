@@ -28,7 +28,8 @@
 //!   way, with no environment hash and no key of their own, on one runner; exactly its one job
 //!   saves it and the others only restore it; and no other cache uses a shared key.
 //! - `an_in_run_hand_over_is_kept_a_day_and_read_in_its_run`: each of [`HAND_OVERS`] (`kernel.yml`'s
-//!   wasm archive, goldens' runner and macOS x86-64 archive, `kernel-quality.yml`'s Miri plan) is uploaded by exactly its job under exactly
+//!   wasm archive, goldens' runner and macOS x86-64 archive, the archive of solidcore's goldens
+//!   crate's tests, `kernel-quality.yml`'s Miri plan) is uploaded by exactly its job under exactly
 //!   its name, kept one day, and downloaded under that name by exactly its jobs of the same run;
 //!   no other upload of either workflow is kept one day, and none other uses a hand-over's name.
 //!   `kernel-dev.yml`'s hand-over is held so by
@@ -134,10 +135,11 @@ struct HandOver {
 
 /// Every in-run hand-over: `kernel.yml`'s wasm build archive for its suite's parts, its
 /// goldens' runner for each system's `test` parts and the archive of each macOS x86-64 suite part
-/// built on macOS arm64 for its run, `kernel-quality.yml`'s Miri plan (filtersets, crates and
-/// cargo-nextest) for its Miri jobs, and `kernel-dev.yml`'s macOS x86-64 archives and tools built
-/// on macOS arm64 for its Intel job.
-const HAND_OVERS: [HandOver; 5] = [
+/// built on macOS arm64 for its run, the archive of solidcore's goldens crate's tests for its
+/// parts, `kernel-quality.yml`'s Miri plan (filtersets, crates and cargo-nextest) for its Miri
+/// jobs, and `kernel-dev.yml`'s macOS x86-64 archives and tools built on macOS arm64 for its Intel
+/// job.
+const HAND_OVERS: [HandOver; 6] = [
     HandOver {
         workflow: "kernel.yml",
         job: "wasm-build",
@@ -158,6 +160,13 @@ const HAND_OVERS: [HandOver; 5] = [
         name: CROSS_ARCHIVE,
         readers: &["suite-cross"],
         read_as: CROSS_ARCHIVE,
+    },
+    HandOver {
+        workflow: "kernel.yml",
+        job: "solidcore-goldens-build",
+        name: "solidcore-goldens",
+        readers: &["solidcore-goldens"],
+        read_as: "solidcore-goldens",
     },
     HandOver {
         workflow: "kernel-quality.yml",
@@ -2018,9 +2027,9 @@ fn each_event_runs_the_jobs_the_last_job_expects() {
     }
 
     // An arm naming a push and a run by hand together is read as both, and asks the same.
-    let full = "lint scope linux guard solidcore solidcore-wasm golden-runner test suite \
-                suite-cross-build suite-cross suite-cross-doc wasm wasm-build wasm-suite big-endian \
-                large-models";
+    let full = "lint scope linux guard solidcore solidcore-wasm solidcore-goldens-build \
+                solidcore-goldens golden-runner test suite suite-cross-build suite-cross \
+                suite-cross-doc wasm wasm-build wasm-suite big-endian large-models";
     let both = kernel.replacen(
         "              *) must=",
         &format!(

@@ -2,7 +2,7 @@
 
 import { late } from './late.js';
 import { entries } from './registry.js';
-import { C, api, fileUrl, levelIdOf, levelOf, say } from './state.js';
+import { C, api, fileUrl, inThisPlan, say } from './state.js';
 import { builderFor, fromStored, loadClaims, loadLinks, loadPieces } from './shapes.js';
 import { send } from './channel.js';
 import { readElement } from './placement.js';
@@ -119,7 +119,7 @@ const packaged = (piece) => ({ el: readElement(piece.element), ...fromStored(pie
 
 function showPackage(file) {
   for (const piece of file.elements) {
-    if (levelIdOf(piece.element) === levelOf()) C.elements.set(piece.element.id, packaged(piece));
+    if (inThisPlan(piece.element)) C.elements.set(piece.element.id, packaged(piece));
   }
 }
 
