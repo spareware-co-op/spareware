@@ -1077,6 +1077,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "construct-snap"
+version = "0.0.0"
+dependencies = [
+ "construct-dimensions",
+ "construct-grids",
+ "construct-params",
+ "num-bigint",
+ "num-integer",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "construct-solver"
 version = "0.0.0"
 dependencies = [
