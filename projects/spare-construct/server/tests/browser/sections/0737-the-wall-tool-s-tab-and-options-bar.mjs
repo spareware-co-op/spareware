@@ -131,6 +131,8 @@ check(
   (await anna.locator('#pv-side .typesel select[data-key="wall-type"]').count()) === 1 && (await anna.locator('#pv-side [data-act="stackwalledittype"]').count()) === 1,
   'the palette starts with the type selector, and Edit type beside it',
 );
+// The pointer off the ribbon, so no tooltip covers the options bar in the picture.
+await anna.mouse.move(5, 5);
 await shot(anna, 'anna-wall-tool-tab');
 check((await anna.evaluate(() => window.spare.ribbonUnbacked())).length === 0, 'with the wall tool up, every entry of its tab runs something real');
 
