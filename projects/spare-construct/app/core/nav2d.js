@@ -437,6 +437,12 @@ const onRegionView = (event) => {
   return Boolean(host && event.target instanceof Node && host.contains(event.target) && viewOn(host) === region.view);
 };
 
+/** Whether ZR is choosing a box and this press is on its view: the press is ZR's, a corner of the box,
+ *  and no tool's. core/plan.js asks this before it hands a press to the tool in use (register.tools,
+ *  `press`), since both hear presses on the window first and the one listening first is the one that
+ *  was added first. */
+const regionHolds = (event) => Boolean(region && event.button === 0 && onRegionView(event));
+
 /** ZR's presses, heard on the window before anything else on the page hears them: before the tools
  *  that listen on the document in its capture phase and stop the press there (a sketch tool's corner,
  *  a section mark picked), so they pick, place, open and move nothing. Only presses on the view ZR is
@@ -445,7 +451,7 @@ function watchForRegion() {
   window.addEventListener(
     'pointerdown',
     (event) => {
-      if (!region || event.button !== 0 || !onRegionView(event)) {
+      if (!regionHolds(event)) {
         swallowClick = false;
         return;
       }
@@ -707,5 +713,5 @@ for (const shortcut of [
 
 export {
   FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf,
-  movedFrom, panBy, placeForBox, placeOnArrival, pointIn, refit, samePlace, takeOverNavigation, wheelIntent, zoomAbout, zoomWords,
+  movedFrom, panBy, placeForBox, placeOnArrival, pointIn, refit, regionHolds, samePlace, takeOverNavigation, wheelIntent, zoomAbout, zoomWords,
 };

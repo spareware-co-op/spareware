@@ -501,7 +501,9 @@ const nvSecLines = await anna.evaluate(() =>
   ]),
 );
 check(
-  nvSecLines.every(([effect, width]) => effect === 'non-scaling-stroke' && width > 0 && width < 10),
+  // Only the kernel engine's server draws a section's picture; on it there are lines to judge.
+  (process.env.STACK_GEOMETRY !== 'kernel' || nvSecLines.length > 0) &&
+    nvSecLines.every(([effect, width]) => effect === 'non-scaling-stroke' && width > 0 && width < 10),
   `the section's ${nvSecLines.length} drawn lines keep their width on screen however near it is zoomed (non-scaling, a few pixels wide)`,
 );
 
