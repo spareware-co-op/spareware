@@ -14522,12 +14522,13 @@ await anna.locator('#qat [aria-label="Undo"]').click();
 await wsLive('Redo');
 await ribbonSays(anna, 'on Workshop’s tabs with a change to redo');
 await anna.locator('#qat [aria-label="Redo"]').click();
-await anna.waitForFunction(() => window.spare.workshop.state().redo === false);
+// Workshop's own state is its frame's (WSF); window.spare.workshop is the model's link to it.
+await anna.waitForFunction(() => WSF()?.state().redo === false);
 await wsPress('Drawing', 'Part drawing');
 await wsLive('Save as SVG');
 await ribbonSays(anna, 'on Workshop’s drawing');
 await wsPress('Part', 'Fit');
-await anna.waitForFunction(() => window.spare.workshop.state().mode === 'part');
+await anna.waitForFunction(() => WSF()?.state().mode === 'part');
 const ribbonGreyed = alwaysDisabled(ribbonSeen);
 check(ribbonGreyed.length === 0, `no entry is greyed out in all ${ribbonSeen.length} states the page was taken through (${ribbonGreyed.join('; ')})`);
 await anna.click('#b-disc');
