@@ -175,9 +175,15 @@ function fillAgain(model, into, seq, which = readsOwnRecords, first = null) {
     for (const [id, piece] of picked) refill(model, into, id, piece);
     return;
   }
-  // Until asked, each is kept out of the checkpoint compare, as an ask does (`refill`). A piece a
-  // load has replaced meanwhile came with its filling from after this entry: it is not asked again.
-  for (const [, piece] of picked) piece.stale = true;
+  // Until asked, each is kept out of the checkpoint compare and counted as asked, as an ask does
+  // (`refill`): an ask still out for an earlier entry then asks again when it comes back, rather
+  // than settle with a filling from before this one (Anna's undo of a ceiling delete was compared
+  // so, and differed). A piece a load has replaced meanwhile came with its filling from after this
+  // entry: it is not asked again.
+  for (const [, piece] of picked) {
+    piece.stale = true;
+    piece.asked = (piece.asked || 0) + 1;
+  }
   first.then(() => {
     for (const [id, piece] of picked) if (into.get(id) === piece) refill(model, into, id, piece);
   });
