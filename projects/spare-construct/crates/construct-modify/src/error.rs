@@ -202,7 +202,8 @@ impl fmt::Display for ModifyError {
             ),
             Self::NotParallel => write!(
                 f,
-                "The line to align is not parallel to the reference: align lines that run the                  same way."
+                "The line to align is not parallel to the reference: align lines that run the \
+                 same way."
             ),
             Self::AlreadyThere => {
                 write!(f, "That line is on the reference already: nothing moves.")

@@ -16,6 +16,11 @@
 //! Why written here: the project's rule is no floating point in what is stored, and the rounding
 //! is the grid's own; num-bigint (MIT OR Apache-2.0) holds the numbers.
 
+#![allow(
+    clippy::arithmetic_side_effects,
+    reason = "whole numbers of any size cannot overflow, and every divisor here is above zero"
+)]
+
 use crate::ModifyError;
 use crate::exact::Steps;
 use num_bigint::BigInt;
@@ -145,7 +150,7 @@ pub fn offset(line: Line, distance: i64, toward: Steps) -> Result<Steps, ModifyE
         return Err(ModifyError::OnTheLine);
     }
     // To the left of the line's direction, (-dy, dx), when `toward` is on its left; else the right.
-    let size = if side.is_positive() {
+    let signed = if side.is_positive() {
         BigInt::from(distance)
     } else {
         -BigInt::from(distance)
@@ -153,8 +158,8 @@ pub fn offset(line: Line, distance: i64, toward: Steps) -> Result<Steps, ModifyE
     let length = square(&d);
     let [dx, dy] = d;
     steps([
-        nearest_over_root(&(-&size * dy), &length),
-        nearest_over_root(&(size * dx), &length),
+        nearest_over_root(&(-&signed * dy), &length),
+        nearest_over_root(&(signed * dx), &length),
     ])
 }
 
