@@ -13,7 +13,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { read, stateNames, TEST, WORKFLOW } from './select.mjs';
+import { read, stateNames, testText, WORKFLOW } from './select.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
 
@@ -119,7 +119,7 @@ export function cli(argv, deps = {}) {
     if (argv.includes('--keep')) {
       const folder = arg('--states');
       if (!folder) throw new Error('usage: node states.mjs --keep --states <folder> --started <file> [--state <name>]');
-      const names = deps.names ?? stateNames(read(fs.readFileSync(path.join(root, TEST), 'utf8')).sections);
+      const names = deps.names ?? stateNames(read(testText()).sections);
       const { kept, left } = keepStates({ folder, names, state: arg('--state') || null, started: arg('--started') });
       for (const name of left) print(`left out: ${name}`);
       print(`${kept.length} of ${names.length} states kept`);

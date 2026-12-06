@@ -4,7 +4,7 @@
 // it is about, buttons that wait while their request is out, turning an account off only once it is
 // confirmed, and the change of one's own password. No browser needed; the routes these screens ask
 // are the server's tests (tests/administration.rs, tests/local_accounts.rs), and the screens in use
-// are the last section of two_browsers.mjs.
+// are the section sections/0740-an-office-run-from-the-page.mjs of the two-browser test.
 //
 //   node check_office_screens.mjs   (run by the workflow construct-server.yml, job page-checks)
 import assert from 'node:assert/strict';
