@@ -147,9 +147,12 @@ check(
 await wtClicks([[4000, 1000], [4000, 3000]]);
 const wtChain = await wtNew(wtKnown, 2, 'the chain');
 const wtLinked = wtChain.some((a) => wtChain.some((b) => a !== b && JSON.stringify(a.args.start) === JSON.stringify(b.args.end)));
+check(wtLinked, `with Chain ticked, the second wall starts where the first ends (${JSON.stringify(wtChain.map((w) => [w.args.start, w.args.end]))})`);
+// A wall's own location line is in its props as the parameter's stored choice, which names the key.
+const wtOnFace = wtChain.map((w) => Object.values(w.props).filter((v) => String(v).includes('finish-face') || String(v).includes('centre')));
 check(
-  wtLinked && wtChain.every((w) => Object.values(w.props).includes('exterior-finish-face')),
-  'with Chain ticked, the second wall starts where the first ends, both on the exterior finish face',
+  wtOnFace.every((found) => found.some((v) => String(v).includes('exterior-finish-face'))),
+  `both are on the exterior finish face, the location line chosen on the options bar (${JSON.stringify(wtOnFace)})`,
 );
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => S.tool === 'select');
