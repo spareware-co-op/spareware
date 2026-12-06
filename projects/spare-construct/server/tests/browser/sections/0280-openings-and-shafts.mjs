@@ -82,6 +82,21 @@ await shot(ben, 'ben-opening');
 
 // A floor of Anna's, above the building, drawn from the floor tool as in the floors section, with an
 // opening in it from the floor opening tool: two corners inside the floor.
+// The floor, its opening and the shaft are measured exactly (9.00, 8.50 and 7.86 m²), and a free
+// click lands where the pointer is: each corner is clicked on a crossing of grid lines the server
+// puts through them, a snap of its own, as an architect would; the grid lines go once the shaft is made.
+const opXs = [500, 1000, 2000, 3500, 4300, 5500];
+const opYs = [-2200, -2000, -1900, -1500, -1100, -400];
+const opGrids = [
+  ...opXs.map((x, i) => [`G-opx${i}`, `OPX${i}`, [x, -2600], [x, 0]]),
+  ...opYs.map((y, i) => [`G-opy${i}`, `OPY${i}`, [0, y], [6000, y]]),
+];
+const opGridShown = (grids) => grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`));
+await anna.evaluate((grids) => {
+  for (const [grid, name, [x0, y0], [x1, y1]] of grids) window.spare.edit('grid.create', { grid, name, x0: `${x0} mm`, y0: `${y0} mm`, x1: `${x1} mm`, y1: `${y1} mm` });
+}, opGrids);
+for (const page of [anna, ben]) await page.waitForFunction(opGridShown, opGrids);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
 const opFloorTypeField = '#pv-side select[data-key="floor-type"]';
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 await anna.waitForSelector(`${opFloorTypeField} option[value="floor-concrete-150-screed-50"]`, { state: 'attached' });
@@ -89,6 +104,7 @@ await anna.locator(opFloorTypeField).selectOption({ label: 'Concrete 150, 50 scr
 const opClicks = async (page, corners) => {
   for (const [x, y] of corners) {
     const at = await onPlan(page, x, y);
+    await page.mouse.move(at.x, at.y, { steps: 3 });
     await page.mouse.click(at.x, at.y);
   }
 };
@@ -141,6 +157,10 @@ const opShaftOf = () => [...window.spare.elements.values()].find((p) => p.el.kin
 await anna.waitForFunction(opShaftOf);
 const opShaft = await anna.evaluate(opShaftOf);
 await ben.keyboard.press('Escape');
+await anna.evaluate((grids) => {
+  for (const [grid] of grids) window.spare.edit('grid.delete', { grid });
+}, opGrids);
+for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => !document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), opGrids);
 const opShaftRecord = await anna.evaluate((id) => window.spare.elements.get(id).el, opShaft);
 check(
   opShaftRecord.recipe.op === 'shaft' &&
