@@ -483,7 +483,7 @@ Changes sync one operation at a time instead of through a central file, so there
 - Ordering: one server deciding the order is simpler and safer than pure peer-to-peer merging for a model with constraints and regeneration. Free text (notes, comments) can use a text CRDT; Automerge, Yrs and Loro are Rust and MIT-licensed.
 - After sync, each client replays the operations and gets an identical result, because the kernel is deterministic. Only operations travel between users, never geometry.
 - Permissions: per project, per discipline and per element category.
-- One step for many: a command on a selection is one entry of the log, so one undo takes it all back. Deleting a selection runs each element's own kind's delete command on the entry's one transaction, all or nothing ([note CON-A3-F3-P2](notes/CON-A3-F3-P2-select-many.md)).
+- One step for many: a command on a selection is one entry of the log, so one undo takes it all back. Deleting a selection runs each element's own kind's delete command on the entry's one transaction, all or nothing. The page's selection is `app/core/selection.js`: what can be chosen is the core's elements and each mark a tool registers (`register.picks`), and what Tab offers as a chain each kind's tool registers (`register.chains`), so it names no kind ([note CON-A3-F3-P2](notes/CON-A3-F3-P2-select-many.md)).
 - Storage: the operation log is folded into chunk snapshots now and then; old operations stay for history.
 
 **Discuss**
