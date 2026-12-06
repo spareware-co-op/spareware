@@ -5,7 +5,7 @@ import { C, say } from '../../core/state.js';
 import { WORDS, letGo } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { loadManage, manageField, openManage, renderManage } from '../../core/dialogs.js';
-import { canEdit, capital, manage, newId, plural, problem } from '../../core/problems.js';
+import { canEdit, capital, manage, newId, problem } from '../../core/problems.js';
 
 // --- The model's profiles (Manage, Profiles) ---
 // A profile is the cross-section a swept member is made from: a curtain wall's mullions today
@@ -18,9 +18,10 @@ import { canEdit, capital, manage, newId, plural, problem } from '../../core/pro
 // one size changed), `profile.rename` and `profile.delete`. The page names no kind and no size: a
 // kind's word, its name as a person reads it and its sizes are read from the server's list, so a
 // kind added there is listed, made and changed here with nothing written here. It checks nothing
-// either: a refusal is the server's words in the profile's own section. A kind with a size that is
-// not a length (a person's own outline, its corners) is listed and renamed and deleted here, and
-// drawn by its own part of this tool.
+// either: a refusal is the server's words in the profile's own section. A size that is not a length
+// (the corners of a person's own outline) is shown, drafted and sent by the tool that draws it,
+// which adds itself to `sizeEditors` (profile-outline.js); a kind with a size no tool draws is
+// listed, renamed, copied and deleted here, and not made, nor another profile changed to it.
 //
 // Each profile also shows what is made from it, as the server lists it, before it is changed or
 // taken out; one in use is taken out only with another profile in its place, which every member
@@ -85,6 +86,16 @@ function drawing(rings) {
   return `<svg viewBox="${cu - half} ${-cv - half} ${2 * half} ${2 * half}" role="img" aria-label="Its outline"><path d="${path}"/></svg>`;
 }
 
+/**
+ * How a size that is not a length is shown and drafted, by what it holds (`corners`): each added by
+ * the tool that draws it. `shown(m, profile, size, off)` is its part of a listed profile of its
+ * kind, under the profile's fields; `drafted(m, key, size, off, start)` its part of a profile to be
+ * made, the new profile form's (`key` '') or a listed profile's changed to its kind (`kind:<ID>`,
+ * started from `start(profile)`, what that profile is now); `typed(m, key)` what is sent for it; and
+ * `made(m, key)` is told once that profile is made or changed, to start afresh.
+ */
+const sizeEditors = new Map();
+
 /** What a profile is, in a line: its kind, whether it is for a corner, and its box. */
 function summary(m, profile) {
   const corner = profile.corner ? ', for a corner' : '';
@@ -121,24 +132,35 @@ function sizesHtml(m, profile, off) {
   let html = '<table class="props">';
   html += prow('Kind', `<select class="inp" data-chg="stackprofilekindof" data-profile="${id}" data-key="profile-kind:${id}" aria-label="${label}: its kind"${off}>${options.join('')}</select>`);
   if (picked !== own) {
-    // Another kind, drafted: its sizes, each of a name the profile has carried over.
+    // Another kind, drafted: its sizes, each of a name the profile has carried over; a size a tool
+    // draws starts from what the profile is now.
+    let drawn = '';
     for (const size of picked.sizes) {
+      if (size.holds !== 'length') {
+        const editor = sizeEditors.get(size.holds);
+        drawn += editor.drafted(m, `kind:${profile.id}`, size, off, editor.start(profile));
+        continue;
+      }
       const carried = typeof profile.shape[size.name] === 'string' ? profile.shape[size.name] : '';
       html += prow(esc(words(size.name)), `<input class="inp" data-draft data-enter="stackprofilerekind" data-profile="${id}" data-key="profile-rekind-size:${id}:${esc(size.name)}" value="${esc(carried)}" placeholder="50 mm" aria-label="${label}: ${esc(size.name)}, as ${esc(oneOf(picked.name))}"${off}>`);
     }
-    html += '</table>';
+    html += `</table>${drawn}`;
     html += `<div class="stack-line" data-profile-rekind><button class="btn pri sm" data-act="stackprofilerekind" data-profile="${id}" data-key="profile-rekind:${id}"${off}>Change it to ${esc(oneOf(picked.name))}</button>`;
     html += `<button class="btn sm" data-act="stackprofilekeepkind" data-a="${id}" data-key="profile-keepkind:${id}">Keep it ${esc(oneOf(own?.name ?? profile.shape.shape))}</button></div>`;
     return html;
   }
+  let drawn = '';
   for (const size of own?.sizes ?? []) {
     const held = profile.shape[size.name];
-    const field = size.holds === 'length'
-      ? `<input class="inp" data-chg="stackprofilesize" data-profile="${id}" data-a="${esc(size.name)}" data-key="profile-size:${id}:${esc(size.name)}" value="${esc(held)}" aria-label="${label}: ${esc(size.name)}"${off}>`
-      : `<span data-profile-corners>${plural(held.length, 'corner')}</span>`;
-    html += prow(esc(words(size.name)), field);
+    if (size.holds === 'length') {
+      html += prow(esc(words(size.name)), `<input class="inp" data-chg="stackprofilesize" data-profile="${id}" data-a="${esc(size.name)}" data-key="profile-size:${id}:${esc(size.name)}" value="${esc(held)}" aria-label="${label}: ${esc(size.name)}"${off}>`);
+    } else if (sizeEditors.has(size.holds)) {
+      drawn += sizeEditors.get(size.holds).shown(m, profile, size, off);
+    } else {
+      html += prow(esc(words(size.name)), '<span class="faint" data-profile-undrawn>Not changed here</span>');
+    }
   }
-  return `${html}</table>`;
+  return `${html}</table>${drawn}`;
 }
 
 /**
@@ -166,8 +188,8 @@ function section(m, profile, everyone) {
   return `${html}</section>`;
 }
 
-/** The kinds a new profile can be made of here: those whose every size is a length. */
-const typedKinds = (kinds) => kinds.filter((kind) => kind.sizes.every((size) => size.holds === 'length'));
+/** The kinds a profile can be made of, or changed to, here: those whose every size is a length or is drawn by a tool. */
+const typedKinds = (kinds) => kinds.filter((kind) => kind.sizes.every((size) => size.holds === 'length' || sizeEditors.has(size.holds)));
 
 /** The form that makes a new profile: its name, its kind, and a field for each size of that kind. */
 function newProfile(m, off) {
@@ -178,10 +200,15 @@ function newProfile(m, off) {
   let html = '<h3 class="mt2">New profile</h3><div class="grid2">';
   html += `<label class="fld"><span>Name</span><input class="inp" data-draft data-enter="stacknewprofile" data-key="new-profile-name"${off}></label>`;
   html += `<label class="fld"><span>Kind</span><select class="inp" data-chg="stackprofilekind" data-key="new-profile-kind"${off}>${options.join('')}</select></label>`;
+  let drawn = '';
   for (const size of chosen.sizes) {
-    html += `<label class="fld"><span>${esc(words(size.name))}</span><input class="inp" data-draft data-enter="stacknewprofile" data-new-profile-size="${esc(size.name)}" data-key="new-profile-size:${esc(size.name)}" placeholder="50 mm"${off}></label>`;
+    if (size.holds === 'length') {
+      html += `<label class="fld"><span>${esc(words(size.name))}</span><input class="inp" data-draft data-enter="stacknewprofile" data-new-profile-size="${esc(size.name)}" data-key="new-profile-size:${esc(size.name)}" placeholder="50 mm"${off}></label>`;
+    } else {
+      drawn += sizeEditors.get(size.holds).drafted(m, '', size, off);
+    }
   }
-  html += '</div>';
+  html += `</div>${drawn}`;
   html += `<div class="stack-line mt"><button class="btn pri sm" data-act="stacknewprofile" data-key="new-profile-make"${off}>Make profile</button></div>`;
   return html + problem('new-profile');
 }
@@ -265,9 +292,12 @@ ACT.stackprofilerekind = (el) => {
   const kind = profile && kindOf(C.manage, C.manage.form.kindOf?.[id]);
   if (!kind) return;
   const shape = { shape: kind.shape };
-  for (const size of kind.sizes) shape[size.name] = manageField(`profile-rekind-size:${id}:${size.name}`).value;
+  for (const size of kind.sizes) {
+    shape[size.name] = size.holds === 'length' ? manageField(`profile-rekind-size:${id}:${size.name}`).value : sizeEditors.get(size.holds).typed(C.manage, `kind:${id}`);
+  }
   manage('profile.change', { profile: id, shape }, 'profile-edit', () => {
     if (C.manage?.form.kindOf) delete C.manage.form.kindOf[id];
+    for (const size of kind.sizes) sizeEditors.get(size.holds)?.made?.(C.manage, `kind:${id}`);
   });
 };
 ACT.stackprofileletgo = (button) => letGo(button.dataset.a);
@@ -282,9 +312,13 @@ ACT.stacknewprofile = () => {
   const kind = kinds.find((k) => k.shape === manageField('new-profile-kind').value) ?? kinds[0];
   if (!kind) return;
   const shape = { shape: kind.shape };
-  for (const size of kind.sizes) shape[size.name] = manageField(`new-profile-size:${size.name}`).value;
+  for (const size of kind.sizes) {
+    shape[size.name] = size.holds === 'length' ? manageField(`new-profile-size:${size.name}`).value : sizeEditors.get(size.holds).typed(m, '');
+  }
   manage('profile.create', { profile: newId('PF'), name: manageField('new-profile-name').value, shape }, 'new-profile', () => {
     for (const field of $$('#stack-manage [data-key="new-profile-name"], #stack-manage [data-new-profile-size]')) field.value = '';
+    for (const size of kind.sizes) sizeEditors.get(size.holds)?.made?.(m, '');
+    renderManage();
   });
 };
 
@@ -312,15 +346,31 @@ register.logs({
     if (entry.claims.some((change) => m.data.profiles.some((profile) => profile.id === change.piece))) renderManage();
   },
 });
+/**
+ * The Manage tab's Profiles panel, found by its ID and made by whichever tool asks for it first:
+ * the Profiles button stands first in it, and a tool that works on what is made of profiles (the
+ * Mullions dialog) puts its own button after, whatever order the tools register their ribbons in.
+ * None where the ribbon has no Manage tab.
+ */
+function profilesPanel(config) {
+  const manageTab = config.tabs.find((t) => t.id === 'man');
+  if (!manageTab) return null;
+  let panel = manageTab.panels.find((p) => p.id === 'profiles');
+  if (!panel) {
+    panel = { id: 'profiles', label: 'Profiles', items: [] };
+    manageTab.panels.push(panel);
+  }
+  return panel;
+}
+
 register.ribbons({
   id: 'profiles',
   order: 87,
   ribbon: (config) => {
-    config.tabs.find((t) => t.id === 'man')?.panels.push({
-      label: 'Profiles',
-      items: [
-        { label: 'Profiles', icon: 'props', act: 'stackprofiles', tip: 'The profiles of this model: the cross-sections its mullions and other swept members are made from, each a kind set by its sizes.', disabled: !C.model },
-      ],
-    });
+    profilesPanel(config)?.items.unshift(
+      { label: 'Profiles', icon: 'props', act: 'stackprofiles', tip: 'The profiles of this model: the cross-sections its mullions and other swept members are made from, each a kind set by its sizes.', disabled: !C.model },
+    );
   },
 });
+
+export { drawing, listed, profilesPanel, sizeEditors };

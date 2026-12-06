@@ -1,10 +1,10 @@
 console.log('\n   Profiles, made and changed in a dialog');
-// Covers: app/tools/project/profiles.js server/src/profiles.rs crates/construct-profiles/
-//   crates/construct-api/src/cloud/profiles.rs crates/construct-curtain/
+// Covers: app/tools/project/profiles.js app/tools/project/profile-outline.js server/src/profiles.rs
+//   crates/construct-profiles/ crates/construct-api/src/cloud/profiles.rs crates/construct-curtain/
 //   crates/construct-api/src/cloud/curtains.rs crates/construct-regen/src/curtain_corners.rs
 // The model's profiles, in a dialog. The server lists the kinds of profile, each with its sizes,
-// and Anna's Manage, Profiles dialog offers a new profile of each kind whose sizes are lengths,
-// with a field for each size the server names. A tee whose flange is as deep as the tee is refused
+// and Anna's Manage, Profiles dialog offers a new profile of each kind the server lists, with a
+// field for each size the server names that is a length. A tee whose flange is as deep as the tee is refused
 // in the server's words under the form and nothing is made; with its depth put right the tee is
 // made, the server lists it, and both dialogs show it with a drawing of the outline the server
 // gave, what it is and its sizes. Anna makes a curtain wall type whose mullions are made from the
@@ -55,7 +55,7 @@ check(
     pfSame(pfBefore.kinds.find((k) => k.shape === 'own')?.sizes, [{ name: 'outline', holds: 'corners' }]),
   "the server lists the eleven kinds of profile, each with its sizes: a tee's width, depth, flange and web are lengths, a person's own outline is corners",
 );
-const pfTyped = pfBefore.kinds.filter((k) => k.sizes.every((s) => s.holds === 'length')).map((k) => k.shape);
+const pfKinds = pfBefore.kinds.map((k) => k.shape);
 
 // The dialog's form offers those kinds, and a field for each size of the one chosen.
 const pfOpenDialog = async (page) => {
@@ -70,12 +70,12 @@ if (pfBefore.profiles.length === 0) {
 }
 const pfOffered = await anna.locator(`${manager} [data-key="new-profile-kind"] option`).evaluateAll((options) => options.map((o) => o.value));
 check(
-  pfSame(pfOffered, pfTyped) && pfOffered.length === 10 && !pfOffered.includes('own'),
-  "its form offers the server's ten kinds whose sizes are lengths, in the server's order",
+  pfSame(pfOffered, pfKinds) && pfOffered.length === 11 && pfOffered.includes('own'),
+  "its form offers the server's eleven kinds, in the server's order, a person's own outline among them (it is drawn on a sheet)",
 );
 const pfOfferedWords = await anna.locator(`${manager} [data-key="new-profile-kind"] option`).evaluateAll((options) => options.map((o) => o.textContent));
 check(
-  pfSame(pfOfferedWords, pfTyped.map((word) => pfBefore.kinds.find((k) => k.shape === word).name)) && pfOfferedWords.includes('I section') && pfOfferedWords.includes('Corner angle'),
+  pfSame(pfOfferedWords, pfKinds.map((word) => pfBefore.kinds.find((k) => k.shape === word).name)) && pfOfferedWords.includes('I section') && pfOfferedWords.includes('Corner angle'),
   "each kind is offered by the name the server gives it, as a person reads it (I section, Corner angle)",
 );
 await pfField('new-profile-kind').selectOption('tee');

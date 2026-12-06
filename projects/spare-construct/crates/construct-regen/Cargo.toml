@@ -19,6 +19,7 @@ server = [
     "dep:construct-types",
     "dep:construct-levels",
     "dep:construct-slabs",
+    "dep:construct-site",
     "dep:construct-roofs",
     "dep:construct-columns",
     "dep:construct-stairs",
@@ -57,6 +58,9 @@ construct-walls = { path = "../construct-walls" }
 # A floor's layers are read from its floor type and its boundary checked (src/slabs.rs). Same
 # workspace.
 construct-slabs = { path = "../construct-slabs", optional = true }
+# A site's ground, outline and contours are worked out from its points (src/sites.rs). Same
+# workspace.
+construct-site = { path = "../construct-site", optional = true }
 # A roof's layers are read from its roof type and its shape worked out (src/roofs.rs). Same
 # workspace.
 construct-roofs = { path = "../construct-roofs", optional = true }

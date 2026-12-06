@@ -1619,7 +1619,7 @@ async fn a_profile_in_use_is_listed_and_taken_out_with_another_in_its_place() {
     );
     assert_eq!(
         stack.used("corner-100").await,
-        ["The curtain wall type Tee mullions: its border vertical mullions"]
+        ["The curtain wall type Tee mullions: its start border and end border mullions"]
     );
     assert_eq!(stack.used("tee-80").await, Vec::<String>::new());
     let before = stack.bounds("CW-1").await.unwrap();

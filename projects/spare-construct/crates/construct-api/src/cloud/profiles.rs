@@ -34,7 +34,9 @@
 //!
 //! For the page, without the log (job 14.1d, the page's profile editor): [`read_profiles`], the
 //! kinds of profile there are with their sizes, and a document's profiles, each with its shape as
-//! these commands take it and its outline to draw. It names no kind either: the kinds and their
+//! these commands take it and its outline to draw; and [`read_length`], a length typed for a
+//! profile read as these commands read a size, for a draft the page sends with one later (an
+//! outline's corners). It names no kind either: the kinds and their
 //! sizes are construct-profiles' own list, so a new kind is listed, made and changed on the page
 //! with nothing written here or there.
 //!
@@ -491,6 +493,30 @@ pub fn shape_args(given: &Shape) -> Json {
     Json::Object(args)
 }
 
+/// A length typed for a profile, read as the profile commands read a size ([`read_length`]).
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct LengthView {
+    /// The length as the commands take it and the listing shows it, which reads back exactly:
+    /// `100 mm`.
+    pub length: String,
+    /// The same, in grid steps.
+    pub steps: i64,
+}
+
+/// Reads `typed` as the profile commands read a size of a profile, for the page's drafts (an
+/// outline's corners), which are sent with a command later: `0.1 m` is `100 mm`.
+///
+/// # Errors
+///
+/// The reader's words when the text is not a length.
+pub fn read_length(typed: &str) -> Result<LengthView, String> {
+    let read = length(typed)?;
+    Ok(LengthView {
+        length: shown(read),
+        steps: read.steps(),
+    })
+}
+
 /// A ring of an outline, in grid steps.
 fn steps_of(ring: &[[Length; 2]]) -> Vec<[i64; 2]> {
     ring.iter().map(|[u, v]| [u.steps(), v.steps()]).collect()
@@ -650,6 +676,16 @@ mod tests {
     /// A profile's record that does not read is listed all the same, with its ID, its name and
     /// why, in construct-profiles' words, and with nothing read of it: the page can show it and
     /// take it out. One that reads says no refusal.
+    #[test]
+    fn a_length_is_read_as_the_commands_read_a_size() {
+        let read = |typed: &str| read_length(typed).map(|view| (view.length, view.steps));
+        assert_eq!(read("0.1 m"), Ok(("100 mm".to_owned(), 640_000)));
+        assert_eq!(read("12.7"), Ok(("12.7 mm".to_owned(), 81_280)));
+        assert_eq!(read("-12.5 mm"), Ok(("-12.5 mm".to_owned(), -80_000)));
+        assert_eq!(read("19.05 mm"), Ok(("19.05 mm".to_owned(), 121_920)));
+        assert!(read("a long way").is_err());
+    }
+
     #[test]
     fn a_record_that_does_not_read_is_listed_with_why() {
         let (document, id) = (Id::parse("doc").unwrap(), Id::parse("p-1").unwrap());
