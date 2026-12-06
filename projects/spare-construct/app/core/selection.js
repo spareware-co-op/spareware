@@ -468,18 +468,28 @@ document.addEventListener('keydown', (event) => {
   nameLit(ids);
 });
 
-// Esc lets go of everything chosen while the Select tool is in use. Heard before the page's own Esc,
-// which ends a tool in use: so Esc that ends a tool does not also let go. Not while a dialog is open
-// or a control has the keyboard: Esc is theirs.
+// Esc lets go of everything chosen while the Select tool is in use, once nothing else has taken it: one
+// Esc does one thing. It is read before every other listener (so the Esc that ends a tool, after which
+// the Select tool is in use, does not also let go) and acted on after all of them, on the window, unless
+// one took it: a mode that ends on Esc (a palette's pick of a chosen element's sides, a line being
+// drawn) says so with `preventDefault`. Not while a dialog is open or a control has the keyboard: Esc
+// is theirs.
+let escToLetGo = null;
 window.addEventListener(
   'keydown',
   (event) => {
-    if (event.key !== 'Escape' || S.tool !== 'select' || !selected().length) return;
-    if (event.target.closest?.('input,textarea,select') || document.querySelector('[role="dialog"]:not([hidden]), dialog[open]')) return;
-    choose([], null);
+    if (event.key !== 'Escape') return;
+    const free = S.tool === 'select' && selected().length;
+    const theirs = event.target.closest?.('input,textarea,select') || document.querySelector('[role="dialog"]:not([hidden]), dialog[open]');
+    escToLetGo = free && !theirs ? event : null;
   },
   true,
 );
+window.addEventListener('keydown', (event) => {
+  if (event !== escToLetGo) return;
+  escToLetGo = null;
+  if (!event.defaultPrevented) choose([], null);
+});
 
 // Before every tool's own press in the plan: a press with Ctrl or Shift, or on what Tab offers, is
 // this file's alone; a plain press on empty paper is still the plan's (it lets go of the selection)
