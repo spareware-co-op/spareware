@@ -65,7 +65,7 @@ export function slabShape(config) {
   // { element, what: 'point' | 'split' | 'support', tail } or null.
   const tool = { height };
   const PICK = { now: null };
-  register.picks({ id: `${name}-shape`, busy: (el) => PICK.now?.element === el.id });
+  register.picking({ id: `${name}-shape`, busy: (el) => PICK.now?.element === el.id });
 
   /** A slab's shape edits as its record holds them: `{ points: [{ id, at, height }], splits: [{ id, from, to }] }`. */
   function topOf(e) {
