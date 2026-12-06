@@ -86,7 +86,7 @@ function wallLine(piece, from) {
   const core = coreFaces(piece)?.map(right) ?? null;
   const middle = (pair) => [(pair[0] + pair[1]) / 2];
   const refs = { centre: middle(faces), faces, 'core-centre': core ? middle(core) : null, 'core-faces': core };
-  return { a, d, span, n: [-d[1] / span, d[0] / span], refs: refs[from] ?? middle(faces), centre: middle(faces)[0] };
+  return { a, d, span, n: [-d[1] / span, d[0] / span], refs: refs[from] ?? middle(faces), centre: middle(faces)[0], faces };
 }
 
 /** Whether two directions, in steps, are parallel: exactly, in whole numbers. */
@@ -170,7 +170,7 @@ function dimensionsSvg() {
   let svg = '';
   // The length, on the side away from the first neighbour, off the wall's face.
   const lengthSide = shown[0]?.side === 1 ? -1 : 1;
-  const face = lengthSide > 0 ? Math.max(...wall.refs, wall.centre) : Math.min(...wall.refs, wall.centre);
+  const face = lengthSide > 0 ? Math.max(...wall.faces) : Math.min(...wall.faces);
   const off = face + lengthSide * LENGTH_OFFSET_PX * mm * STEPS_PER_MM;
   const [l0, l1] = [point(0, off), point(wall.span, off)];
   const [w0, w1] = [point(0, wall.centre), point(wall.span, wall.centre)];
