@@ -62,6 +62,23 @@ const [aoX, aoY] = await anna.evaluate(() => {
   }
   return [null, null];
 });
+if (aoX === null) {
+  // What covers the plan, by what a click there would take: a count of each kind of thing hit.
+  const covered = await anna.evaluate(() => {
+    const shown = document.querySelector('#pv-canvas').getBoundingClientRect();
+    const seen = {};
+    for (let i = 1; i < 10; i += 1) {
+      for (let j = 1; j < 10; j += 1) {
+        const hit = document.elementFromPoint(shown.x + (shown.width * i) / 10, shown.y + (shown.height * j) / 10);
+        const owner = hit?.closest('[data-id], [data-datum], [data-detail], [data-section]');
+        const what = `${hit?.tagName}.${hit?.getAttribute('class') ?? ''} ${owner ? JSON.stringify({ ...owner.dataset }).slice(0, 120) : ''}`;
+        seen[what] = (seen[what] ?? 0) + 1;
+      }
+    }
+    return { seen, hint: document.getElementById('hint')?.textContent, view: S.view, screen: S.screen, title: document.getElementById('h-view')?.textContent };
+  });
+  console.log(`      what covers Anna's plan: ${JSON.stringify(covered)}`);
+}
 check(aoX !== null, `clear ground is found on Anna's plan (${aoX}, ${aoY})`);
 
 // The wall, along x 1 m into the ground, and the grids: one along it 1 m on, one across it.
