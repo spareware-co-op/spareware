@@ -9,9 +9,12 @@
 //   wholly inside it; right to left, a crossing, which chooses what it touches as drawn (each line,
 //   outline and area, not only its bounding box). With Ctrl the box adds, with Shift it takes away;
 //   with either held it may start on an element.
-// - What is under the pointer is lit. Tab offers, in turn, each thing under it, the topmost first,
-//   and after each the chain it is joined in (walls end to end: register.chains); Shift and Tab goes
-//   back. A click then chooses what is offered (with Ctrl adds it, with Shift takes it away).
+// - What is under the pointer is lit, and once the pointer rests on it the status bar and a tooltip
+//   name it (its category and type as the server reads them, else its kind and name). Tab offers, in
+//   turn, each thing under it, the topmost first, and after each the chain it is joined in (walls end
+//   to end: register.chains), each named as it is offered; Shift and Tab goes back. A click then
+//   chooses what is offered (with Ctrl adds it, with Shift takes it away).
+// - A click on nothing, or Esc while the Select tool is in use, lets go of everything chosen.
 // - With more than one chosen, every one is marked in the plan, the palette counts them by kind, with
 //   a tick per kind that holds that kind aside and brings it back (the filter), and Delete (the key,
 //   or the button) sends `modify.delete` for all of them: one entry of the log, one undo, each
@@ -28,7 +31,7 @@
 // The selection keeps what is chosen whatever the plan shows (an element on another level stays
 // chosen), until it is deleted: an element deleted, by anyone, leaves it.
 
-import { C, api, modelUrl, say } from './state.js';
+import { C, api, modelUrl, openKey, say } from './state.js';
 import { entries, firstAnswer, register } from './registry.js';
 import { canEdit, manage, problem } from './problems.js';
 import { drawPlan, toModel } from './plan.js';
@@ -41,6 +44,8 @@ const WHERE = 'selection';
 const DRAG_PX = 4;
 /** How near the pointer, in screen pixels, a mark is under it, for Tab. */
 const NEAR_PX = 3;
+/** How long, in ms, the pointer rests on a thing before the status bar and a tooltip name it. */
+const REST_MS = 250;
 /** What a crossing reads of a line or an outline: a point every so many screen pixels along it. */
 const EVERY_PX = 2;
 /** The most points read along one line or outline. */
@@ -69,6 +74,12 @@ let pointer = null;
 let tabbing = null;
 /** What is lit under the pointer: its IDs. */
 let lit = [];
+/** What each thing is called, as the status bar names it: ID to `{ version, words }`. */
+const NAMES = new Map();
+/** While the status bar names something: the prompt it showed before, to put back, and the words. */
+let naming = null;
+/** The wait for the pointer to rest before what is lit is named. */
+let resting = 0;
 
 /** Every kind of mark that can be chosen: the core's elements, then each tool's (register.picks). */
 const marks = () => [{ pick: 'g.element[data-id]', key: 'id' }, ...entries('picks')];
@@ -176,11 +187,66 @@ function lightUp(canvas = $('#pv-canvas'), drawn = null) {
   for (const id of lit) for (const node of now.get(id)?.nodes ?? []) node.classList.add('sel-hover');
 }
 
-/** Lights `ids`, and nothing else. */
+/** Lights `ids`, and nothing else; once the pointer rests on them they are named. */
 function light(ids) {
   if (same(ids, lit)) return;
   lit = ids;
   lightUp();
+  // What named the last thing lit goes at once; the next is named once the pointer rests on it.
+  clearTimeout(resting);
+  nameInStatus(null);
+  if (ids.length) resting = setTimeout(() => nameLit(ids), REST_MS);
+}
+
+// --- Naming what is under the pointer ---
+
+const capital = (words) => words.charAt(0).toUpperCase() + words.slice(1);
+
+/**
+ * What one thing is called: an element's category and type as the server reads them (its
+ * parameters, as the palette reads them), else its kind and its name. Asked once for each version of
+ * the element's record.
+ */
+async function wordsFor(id) {
+  const piece = C.elements.get(id);
+  const version = `${openKey()}/${piece?.hash ?? ''}`;
+  const known = NAMES.get(id);
+  if (known?.version === version) return known.words;
+  let words = '';
+  if (piece && C.model) {
+    try {
+      const view = await api(`${modelUrl(C.model.id)}/parameters/${encodeURIComponent(id)}`);
+      words = [view.category?.name, view.type?.name].filter(Boolean).join(' : ');
+    } catch {
+      // Named by its kind and name, below.
+    }
+  }
+  if (!words) words = [capital(kindNamed(id)), recordOf(id)?.name].filter(Boolean).join(' : ');
+  NAMES.set(id, { version, words });
+  return words;
+}
+
+/** Names what is lit, `ids` (one thing, or a chain led by the first), if it is still lit when the words come. */
+async function nameLit(ids) {
+  const first = await wordsFor(ids[0]);
+  const words = ids.length > 1 ? `${first}, and the chain it is joined in: ${ids.length} in all` : first;
+  if (same(ids, lit)) nameInStatus(words);
+}
+
+/** The status bar's prompt and a tooltip over the plan say `words`; null puts the prompt back, unless something else has written there since. */
+function nameInStatus(words) {
+  const prompt = $('#hint');
+  const canvas = $('#pv-canvas');
+  if (words === null) {
+    if (naming && prompt?.textContent === naming.words) prompt.innerHTML = naming.prompt;
+    naming = null;
+    canvas?.removeAttribute('title');
+    return;
+  }
+  if (!naming || prompt?.textContent !== naming.words) naming = { prompt: prompt?.innerHTML ?? '', words };
+  naming.words = words;
+  if (prompt) prompt.textContent = words;
+  canvas?.setAttribute('title', words);
 }
 
 /** The plan as drawn: what is chosen is marked, and what is under the pointer lit. */
@@ -219,6 +285,9 @@ function forgetModel() {
   press = null;
   tabbing = null;
   lit = [];
+  NAMES.clear();
+  clearTimeout(resting);
+  nameInStatus(null);
 }
 
 // --- Window and crossing ---
@@ -366,8 +435,26 @@ document.addEventListener('keydown', (event) => {
   }
   const n = tabbing.list.length;
   tabbing.index = (tabbing.index + (event.shiftKey ? n - 1 : 1)) % n;
-  light([...tabbing.list[tabbing.index].kinds.keys()]);
+  const offered = tabbing.list[tabbing.index];
+  // The one the offer is led by first, so the status bar names it.
+  const ids = [offered.primary, ...[...offered.kinds.keys()].filter((id) => id !== offered.primary)];
+  light(ids);
+  clearTimeout(resting);
+  nameLit(ids);
 });
+
+// Esc lets go of everything chosen while the Select tool is in use. Heard before the page's own Esc,
+// which ends a tool in use: so Esc that ends a tool does not also let go. Not while a dialog is open
+// or a control has the keyboard: Esc is theirs.
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key !== 'Escape' || S.tool !== 'select' || !selected().length) return;
+    if (event.target.closest?.('input,textarea,select') || document.querySelector('[role="dialog"]:not([hidden]), dialog[open]')) return;
+    choose([], null);
+  },
+  true,
+);
 
 // Before every tool's own press in the plan: a press with Ctrl or Shift, or on what Tab offers, is
 // this file's alone; a plain press on empty paper is still the plan's (it lets go of the selection)
@@ -576,7 +663,7 @@ function ribbon(config) {
       id: 'sel',
       key: `sel:many:${selected().length}`,
       group: 'Modify',
-      label: 'Multi-select',
+      label: 'Multi-Select',
       panels: [
         { label: 'Multi-select', items: [{ label: 'Delete', icon: 'del', act: 'stackdeletemany', kbd: 'Delete' }] },
         { label: 'Selection', items: [{ label: 'Deselect', icon: 'x', act: 'deselect' }] },

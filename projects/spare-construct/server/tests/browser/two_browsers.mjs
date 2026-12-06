@@ -14634,9 +14634,13 @@ console.log('\n   Select many: hover, Tab, the filter, all instances, select pre
 // On the select deck (the section before), Anna draws two walls more, joined end to end with the
 // upright wall W-sc into a chain of three, a grid line across one of them, and, on a level of its
 // own, one more wall of the same type. What is under her pointer is lit in her plan, and nothing in
-// Ben's. Over the chain's middle wall, Tab offers the chain: all three are lit, and a click chooses
-// all three. Where the grid line crosses that wall, Tab offers the wall, then its chain, then the grid
+// Ben's; over the server's drawing of the plan a lit wall shows its outline, and once her pointer
+// rests on it the status bar and a tooltip name it by its category and type, as the server reads
+// them. Over the chain's middle wall, Tab offers the chain: all three are lit, the status bar names
+// the chain, and a click chooses all three; Esc lets go of them. Where the grid line crosses that
+// wall, Tab offers the wall, then its chain, then the grid
 // line drawn under it, and a click chooses the grid line. With two walls and both grid lines chosen,
+// the tab reads "Modify | Multi-Select", and
 // unticking "grid" in the palette holds the grid lines aside, and ticking it brings them back. With
 // one wall chosen, Select all instances in view chooses every wall of its type drawn on the deck, and
 // in the model those and the wall on the other level too. Ctrl and the left arrow chooses again what
@@ -14697,6 +14701,8 @@ for (const page of [anna, ben]) {
 }
 await anna.waitForFunction(() => window.spare.pending.length === 0);
 await until(() => asAnna('kind/wall'), (seen) => smAway in (seen.pieces ?? {}), 'the wall on the second deck is made');
+// The server's drawing of the plan, with the new walls in it, under Anna's live elements.
+for (const id of Object.keys(smMore)) await anna.waitForSelector(`#pv-canvas svg.drawn g.drawn [data-element="${id}"]`, { state: 'attached' });
 // The server joins the three walls end to end: the middle one with both others.
 await anna
   .waitForFunction(() => {
@@ -14718,18 +14724,37 @@ await anna.evaluate(() => document.activeElement?.blur());
 await smPoint(anna, smOn['W-sa']);
 await smWaitLit(anna, ['W-sa'], 'the wall under her pointer is lit');
 check((await smLit(ben)).length === 0, "nothing is lit in Ben's plan");
+const smLitStroke = await anna.evaluate(() => getComputedStyle(document.querySelector('#pv-canvas g.element[data-id="W-sa"] .body')).stroke);
+check(!/^(none|transparent|rgba\([^)]*,\s*0\))$/.test(smLitStroke), `the wall lit shows its outline over the server's drawing (${smLitStroke})`);
+// Once her pointer rests on it, the status bar and a tooltip over the plan name it: its category and
+// type, as the server reads them.
+const smParams = await asAnna('parameters/W-sa');
+const smWords = `${smParams.category?.name} : ${smParams.type?.name}`;
+check(Boolean(smParams.category?.name && smParams.type?.name), `the server reads the wall's category and type (${smWords})`);
+const smNaming = () => anna.evaluate(() => [document.querySelector('#hint')?.textContent ?? '', document.querySelector('#pv-canvas')?.getAttribute('title') ?? '']);
+await anna.waitForFunction((w) => document.querySelector('#hint')?.textContent === w, smWords).catch(() => {});
+const smNamed = await smNaming();
+check(smNamed[0] === smWords && smNamed[1] === smWords, `the status bar and a tooltip name the wall under her pointer (${smNamed.join(' | ')})`);
 await smPoint(anna, smNothing);
 await smWaitLit(anna, [], 'over empty paper nothing is lit');
+const smUnnamed = await smNaming();
+check(smUnnamed[0] !== smWords && smUnnamed[1] === '', `and nothing is named: the status bar shows its prompt again (${smUnnamed.join(' | ')})`);
 
 // Tab: the chain of joined walls, then a click chooses it.
 await smPoint(anna, smOnMiddle);
 await smWaitLit(anna, ['W-se'], 'the middle wall is lit');
 await anna.keyboard.press('Tab');
 await smWaitLit(anna, smChain, 'Tab lights the chain of walls joined to it end to end');
+const smChainWords = `${smWords}, and the chain it is joined in: ${smChain.length} in all`;
+await anna.waitForFunction((w) => document.querySelector('#hint')?.textContent === w, smChainWords).catch(() => {});
+const smChainNamed = await smNaming();
+check(smChainNamed[0] === smChainWords, `the status bar names the chain Tab offers (${smChainNamed[0]})`);
 await shot(anna, 'anna-select-chain');
 await smClick(anna, smOnMiddle);
 await smWaitChosen(anna, smChain, 'a click then chooses the whole chain');
 check((await smChosen(ben)).length === 0, "Ben's page chooses nothing of Anna's");
+await anna.keyboard.press('Escape');
+await smWaitChosen(anna, [], 'Esc lets go of everything chosen');
 
 // Tab where the grid line crosses the wall: the wall, its chain, then the grid line under it.
 await smPoint(anna, smNothing);
@@ -14753,6 +14778,8 @@ await smClick(anna, smOn[smGrid], 'Control');
 await smClick(anna, smOnGrid2, 'Control');
 await smWaitChosen(anna, ['W-sa', 'W-sb', smGrid, smGrid2], 'two walls and two grid lines chosen');
 await anna.waitForSelector('#pv-side [data-selection-count="4"]');
+const smTab = await anna.locator('#ribbon [role="tab"].ctx').evaluateAll((tabs) => tabs.map((t) => `${t.querySelector('.rb-ctxg')?.textContent} | ${t.querySelector('.rb-tl')?.textContent}`));
+check(smTab.includes('Modify | Multi-Select'), `the tab reads "Modify | Multi-Select" (${smTab.join(', ')})`);
 await anna.locator('#pv-side input[data-chg="stackselectionfilter"][data-kind="grid"]').click();
 await smWaitChosen(anna, ['W-sa', 'W-sb'], 'unticking grid in the palette holds the grid lines aside');
 await anna.waitForSelector('#pv-side input[data-kind="grid"]:not(:checked)');
