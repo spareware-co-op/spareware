@@ -14876,21 +14876,23 @@ check(
 );
 
 // The section's fit box grows, as when its picture comes again larger after an edit: the zoomed section
-// keeps the point under the cursor and its magnification, and the same when the box shrinks.
+// keeps the point under the cursor and its magnification, and the same when the box shrinks back.
 const nvSecKeep = await nvUnder(anna, nvSecAt);
 const nvSecOther = await nvUnder(anna, [nvSecAt[0] + 150, nvSecAt[1] - 90]);
-for (const grow of [1.5, 1 / 1.5]) {
-  await anna.evaluate((by) => {
-    const [x, y, w, h] = VB[S.view];
-    VB[S.view] = [x - w * 0.2, y - h * 0.1, w * by, h * by];
+// The box the section's picture gave, put back after: ZA below fits the section to it.
+const nvSecBox = await anna.evaluate(() => [...VB[S.view]]);
+const nvSecGrown = [nvSecBox[0] - nvSecBox[2] * 0.2, nvSecBox[1] - nvSecBox[3] * 0.1, nvSecBox[2] * 1.5, nvSecBox[3] * 1.5];
+for (const [grow, to] of [[1.5, nvSecGrown], [1 / 1.5, nvSecBox]]) {
+  await anna.evaluate((box) => {
+    VB[S.view] = box;
     refresh();
-  }, grow);
+  }, to);
   // Two frames: the plan pane draws in the next one.
   await anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   const nvSecNow = await nvUnder(anna, nvSecAt);
   check(
     nvApart(nvSecKeep, nvSecNow) <= 1 && Math.abs(nvSecNow.px - nvSecKeep.px) <= nvSecKeep.px * 1e-6 && nvApart(nvSecOther, await nvUnder(anna, [nvSecAt[0] + 150, nvSecAt[1] - 90])) <= 1,
-    `the section's fit box ${grow > 1 ? 'grows' : 'shrinks'}: the point under the cursor and the magnification stay (${nvSecKeep.px.toFixed(5)} then ${nvSecNow.px.toFixed(5)} px a mm)`,
+    `the section's fit box ${grow > 1 ? 'grows' : 'shrinks back'}: the point under the cursor and the magnification stay (${nvSecKeep.px.toFixed(5)} then ${nvSecNow.px.toFixed(5)} px a mm)`,
   );
 }
 
