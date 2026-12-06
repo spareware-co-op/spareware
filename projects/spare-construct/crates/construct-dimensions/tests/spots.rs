@@ -376,6 +376,69 @@ fn a_spot_coordinate_reads_north_and_east_from_the_survey_point_as_it_moves() {
     );
 }
 
+/// A survey's north and east go back to the plan's point they were read from (job 14.16), through
+/// the survey point at every quarter turn exactly, and at 30 degrees to the nearest step; a point
+/// beyond the kernel's grid is refused in words.
+#[test]
+fn a_survey_s_coordinates_go_back_to_the_point_of_the_plan() {
+    let place =
+        |survey: &SurveyPoint, north: i32, east: i32| survey.place_of(mm(north), mm(east)).unwrap();
+    // The survey point at (500, 200), where the land is N 5 km, E 2 km.
+    for (degrees, wanted) in [
+        (0, at(1500, 1000)),
+        (90, at(-300, 1200)),
+        (180, at(-500, -600)),
+        (270, at(1300, -800)),
+    ] {
+        let survey = SurveyPoint::new(
+            at(500, 200),
+            mm(5_000_000),
+            mm(2_000_000),
+            Angle::from_units(degrees * Angle::UNITS_PER_DEGREE),
+        )
+        .unwrap();
+        // 800 north and 1000 east of the survey point's coordinates.
+        assert_eq!(
+            place(&survey, 5_000_800, 2_001_000),
+            (wanted, true),
+            "{degrees}"
+        );
+        let back = survey.coordinates(wanted).unwrap();
+        assert_eq!(
+            (back.north, back.east, back.exact),
+            (mm(5_000_800), mm(2_001_000), true)
+        );
+        // The survey point's own coordinates are its place, at any angle.
+        assert_eq!(place(&survey, 5_000_000, 2_000_000), (at(500, 200), true));
+    }
+    // True north at 30 degrees: east 5542563 steps and north -500 mm (where the point 1000 mm along
+    // +x reads, to the nearest step) turned back is x 6400000.36..., y 0.20...: (1000 mm, 0).
+    let thirty = SurveyPoint::new(
+        at(0, 0),
+        mm(0),
+        mm(0),
+        Angle::from_units(30 * Angle::UNITS_PER_DEGREE),
+    )
+    .unwrap();
+    assert_eq!(
+        thirty
+            .place_of(mm(-500), Length::from_steps(5_542_563))
+            .unwrap(),
+        (at(1000, 0), false)
+    );
+    // A survey's coordinates read with the survey point left at the origin are kilometres beyond
+    // the grid (NZTM's northings are near 5,900 km): refused, never wrapped.
+    let origin = SurveyPoint::origin();
+    assert_eq!(
+        origin
+            .place_of(Length::checked_from_mm(5_900_000_000).unwrap(), mm(0))
+            .unwrap_err()
+            .to_string(),
+        DimensionError::OutOfRange("the coordinates' point is beyond the kernel's grid".to_owned())
+            .to_string()
+    );
+}
+
 #[test]
 fn a_spot_coordinate_with_true_north_at_thirty_degrees_is_the_nearest_step() {
     let table = table();

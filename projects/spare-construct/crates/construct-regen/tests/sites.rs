@@ -33,9 +33,10 @@ use construct_regen::site_plan::{OP, OP_VERSION, SitePlan, is_site};
 use construct_regen::stand_in::Boxes;
 use construct_regen::{joins, levels, sites};
 use construct_site::{
-    Block, Cell, ContourRule, DEFAULT_CELL, Fill, Loaded, Marks, Point, Points, Settings, Site,
-    SitePoint, block_record, fill, filled_reads, outline_record, points_record, site_record,
-    summary_record, tile_recipe, tile_record,
+    Block, Breaks, Cell, ContourRule, DEFAULT_CELL, Fill, Loaded, Marks, Point, Points, Settings,
+    Site, SitePoint, Subdivision, block_record, cell_record, fill, filled_reads, index_record,
+    listing_record, outline_record, points_record, segment, site_record, subdivision_record,
+    summary_record, tile_recipe, tile_record, with_subdivided,
 };
 use kit_core::Id;
 use kit_ops::{Change, Edit};
@@ -73,6 +74,7 @@ fn settings() -> Settings {
         thickness: Length::from_mm(1000),
         material: MaterialId::parse("earth-average").unwrap(),
         contours: ContourRule::DEFAULT,
+        longest: None,
     }
 }
 
@@ -1102,4 +1104,93 @@ fn a_filled_tile_that_cannot_stand_is_refused_with_its_code() {
 fn the_stand_in_does_not_build_a_site() {
     let failed = construct_regen::geometry().build(&filled()).unwrap_err();
     assert_eq!(failed.code, "UnknownOperation");
+}
+
+/// A cell's breaklines are read with its points: a tile filled from the store holds the breakline
+/// its cell's record keeps, from the big grid's point at 5 m, 5 m to the one at 15 m, 15 m.
+#[tokio::test]
+async fn a_tile_holds_the_breaklines_its_cells_keep() {
+    let mut records = records(&big());
+    let cell = Cell { i: 0, j: 0 };
+    let width = records.site.cell().steps();
+    let step = |mm: i64| mm * 6_400;
+    let kerb = segment(
+        [step(5000), step(5000), 0],
+        [step(15_000), step(15_000), step(1000)],
+    );
+    let held = records.by_cell[&cell].clone();
+    let breaks = Breaks::new(vec![kerb]).unwrap();
+    let kept = cell_record(&i(SITE), &i(DOCUMENT), "Site", width, cell, &held, &breaks).unwrap();
+    records.points.insert(cell, kept);
+    let stack = Stack::new().await;
+    for record in records.parts() {
+        stack.put(record).await;
+    }
+    let full = stack.filled(&records.tiles[&cell], At::Now).await.unwrap();
+    assert_eq!(
+        full.args["breaks"],
+        json!([[[step(5000), step(5000)], [step(15_000), step(15_000)]]])
+    );
+}
+
+/// Each tile of the big grid's site with its bounds, or its refusal as `code: words`, from a store
+/// holding every record of the site, its own marked as sub-divided, and a sub-division D-1 of the
+/// site `of` over 10 m to 30 m by 10 m to 20 m, each block D-1 reaches listing it and the site
+/// listing those blocks.
+async fn bounds_with_a_sub_division_of(
+    of: &str,
+) -> BTreeMap<Cell, Result<([i64; 3], [i64; 3]), String>> {
+    let records = records(&big());
+    let stack = Stack::new().await;
+    let (s, d) = (i(SITE), i(DOCUMENT));
+    let ring = vec![
+        [10_000 * MM, 10_000 * MM],
+        [30_000 * MM, 10_000 * MM],
+        [30_000 * MM, 20_000 * MM],
+        [10_000 * MM, 20_000 * MM],
+    ];
+    let material = MaterialId::parse("concrete-regular").unwrap();
+    let sub = Subdivision::new(i(of), material, vec![ring]).unwrap();
+    let blocks: BTreeSet<Block> = sub
+        .blocks(records.site.cell().steps())
+        .unwrap()
+        .into_iter()
+        .collect();
+    let ids: BTreeSet<Id> = [i("D-1")].into_iter().collect();
+    let mut made: Vec<Element> = blocks
+        .iter()
+        .map(|block| index_record(&s, &d, "Site", *block, &ids).unwrap())
+        .collect();
+    made.push(listing_record(&s, &d, "Site", &blocks).unwrap());
+    made.push(with_subdivided(records.record.clone(), true).unwrap());
+    made.push(subdivision_record(&i("D-1"), &d, "Bed", &sub));
+    let mut all: Vec<&Element> = records
+        .parts()
+        .into_iter()
+        .filter(|part| part.id != records.record.id)
+        .collect();
+    all.extend(&made);
+    all.extend(records.tiles.values());
+    stack.puts(&all).await;
+    let mut out = BTreeMap::new();
+    for (cell, tile) in &records.tiles {
+        out.insert(*cell, stack.bounds(&tile.id).await);
+    }
+    out
+}
+
+/// A sub-divided site's tiles read the sub-divisions their blocks list, and only the site's own:
+/// with D-1 the site's, every tile stands; with D-1 another site's, the tiles that read it are
+/// refused in words and the rest stand.
+#[tokio::test]
+async fn a_tile_reads_only_its_own_site_s_sub_divisions() {
+    let own = bounds_with_a_sub_division_of(SITE).await;
+    assert!(own.values().all(Result::is_ok), "{own:?}");
+    let other = bounds_with_a_sub_division_of("s2").await;
+    let words = Err("BadSite: D-1 is a sub-division of s2, not of s1".to_owned());
+    assert!(other.values().any(|b| *b == words), "{other:?}");
+    assert!(
+        other.values().all(|b| b.is_ok() || *b == words),
+        "{other:?}"
+    );
 }

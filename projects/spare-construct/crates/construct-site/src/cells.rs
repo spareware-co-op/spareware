@@ -150,6 +150,21 @@ pub fn block_id(site: &Id, block: Block) -> Option<Id> {
     named(site, &format!("b.{}", block.label()))
 }
 
+/// The ID of the record listing the sub-divisions of site `site` that reach block `block`:
+/// `<site>.d.<i>_<j>` ([`crate::subdivision`]); `None` for a site ID longer than
+/// [`MOST_SITE_ID`].
+#[must_use]
+pub fn index_id(site: &Id, block: Block) -> Option<Id> {
+    named(site, &format!("d.{}", block.label()))
+}
+
+/// The ID of the record listing the blocks of site `site` that list sub-divisions: `<site>.d`
+/// ([`crate::subdivision`]); `None` for a site ID longer than [`MOST_SITE_ID`].
+#[must_use]
+pub fn listing_id(site: &Id) -> Option<Id> {
+    named(site, "d")
+}
+
 /// The ID of the record of site `site`'s outline: `<site>.o`; `None` for a site ID longer than
 /// [`MOST_SITE_ID`].
 #[must_use]

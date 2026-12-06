@@ -250,6 +250,20 @@ fn a_site_the_engine_cannot_build_is_refused() {
     );
 }
 
+/// A tile of a site left with no ground (job 14.16) asks the engine nothing, so an engine that
+/// takes only level boxes builds it; a tile of pieces is the engine's refusal of its polyhedron
+/// (the server's tests/kernel.rs runs the suite's `a_tile_of_pieces_is_its_solids`).
+#[test]
+fn a_tile_with_no_ground_builds_nothing() {
+    use construct_model::geometry::Geometry;
+    kernel_suite::a_tile_with_no_ground_builds_nothing(|| Cuboids);
+    let k = construct_regen::kernel::Kernel::new(Cuboids).unwrap();
+    let o = |x: i64, y: i64| [x * 6400, y * 6400, 0];
+    let one = [[o(0, 0), o(2000, 0), o(0, 2000)]];
+    let refused = k.build(&kernel_suite::pieces_site(&one)).unwrap_err();
+    assert_eq!(refused.code, "EngineUnsupported", "{}", refused.message);
+}
+
 /// A shape-edited floor (job 14.15) on an engine that takes only level boxes is the engine's
 /// refusal too, followed or variable: the server's engine builds it (its tests/kernel.rs runs the
 /// suite's `a_shape_edited_floor_is_its_triangles`).

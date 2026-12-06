@@ -25,6 +25,11 @@
 //! above. The outline runs anticlockwise from its least corner and holds every point on the hull's
 //! edges.
 //!
+//! **With breaklines** ([`Surface::of_breaks`], [`crate::breaks`]): the constrained Delaunay
+//! triangulation that keeps each segment as an edge, no point inside a triangle's circle that the
+//! triangle can see past the segments; the tie rule above settles the rest and never flips a
+//! segment.
+//!
 //! **Refused, in words** ([`SiteError`]): fewer than three points, or every point on one line.
 //!
 //! Method: the triangulation is the spade crate's (MIT OR Apache-2.0, pinned in Cargo.toml), whose
@@ -48,8 +53,11 @@
               a flip's sides by their corners: n_ad, n_db, ad_fixed, db_fixed"
 )]
 
+use crate::breaks::Breaks;
 use crate::error::SiteError;
-use crate::points::{Points, SitePoint};
+use crate::points::{Points, SitePoint, place};
+use construct_params::Length;
+use construct_solver::Point;
 use robust::{Coord, incircle};
 use spade::handles::FixedUndirectedEdgeHandle;
 use spade::{
@@ -357,8 +365,9 @@ fn in_order(mesh: &Mesh) -> Vec<[usize; 3]> {
     in_order_of(mesh, |_| true)
 }
 
-/// The faces `keep` keeps (one piece, each beside another) in the module header's order, each from
-/// its least corner: from the least, each next the least kept face beside those listed.
+/// The faces `keep` keeps in the module header's order, each from its least corner: from the
+/// least, each next the least kept face beside those listed; where the kept faces are more than one
+/// piece, each piece in turn from the least face not listed yet.
 pub(crate) fn in_order_of(mesh: &Mesh, keep: impl Fn(usize) -> bool) -> Vec<[usize; 3]> {
     let turned: Vec<[usize; 3]> = mesh.corners.iter().map(|t| from_least(*t)).collect();
     let mut listed: Vec<bool> = (0..turned.len()).map(|f| !keep(f)).collect();
@@ -367,15 +376,27 @@ pub(crate) fn in_order_of(mesh: &Mesh, keep: impl Fn(usize) -> bool) -> Vec<[usi
         *outside = true;
     }
     let mut waiting: BinaryHeap<Reverse<([usize; 3], usize)>> = BinaryHeap::new();
-    if let Some(first) = mesh
+    let mut out = Vec::with_capacity(turned.len());
+    while let Some(first) = mesh
         .faces()
         .filter(|(f, _, _)| listed.get(*f) == Some(&false))
         .filter_map(|(f, _, _)| turned.get(f).map(|least| (*least, f)))
         .min()
     {
         waiting.push(Reverse(first));
+        out.extend(piece_of(mesh, &turned, &mut listed, &mut waiting));
     }
-    let mut out = Vec::with_capacity(turned.len());
+    out
+}
+
+/// The faces of the piece the faces `waiting` start, in order, each listed once.
+fn piece_of(
+    mesh: &Mesh,
+    turned: &[[usize; 3]],
+    listed: &mut [bool],
+    waiting: &mut BinaryHeap<Reverse<([usize; 3], usize)>>,
+) -> Vec<[usize; 3]> {
+    let mut out = Vec::new();
     while let Some(Reverse((next, f))) = waiting.pop() {
         let Some(seen) = listed.get_mut(f) else {
             continue;
@@ -497,13 +518,40 @@ impl Surface {
     /// is on one line; [`SiteError::Triangulation`] if the library refuses a coordinate, which it
     /// does not for points that pass [`Points::new`].
     pub fn of(points: &Points) -> Result<Self, SiteError> {
+        Self::of_breaks(points, &Breaks::default())
+    }
+
+    /// The ground through `points` keeping each segment of `breaks` as an edge of its triangles,
+    /// each end one of the points, as the module header says; with none, [`Surface::of`]'s.
+    ///
+    /// # Errors
+    /// [`Surface::of`]'s; [`SiteError::NoPoint`] for a segment's end that is not one of the points
+    /// (by place and elevation); [`SiteError::Triangulation`] for two segments that cross.
+    pub fn of_breaks(points: &Points, breaks: &Breaks) -> Result<Self, SiteError> {
         let count = points.points().len();
         if count < 3 {
             return Err(SiteError::TooFew { count });
         }
         let mut at: Vec<[i64; 3]> = points.points().iter().map(SitePoint::corner).collect();
         at.sort_unstable();
-        let mesh = delaunay(&at)?;
+        let mesh = if breaks.is_empty() {
+            delaunay(&at)?
+        } else {
+            let mut edges = Vec::with_capacity(breaks.len());
+            for s in breaks.segments() {
+                let mut ends = [0; 2];
+                for (slot, end) in ends.iter_mut().zip(s) {
+                    *slot = at.binary_search(end).map_err(|_| SiteError::NoPoint {
+                        at: place(Point {
+                            x: end[0],
+                            y: end[1],
+                        }),
+                    })?;
+                }
+                edges.push(ends);
+            }
+            constrained(&at, edges)?
+        };
         if mesh.faces().next().is_none() {
             return Err(SiteError::OnOneLine);
         }
@@ -529,6 +577,41 @@ impl Surface {
     pub fn outline(&self) -> &[[i64; 3]] {
         &self.outline
     }
+}
+
+/// The edge of the ground through `points` keeping the breaklines `breaks`, with no side longer
+/// than `longest` kept (note CON-A17-F1-P4), for a preview before the site is made: each side of a
+/// kept triangle with no kept triangle across it, from its start to its end in plan, the ground on
+/// its left, in order. It is the edge the site's tiles have, as they are cut from the same
+/// triangles.
+///
+/// # Errors
+/// [`SiteError::Longest`] for a longest side out of its range; [`Surface::of_breaks`]' refusals.
+pub fn kept_edge(
+    points: &Points,
+    breaks: &Breaks,
+    longest: Length,
+) -> Result<Vec<[[i64; 2]; 2]>, SiteError> {
+    if longest.steps() < crate::LEAST_LONGEST.steps()
+        || longest.steps() > crate::MOST_LONGEST.steps()
+    {
+        return Err(SiteError::Longest);
+    }
+    let ground = Surface::of_breaks(points, breaks)?;
+    let mut sides: std::collections::BTreeSet<([i64; 2], [i64; 2])> =
+        std::collections::BTreeSet::new();
+    for face in ground.faces() {
+        if !crate::tile::short_enough(face.corners, longest) {
+            continue;
+        }
+        let [a, b, c] = face.corners.map(|[x, y, _]| [x, y]);
+        sides.extend([(a, b), (b, c), (c, a)]);
+    }
+    Ok(sides
+        .iter()
+        .filter(|(p, q)| !sides.contains(&(*q, *p)))
+        .map(|(p, q)| [*p, *q])
+        .collect())
 }
 
 #[cfg(test)]

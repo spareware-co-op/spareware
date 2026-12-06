@@ -40,6 +40,33 @@
 //! ground reaches its points in one step rather than a cell at a time; and a site's ground is
 //! reached in the end, at worst with every cell holding points loaded.
 //!
+//! **Breaklines** ([`crate::breaks`]): the ground then is the constrained Delaunay triangulation
+//! of the points that keeps every segment as an edge, no point inside a triangle's circle that the
+//! triangle can see past the segments. A tile triangulates the points loaded and every segment the
+//! loaded cells hold (an end in a cell not loaded taken from the segment), keeping each. The
+//! reading above is unchanged and still enough: each segment is kept in every cell its line meets,
+//! so reading the cells under a triangle's circle that hold points or segments reads every point in
+//! the circle and every segment that could cross the triangle or hide a point from it, and the
+//! triangle is then one of the whole site's ground exactly when it is one of the loaded points'.
+//! The tie rule never flips a segment. The cut keeps each segment's part in the cell as an edge,
+//! so the faces it makes follow it too. With no segment, nothing is done differently.
+//!
+//! **Sub-divisions** ([`crate::subdivision`]): on a site that has any, the ground's triangles
+//! meeting the cell's square grown a step are first cut along the sub-divisions' outlines
+//! ([`mod@crate::refine`]), the triangles within two steps of them bending their edges, and those parts
+//! are then cut to the cell as above, each piece of outline kept as an edge but not drawn as a
+//! breakline. So each of those triangles, and each within two steps of them, must be one of the
+//! whole site's ground: the reading above is done for them all, and the loaded points' outline must
+//! be the site's wherever it comes within two steps of them. The sub-divisions are those the blocks
+//! under the triangles cut list (a triangle over more than 64 blocks reads the site's listing of
+//! the blocks that list any first), each read whole. Each face is then the site's own or that of
+//! the sub-division a ray from its middle finds it in ([`Tile::regions`]). A part of the cut with a
+//! corner outside the site's outline (where snap rounding bends the site's edge out, by at most
+//! half a step) is left out, with the pieces at that corner, and the cut fills its place from the
+//! other corners, as it fills the cell's edge; a tile that has not read the outline reads it first
+//! when such a part could be one. A site with no sub-division reads no list and is cut exactly as
+//! before.
+//!
 //! **Read only where it is needed.** Which cells hold points, and how the outline reaches each,
 //! come from the blocks of 4 by 4 cells round the tile ([`crate::blocks`]); a question over more
 //! than 64 blocks reads the site's summary of which blocks hold points first. A cell inside the
@@ -64,14 +91,19 @@
 )]
 
 use crate::blocks::{Class, Mark, Marks};
-use crate::cells::{BLOCK, Block, Cell};
+use crate::breaks::{Breaks, Segment, meets_square};
+use crate::cells::{BLOCK, Block, Cell, cells_meeting};
 use crate::contours::{Contour, ContourRule, contours_in};
 use crate::error::SiteError;
 use crate::exact::Ratio;
 use crate::hull::{self, Axis, End, orient, plan};
 use crate::points::{Points, SitePoint};
+use crate::refine::{Refined, Rings, refine_with};
+use crate::subdivision::Subdivision;
 use crate::surface::{self, Face, Mesh, OUTSIDE, turned};
+use construct_params::Length;
 use construct_solver::Point;
+use kit_core::Id;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -81,13 +113,27 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub struct Tile {
     /// Its faces, by their corners.
     pub faces: Vec<Face>,
-    /// Its outline, holding every corner on its edges.
+    /// Its outline, holding every corner on its edges, when it is one ring running anticlockwise;
+    /// none otherwise (a site with a longest side kept, [`Tile::rings`]).
     pub outline: Vec<[i64; 3]>,
+    /// Its rings: its outline alone, or, for a site with a longest side kept, the sides of its
+    /// faces with no face across, joined into rings round each piece (anticlockwise) and each hole
+    /// (clockwise), each from its least corner, by their least corners; none for a cell with no
+    /// triangle kept.
+    pub rings: Vec<Vec<[i64; 3]>>,
     /// The cell's square `[x0, y0, x1, y1]`: an outline edge along one of its sides is shared
     /// with the tile beside it, any other is the site's own edge.
     pub square: [i64; 4],
+    /// The parts in the cell of the site's breaklines, each `[[x, y], [x, y]]` from its lesser end,
+    /// in order: those along a side of its faces.
+    pub breaks: Vec<[[i64; 2]; 2]>,
     /// The site's contours in the cell ([`contours_in`]).
     pub contours: Vec<Contour>,
+    /// Each face's sub-division, by its place in [`Tile::subdivisions`]; none for the site's own
+    /// ground. Empty for a site with no sub-division.
+    pub regions: Vec<Option<usize>>,
+    /// The sub-divisions the faces lie in, by ID, in order.
+    pub subdivisions: Vec<Id>,
 }
 
 impl Tile {
@@ -114,12 +160,23 @@ pub enum Step {
 pub struct Known<'a> {
     /// Each cell read, with its points (none for a cell with no record).
     pub points: &'a BTreeMap<Cell, Points>,
+    /// Each cell read that the segments of breaklines meet, with them.
+    pub breaks: &'a BTreeMap<Cell, Breaks>,
     /// Each block read, with its marks (a block with no record marked as one).
     pub blocks: &'a BTreeMap<Block, Marks>,
     /// The site's outline, once read.
     pub outline: Option<&'a [[i64; 3]]>,
     /// The blocks holding points, from the site's summary, once read.
     pub held: Option<&'a BTreeSet<Block>>,
+    /// Whether the site has sub-divisions: only then are the three below read.
+    pub subdivided: bool,
+    /// Each block read for its sub-divisions, with those it lists (none for a block with no
+    /// record).
+    pub index: &'a BTreeMap<Block, BTreeSet<Id>>,
+    /// The blocks that list sub-divisions, from the site's listing, once read.
+    pub listed: Option<&'a BTreeSet<Block>>,
+    /// Each sub-division read, by ID.
+    pub subdivisions: &'a BTreeMap<Id, Subdivision>,
 }
 
 impl Known<'_> {
@@ -142,13 +199,25 @@ pub struct Need {
     pub outline: bool,
     /// Whether to read the site's summary.
     pub summary: bool,
+    /// Blocks whose lists of sub-divisions to read.
+    pub index: BTreeSet<Block>,
+    /// Whether to read the site's listing of the blocks that list sub-divisions.
+    pub listing: bool,
+    /// Sub-divisions to read, by ID.
+    pub subdivisions: BTreeSet<Id>,
 }
 
 impl Need {
     /// Whether it asks for nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.cells.is_empty() && self.blocks.is_empty() && !self.outline && !self.summary
+        self.cells.is_empty()
+            && self.blocks.is_empty()
+            && !self.outline
+            && !self.summary
+            && self.index.is_empty()
+            && !self.listing
+            && self.subdivisions.is_empty()
     }
 }
 
@@ -160,6 +229,9 @@ const WIDE: u64 = 64;
 /// steps from the origin either way.
 const PLANE: [i64; 4] = [-(1 << 41), -(1 << 41), 1 << 41, 1 << 41];
 
+/// A tile's corners by place and its kept edges, by the corners' numbers.
+type Corners = (Vec<[i64; 3]>, BTreeSet<[usize; 2]>);
+
 /// A tile's corners and edges, and the cell it is cut to.
 struct Cut<'a> {
     outline: &'a [[i64; 3]],
@@ -168,6 +240,10 @@ struct Cut<'a> {
     at: &'a [[i64; 3]],
     /// The ground's triangles that meet the cell.
     near: Vec<[[i64; 3]; 3]>,
+    /// The breaklines' segments that meet the cell.
+    breaks: Vec<Segment>,
+    /// The pieces of the sub-divisions' outlines that meet the cell: kept as edges, never drawn.
+    seams: Vec<Segment>,
 }
 
 /// The tile over `cell` of a site whose cells are `size` grid steps across, from what has been read
@@ -183,6 +259,7 @@ pub fn tile(
     size: i64,
     cell: Cell,
     rule: &ContourRule,
+    longest: Option<Length>,
 ) -> Result<Step, SiteError> {
     let square = cell
         .square(size)
@@ -223,22 +300,18 @@ pub fn tile(
         }
         // None of them holds a point: the tile works out which cells to read from none.
     }
-    let mut at: Vec<[i64; 3]> = known
-        .points
-        .values()
-        .flat_map(|points| points.points().iter().map(SitePoint::corner))
-        .collect();
-    at.sort_unstable();
-    let mesh = surface::delaunay(&at)?;
-    let point = |v: usize| at.get(v).copied().unwrap_or([0, 0, 0]);
-    let near: Vec<[[i64; 3]; 3]> = mesh
-        .faces()
-        .map(|(_, corners, _)| corners.map(point))
-        .filter(|t| triangle_meets(*t, square))
-        .collect();
+    let (at, segments, mesh) = ground_of(known)?;
+    // With sub-divisions, the triangles a step beyond the cell are cut too, and those within two
+    // steps of them bend their edges: each must be one of the whole site's ground.
+    let grown = if known.subdivided {
+        grow(square, 1)?
+    } else {
+        square
+    };
+    let (near, around) = near_and_around(&mesh, &at, grown, known.subdivided);
     let whole = known.outline;
     let bounds = whole.map_or(PLANE, outline_box);
-    for t in &near {
+    for t in near.iter().chain(&around) {
         match reach(*t, size, whole, bounds) {
             Some(boxes) => {
                 for wanted in held_in(known, &boxes, size, &mut want) {
@@ -250,7 +323,10 @@ pub fn tile(
             None => want.outline = true,
         }
     }
-    let short = unreached(whole, &mesh, &at, square);
+    let short = unreached(whole, &mesh, &at, |p, q| {
+        segment_meets(p, q, grown)
+            || (known.subdivided && near.iter().any(|f| close_side(*f, p, q)))
+    });
     if near.is_empty() || !short.is_empty() {
         match whole {
             // Going further needs the site's edge.
@@ -266,15 +342,479 @@ pub fn tile(
     if !want.is_empty() {
         return Ok(Step::Need(want));
     }
-    let ground: Vec<Face> = near.iter().map(|t| Face { corners: *t }).collect();
+    if known.subdivided {
+        let subdivisions = subdivisions_near(known, &near, size, &mut want);
+        if !want.is_empty() {
+            return Ok(Step::Need(want));
+        }
+        let uncut = Uncut {
+            outline,
+            read: whole.is_some(),
+            square,
+            at: &at,
+            near: &near,
+            around: &around,
+            segments: &segments,
+        };
+        return cut_refined(&uncut, &subdivisions, rule, longest);
+    }
+    let breaks: Vec<Segment> = segments
+        .into_iter()
+        .filter(|[p, q]| meets_square(plan(*p), plan(*q), square))
+        .collect();
+    cut(outline, square, &at, near, breaks, rule, longest)
+}
+
+/// The constrained triangulation of `at` (in order, each place once) keeping every segment of
+/// `segments`, whose ends are among `at`.
+fn constrained(at: &[[i64; 3]], segments: &BTreeSet<Segment>) -> Result<Mesh, SiteError> {
+    if at.windows(2).any(|pair| match pair {
+        [a, b] => plan(*a) == plan(*b),
+        _ => false,
+    }) {
+        return Err(broken(
+            "a breakline's end and a point stand at one place at two elevations",
+        ));
+    }
+    let mut edges = Vec::with_capacity(segments.len());
+    for [p, q] in segments {
+        let (Ok(a), Ok(b)) = (at.binary_search(p), at.binary_search(q)) else {
+            return Err(broken("a breakline's end is not among the points"));
+        };
+        edges.push([a, b]);
+    }
+    surface::constrained(at, edges)
+}
+
+/// The tile over `square` once every triangle of the ground meeting it, `near`, is known: cut as
+/// [`Cut::tile`] cuts it, or, with a longest side kept, as [`Cut::trimmed`] does.
+fn cut(
+    outline: &[[i64; 3]],
+    square: [i64; 4],
+    at: &[[i64; 3]],
+    near: Vec<[[i64; 3]; 3]>,
+    breaks: Vec<Segment>,
+    rule: &ContourRule,
+    longest: Option<Length>,
+) -> Result<Step, SiteError> {
+    let Some(longest) = longest else {
+        let ground: Vec<Face> = near.iter().map(|t| Face { corners: *t }).collect();
+        let contours = contours_in(&ground, outline, rule, square)?;
+        let cut = Cut {
+            outline,
+            square,
+            at,
+            near,
+            breaks,
+            seams: Vec::new(),
+        };
+        return cut.tile(contours).map(Step::Built);
+    };
+    let kept: BTreeSet<[[i64; 3]; 3]> = near
+        .iter()
+        .copied()
+        .filter(|t| short_enough(*t, longest))
+        .collect();
+    let ground: Vec<Face> = kept.iter().map(|t| Face { corners: *t }).collect();
     let contours = contours_in(&ground, outline, rule, square)?;
     let cut = Cut {
         outline,
         square,
-        at: &at,
+        at,
         near,
+        breaks,
+        seams: Vec::new(),
     };
-    cut.tile(contours).map(Step::Built)
+    cut.trimmed(&kept, contours).map(Step::Built)
+}
+
+/// What the cut of a sub-divided site's tile works from.
+struct Uncut<'a> {
+    /// The site's outline, or the box of the nine cells round an inside cell while it is not read.
+    outline: &'a [[i64; 3]],
+    /// Whether `outline` is the site's.
+    read: bool,
+    square: [i64; 4],
+    /// Every point loaded, by `x`, then `y`.
+    at: &'a [[i64; 3]],
+    /// The ground's triangles that meet the cell's square grown a step.
+    near: &'a [[[i64; 3]; 3]],
+    /// The ground's triangles within two steps of them ([`close`]).
+    around: &'a [[[i64; 3]; 3]],
+    /// Every breakline segment loaded.
+    segments: &'a BTreeSet<Segment>,
+}
+
+/// The segment from `p` to `q` with its lesser end first.
+fn in_order(p: [i64; 2], q: [i64; 2]) -> [[i64; 2]; 2] {
+    if p <= q { [p, q] } else { [q, p] }
+}
+
+/// The places of a site's ground, each once and in order, its breaklines' segments, and its
+/// triangulation.
+type Ground = (Vec<[i64; 3]>, BTreeSet<Segment>, Mesh);
+
+/// The places loaded, each once and in order, the breaklines' segments read, and the ground's
+/// triangulation of the places keeping those segments.
+fn ground_of(known: &Known<'_>) -> Result<Ground, SiteError> {
+    let mut at: Vec<[i64; 3]> = known
+        .points
+        .values()
+        .flat_map(|points| points.points().iter().map(SitePoint::corner))
+        .collect();
+    let segments: BTreeSet<Segment> = known
+        .breaks
+        .values()
+        .flat_map(|breaks| breaks.segments().iter().copied())
+        .collect();
+    let mesh = if segments.is_empty() {
+        at.sort_unstable();
+        surface::delaunay(&at)?
+    } else {
+        at.extend(segments.iter().flatten());
+        at.sort_unstable();
+        at.dedup();
+        constrained(&at, &segments)?
+    };
+    Ok((at, segments, mesh))
+}
+
+/// Triangles of the ground, each by its corners.
+type Triangles = Vec<[[i64; 3]; 3]>;
+
+/// The triangles of `mesh` (over the places `at`) that meet `grown`, and, for a sub-divided site,
+/// the others close to them, whose edges a cut along an outline may bend.
+fn near_and_around(
+    mesh: &Mesh,
+    at: &[[i64; 3]],
+    grown: [i64; 4],
+    subdivided: bool,
+) -> (Triangles, Triangles) {
+    let point = |v: usize| at.get(v).copied().unwrap_or([0, 0, 0]);
+    let near: Triangles = mesh
+        .faces()
+        .map(|(_, corners, _)| corners.map(point))
+        .filter(|t| triangle_meets(*t, grown))
+        .collect();
+    let around: Triangles = if subdivided {
+        mesh.faces()
+            .map(|(_, corners, _)| corners.map(point))
+            .filter(|t| !triangle_meets(*t, grown) && near.iter().any(|f| close(*f, *t)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    (near, around)
+}
+
+/// The tile of a sub-divided site, as the module header says: the triangles of `uncut` cut along
+/// the outlines of `subdivisions` ([`refine_with`]), the parts meeting the cell then cut to it as
+/// [`cut`] cuts the ground, with every piece of outline and of breakline as the cut along the
+/// outlines bends it; each face then in the sub-division holding its middle. A longest side is
+/// held to the ground's own triangles, each part kept where the triangle it is cut from is.
+fn cut_refined(
+    uncut: &Uncut<'_>,
+    subdivisions: &[(&Id, &Subdivision)],
+    rule: &ContourRule,
+    longest: Option<Length>,
+) -> Result<Step, SiteError> {
+    let Uncut {
+        outline,
+        read,
+        square,
+        at,
+        near,
+        around,
+        segments,
+    } = *uncut;
+    let faces: Vec<Face> = near.iter().map(|t| Face { corners: *t }).collect();
+    let others: Vec<Face> = around.iter().map(|t| Face { corners: *t }).collect();
+    let rings: Vec<Rings> = subdivisions
+        .iter()
+        .map(|(_, sub)| sub.rings().clone())
+        .collect();
+    let refined = refine_with(&faces, &others, &rings)?;
+    // The parts meeting the cell with every corner in the site's outline, and every corner by its
+    // place: the points loaded and those parts' corners.
+    let mut by_place: BTreeMap<[i64; 2], i64> = at.iter().map(|p| (plan(*p), p[2])).collect();
+    let mut cut_near = Vec::new();
+    let mut kept = BTreeSet::new();
+    let mut sides: BTreeSet<[[i64; 2]; 2]> = BTreeSet::new();
+    for (part, from) in refined.parts.iter().zip(&refined.from) {
+        let t = part.face.corners;
+        if !triangle_meets(t, square) {
+            continue;
+        }
+        if t.iter().any(|p| !hull::contains(outline, plan(*p))) {
+            if !read {
+                return Ok(Step::Need(Need {
+                    outline: true,
+                    ..Need::default()
+                }));
+            }
+            continue;
+        }
+        for p in t {
+            match by_place.get(&plan(p)) {
+                Some(z) if *z != p[2] => {
+                    return Err(broken("the cut along an outline moves a point's elevation"));
+                }
+                Some(_) => {}
+                None => {
+                    by_place.insert(plan(p), p[2]);
+                }
+            }
+        }
+        for k in 0..3 {
+            let [p, q, _] = turned(t, k);
+            sides.insert(in_order(plan(p), plan(q)));
+        }
+        cut_near.push(t);
+        if longest.is_some_and(|l| near.get(*from).is_some_and(|whole| short_enough(*whole, l))) {
+            kept.insert(t);
+        }
+    }
+    let (seams, breaks) = seams_and_breaks(&refined, &sides, segments, square, &by_place)?;
+    let ground: Vec<Face> = near
+        .iter()
+        .filter(|t| triangle_meets(**t, square) && longest.is_none_or(|l| short_enough(**t, l)))
+        .map(|t| Face { corners: *t })
+        .collect();
+    let contours = contours_in(&ground, outline, rule, square)?;
+    let corners: Vec<[i64; 3]> = by_place.iter().map(|(p, z)| [p[0], p[1], *z]).collect();
+    let cut = Cut {
+        outline,
+        square,
+        at: &corners,
+        near: cut_near,
+        breaks: breaks.into_iter().collect(),
+        seams,
+    };
+    let mut tile = match longest {
+        None => cut.tile(contours)?,
+        Some(_) => cut.trimmed(&kept, contours)?,
+    };
+    regions_of(&mut tile, &refined, subdivisions)?;
+    Ok(Step::Built(tile))
+}
+
+/// The outlines' pieces along the parts' `sides` that meet the cell `square`, and the breaklines'
+/// pieces as the cut along the outlines bent them, each where both its ends are corners kept (by
+/// their places, `by_place`).
+fn seams_and_breaks(
+    refined: &Refined,
+    sides: &BTreeSet<[[i64; 2]; 2]>,
+    segments: &BTreeSet<Segment>,
+    square: [i64; 4],
+    by_place: &BTreeMap<[i64; 2], i64>,
+) -> Result<(Vec<Segment>, BTreeSet<Segment>), SiteError> {
+    let lifted = |[p, q]: [[i64; 2]; 2]| -> Option<Segment> {
+        let z = |v: [i64; 2]| by_place.get(&v).map(|z| [v[0], v[1], *z]);
+        Some([z(p)?, z(q)?])
+    };
+    let mut seams = Vec::new();
+    for piece in &refined.pieces {
+        if sides.contains(piece) && meets_square(piece[0], piece[1], square) {
+            seams.extend(lifted(*piece));
+        }
+    }
+    let mut breaks: BTreeSet<Segment> = BTreeSet::new();
+    for [u, v] in segments {
+        if !meets_square(plan(*u), plan(*v), square) {
+            continue;
+        }
+        let chain = refined
+            .bent
+            .get(&in_order(plan(*u), plan(*v)))
+            .ok_or_else(|| broken("a breakline meeting the cell is not an edge of its ground"))?;
+        for pair in chain.windows(2) {
+            if let [p, q] = *pair
+                && meets_square(p, q, square)
+                && let Some(piece) = lifted(in_order(p, q))
+            {
+                breaks.insert(piece);
+            }
+        }
+    }
+    Ok((seams, breaks))
+}
+
+/// Each face of `tile` in the sub-division holding its middle, the sub-divisions numbered in
+/// order, and their IDs.
+fn regions_of(
+    tile: &mut Tile,
+    refined: &Refined,
+    subdivisions: &[(&Id, &Subdivision)],
+) -> Result<(), SiteError> {
+    let reach = || SiteError::Malformed("a place is beyond the grid's reach".to_owned());
+    let mut found = Vec::with_capacity(tile.faces.len());
+    for face in &tile.faces {
+        let [a, b, c] = face.corners.map(plan);
+        let middle = [
+            a[0].checked_add(b[0])
+                .and_then(|s| s.checked_add(c[0]))
+                .ok_or_else(reach)?,
+            a[1].checked_add(b[1])
+                .and_then(|s| s.checked_add(c[1]))
+                .ok_or_else(reach)?,
+        ];
+        found.push(refined.region(middle, 3)?);
+    }
+    let used: BTreeSet<usize> = found.iter().flatten().copied().collect();
+    let number: BTreeMap<usize, usize> = used.iter().enumerate().map(|(n, r)| (*r, n)).collect();
+    tile.regions = found
+        .into_iter()
+        .map(|r| r.and_then(|r| number.get(&r).copied()))
+        .collect();
+    tile.subdivisions = used
+        .iter()
+        .filter_map(|r| subdivisions.get(*r))
+        .map(|(id, _)| (*id).clone())
+        .collect();
+    Ok(())
+}
+
+/// The sub-divisions listed by the blocks (4 by 4 cells `size` steps across) that the triangles
+/// `near` meet, by ID, each with its sub-division: a triangle over at most [`WIDE`] blocks reads
+/// the list of each, a wider one those of the blocks in its box that the site's listing names.
+/// What is not read yet goes to `want`.
+fn subdivisions_near<'a>(
+    known: &Known<'a>,
+    near: &[[[i64; 3]; 3]],
+    size: i64,
+    want: &mut Need,
+) -> Vec<(&'a Id, &'a Subdivision)> {
+    let across = size.max(1).saturating_mul(BLOCK);
+    let index = known.index;
+    let mut ids: BTreeSet<&'a Id> = BTreeSet::new();
+    let mut take = |block: Block, want: &mut Need| match index.get(&block) {
+        Some(listed) => ids.extend(listed),
+        None => {
+            want.index.insert(block);
+        }
+    };
+    for t in near {
+        if let Ok(blocks) = cells_meeting(t, across, false, WIDE) {
+            for b in blocks {
+                take(Block { i: b.i, j: b.j }, want);
+            }
+            continue;
+        }
+        let Some(listed) = known.listed else {
+            want.listing = true;
+            continue;
+        };
+        let [x0, y0, x1, y1] = outline_box(t);
+        let (i0, i1) = (x0.div_euclid(across), x1.div_euclid(across));
+        let (j0, j1) = (y0.div_euclid(across), y1.div_euclid(across));
+        for b in listed
+            .iter()
+            .filter(|b| (i0..=i1).contains(&b.i) && (j0..=j1).contains(&b.j))
+        {
+            take(*b, want);
+        }
+    }
+    let mut out = Vec::new();
+    for id in ids {
+        match known.subdivisions.get_key_value(id) {
+            Some(found) => out.push(found),
+            None => {
+                want.subdivisions.insert(id.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The `square` grown `by` grid steps on every side.
+fn grow(square: [i64; 4], by: i64) -> Result<[i64; 4], SiteError> {
+    let far = || SiteError::Malformed("the cell is beyond the grid".to_owned());
+    let [x0, y0, x1, y1] = square;
+    Ok([
+        x0.checked_sub(by).ok_or_else(far)?,
+        y0.checked_sub(by).ok_or_else(far)?,
+        x1.checked_add(by).ok_or_else(far)?,
+        y1.checked_add(by).ok_or_else(far)?,
+    ])
+}
+
+/// How near, in grid steps, the corners and crossings that bend a triangle's edges can be
+/// ([`crate::refine`]).
+const BENDS: i64 = 2;
+
+/// Whether the triangle `t` comes within [`BENDS`] grid steps of the triangle `f` (both
+/// anticlockwise), or a little further: distances are taken by spans, never square roots, so a
+/// place up to half as far again can count.
+fn close(f: [[i64; 3]; 3], t: [[i64; 3]; 3]) -> bool {
+    let c = t.map(plan);
+    let holds = (0..3).all(|k| {
+        let [a, b, _] = turned(c, k);
+        orient(a, b, plan(f[0])) >= 0
+    });
+    holds
+        || (0..3).any(|k| {
+            let [p, q, _] = turned(t, k);
+            close_side(f, plan(p), plan(q))
+        })
+}
+
+/// Whether the segment from `p` to `q` comes within [`BENDS`] grid steps of the triangle `f`
+/// (anticlockwise), as [`close`] takes it: an end inside it, or a side of it within reach.
+fn close_side(f: [[i64; 3]; 3], p: [i64; 2], q: [i64; 2]) -> bool {
+    let c = f.map(plan);
+    let holds = (0..3).all(|k| {
+        let [a, b, _] = turned(c, k);
+        orient(a, b, p) >= 0
+    });
+    holds
+        || (0..3).any(|k| {
+            let [a, b, _] = turned(c, k);
+            sides_close(a, b, p, q)
+        })
+}
+
+/// Whether the segments `a b` and `p q` meet or come within [`BENDS`] grid steps of each other,
+/// as [`close`] takes it: their boxes grown that far meet, and they cross or an end of one is
+/// within reach of the other.
+fn sides_close(a: [i64; 2], b: [i64; 2], p: [i64; 2], q: [i64; 2]) -> bool {
+    let apart = |u: i64, v: i64, s: i64, t: i64| {
+        u.min(v).saturating_sub(BENDS) > s.max(t) || s.min(t).saturating_sub(BENDS) > u.max(v)
+    };
+    if apart(a[0], b[0], p[0], q[0]) || apart(a[1], b[1], p[1], q[1]) {
+        return false;
+    }
+    let either = |s: i128, t: i128| (s >= 0 && t <= 0) || (s <= 0 && t >= 0);
+    let crossing =
+        either(orient(a, b, p), orient(a, b, q)) && either(orient(p, q, a), orient(p, q, b));
+    crossing
+        || near_point(p, a, b)
+        || near_point(q, a, b)
+        || near_point(a, p, q)
+        || near_point(b, p, q)
+}
+
+/// Whether `c` is within [`BENDS`] grid steps of the segment `a b`, as [`close`] takes it: inside
+/// the segment's box grown that far, and that far from its line measured by its spans.
+fn near_point(c: [i64; 2], a: [i64; 2], b: [i64; 2]) -> bool {
+    let within = |v: i64, s: i64, t: i64| {
+        s.min(t).saturating_sub(BENDS) <= v && v <= s.max(t).saturating_add(BENDS)
+    };
+    if !within(c[0], a[0], b[0]) || !within(c[1], a[1], b[1]) {
+        return false;
+    }
+    let spans = u128::from(a[0].abs_diff(b[0])).saturating_add(u128::from(a[1].abs_diff(b[1])));
+    orient(a, b, c).unsigned_abs() <= u128::from(BENDS.unsigned_abs()).saturating_mul(spans)
+}
+
+/// Whether every side of `t` is at most `longest` long in plan. Each square is within 2^84.
+pub(crate) fn short_enough(t: [[i64; 3]; 3], longest: Length) -> bool {
+    let most = i128::from(longest.steps()).saturating_mul(i128::from(longest.steps()));
+    (0..3).all(|k| {
+        let [p, q, _] = turned(t, k);
+        let dx = i128::from(q[0]).saturating_sub(i128::from(p[0]));
+        let dy = i128::from(q[1]).saturating_sub(i128::from(p[1]));
+        dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)) <= most
+    })
 }
 
 /// The marks of `cell` and the eight round it whose blocks are read; the blocks not read yet go to
@@ -677,15 +1217,16 @@ fn circle_box(t: [[i64; 3]; 3]) -> Option<[i64; 4]> {
     ])
 }
 
-/// The edges of the loaded points' outline that meet the cell and are not edges of the site's
-/// outline (all of them while the outline is not read: then the cell is clear of its edge), each
+/// The edges of the loaded points' outline that `meets` (those meeting the cell, or on a
+/// sub-divided site those near the triangles it cuts) and are not edges of the site's outline
+/// (all of them while the outline is not read: then the cell is clear of its edge), each
 /// `[p, q, r]`: from `p` to `q`, `r` the third corner of the triangle inside it. With none, the
-/// site's ground reaches no further into the cell than theirs.
+/// site's ground reaches no further there than theirs.
 fn unreached(
     outline: Option<&[[i64; 3]]>,
     mesh: &Mesh,
     at: &[[i64; 3]],
-    square: [i64; 4],
+    meets: impl Fn([i64; 2], [i64; 2]) -> bool,
 ) -> Vec<[[i64; 2]; 3]> {
     let site: BTreeSet<([i64; 2], [i64; 2])> = outline
         .map(|outline| {
@@ -700,7 +1241,7 @@ fn unreached(
         for k in 0..3 {
             let [across, _, _] = turned(beside, k);
             let [p, q, r] = turned(corners, k).map(point);
-            if across == OUTSIDE && segment_meets(p, q, square) && !site.contains(&(p, q)) {
+            if across == OUTSIDE && meets(p, q) && !site.contains(&(p, q)) {
                 out.push([p, q, r]);
             }
         }
@@ -883,6 +1424,12 @@ impl Cut<'_> {
         ]
     }
 
+    /// Where the site's outline meets each of the cell's sides' lines, in [`Cut::sides`]' order.
+    fn meets(&self) -> [Option<(End, End)>; 4] {
+        self.sides()
+            .map(|side| hull::meet_line(self.outline, side.axis, side.across))
+    }
+
     /// The tile, as the module header says.
     fn tile(&self, contours: Vec<Contour>) -> Result<Tile, SiteError> {
         let runs = self
@@ -891,12 +1438,275 @@ impl Cut<'_> {
             .into_iter()
             .collect::<Result<Vec<_>, _>>()?;
         let ring = self.ring(&runs)?;
-        let faces = self.faces(&ring)?;
+        let parts = self.parts(&self.breaks)?;
+        let faces = self.faces(&ring, &self.with_seams(&parts)?)?;
         Ok(Tile {
+            breaks: drawn(parts, &faces),
             faces,
+            rings: vec![ring.clone()],
             outline: ring,
             square: self.square,
             contours,
+            regions: Vec::new(),
+            subdivisions: Vec::new(),
+        })
+    }
+
+    /// Each segment of `list` (the breaklines' or the outlines' pieces) cut to the cell, by its
+    /// ends' places as [`Cut::cut_to_cell`] gives them, in order; none for one that only touches
+    /// the cell.
+    fn parts(&self, list: &[Segment]) -> Result<Vec<[[i64; 2]; 2]>, SiteError> {
+        let meets = self.meets();
+        let mut out = BTreeSet::new();
+        for [u, v] in list {
+            if let Some(part) = self.cut_to_cell(&meets, *u, *v)? {
+                out.insert(part);
+            }
+        }
+        Ok(out.into_iter().collect())
+    }
+
+    /// The edges the tile keeps besides the ground's own: the breaklines' `parts` and the
+    /// outlines' pieces cut to the cell, in order.
+    fn with_seams(&self, parts: &[[[i64; 2]; 2]]) -> Result<Vec<[[i64; 2]; 2]>, SiteError> {
+        if self.seams.is_empty() {
+            return Ok(parts.to_vec());
+        }
+        let mut out: BTreeSet<[[i64; 2]; 2]> = parts.iter().copied().collect();
+        out.extend(self.parts(&self.seams)?);
+        Ok(out.into_iter().collect())
+    }
+
+    /// The tile of a site with a longest side kept, `kept` the triangles of `near` short enough,
+    /// as the module header says: the cell cut by the site's outline as [`Cut::tile`] cuts it,
+    /// with every edge between a kept triangle and one that is not held as a kept edge, cut to
+    /// the cell at the seams its crossings make; the faces split into parts across the kept
+    /// edges, each part kept where its faces lie in kept triangles.
+    fn trimmed(
+        &self,
+        kept: &BTreeSet<[[i64; 3]; 3]>,
+        contours: Vec<Contour>,
+    ) -> Result<Tile, SiteError> {
+        let runs = self
+            .sides()
+            .map(|side| self.run(side))
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?;
+        let ring = self.ring(&runs)?;
+        let parts = self.parts(&self.breaks)?;
+        let (corners, mut fixed) = self.corners_and_edges(&ring, &self.with_seams(&parts)?)?;
+        let index: BTreeMap<[i64; 2], usize> = corners
+            .iter()
+            .enumerate()
+            .map(|(n, p)| (plan(*p), n))
+            .collect();
+        // Each edge of the ground: whether a kept triangle, and one that is not, is beside it.
+        let mut beside: BTreeMap<([i64; 3], [i64; 3]), (bool, bool)> = BTreeMap::new();
+        for t in &self.near {
+            let keeps = kept.contains(t);
+            for k in 0..3 {
+                let [p, q, _] = turned(*t, k);
+                let slot = beside.entry((p.min(q), p.max(q))).or_insert((false, false));
+                if keeps {
+                    slot.0 = true;
+                } else {
+                    slot.1 = true;
+                }
+            }
+        }
+        let meets = self.meets();
+        for ((u, v), sides) in beside {
+            if sides != (true, true) {
+                continue;
+            }
+            let Some([p, q]) = self.cut_to_cell(&meets, u, v)? else {
+                continue;
+            };
+            let (Some(p), Some(q)) = (index.get(&p), index.get(&q)) else {
+                return Err(broken("a kept edge's end is not among the tile's corners"));
+            };
+            if p != q {
+                fixed.insert([*p.min(q), *p.max(q)]);
+            }
+        }
+        let mesh = surface::constrained(&corners, fixed.into_iter().collect())?;
+        let outside = outside_of(&mesh);
+        let point = |v: usize| corners.get(v).copied().unwrap_or([0, 0, 0]);
+        let pieces = parts_of(&mesh, &outside);
+        let mut keeps: Vec<Option<bool>> = vec![None; pieces.count];
+        for (f, face, _) in mesh.faces() {
+            let Some(part) = pieces.of.get(f).copied().flatten() else {
+                continue;
+            };
+            let Some(held) = self.holder(face.map(point)) else {
+                continue;
+            };
+            let k = kept.contains(&held);
+            match keeps.get_mut(part) {
+                Some(slot @ None) => *slot = Some(k),
+                Some(Some(was)) if *was != k => {
+                    return Err(broken("a part of a tile is both kept and not"));
+                }
+                _ => {}
+            }
+        }
+        if keeps.iter().any(Option::is_none) {
+            return Err(broken("a part of a tile lies in no triangle of the ground"));
+        }
+        let keep = |f: usize| {
+            pieces
+                .of
+                .get(f)
+                .copied()
+                .flatten()
+                .and_then(|part| keeps.get(part).copied().flatten())
+                == Some(true)
+        };
+        let faces: Vec<Face> = surface::in_order_of(&mesh, keep)
+            .into_iter()
+            .map(|t| Face {
+                corners: t.map(point),
+            })
+            .collect();
+        let rings = rings_of(&mesh, &keep, &point)?;
+        let outline = match rings.as_slice() {
+            [one] if hull::area(one) > 0 => one.clone(),
+            _ => Vec::new(),
+        };
+        Ok(Tile {
+            breaks: drawn(parts, &faces),
+            faces,
+            outline,
+            rings,
+            square: self.square,
+            contours,
+            regions: Vec::new(),
+            subdivisions: Vec::new(),
+        })
+    }
+
+    /// The tile's corners (every point in the cell and every corner of `ring`, by place) and the
+    /// kept edges every tile holds: the sides of the ground's triangles wholly in the cell, and
+    /// the ring's edges.
+    fn corners_and_edges(
+        &self,
+        ring: &[[i64; 3]],
+        parts: &[[[i64; 2]; 2]],
+    ) -> Result<Corners, SiteError> {
+        let [x0, y0, x1, y1] = self.square;
+        let within = |p: &[i64; 3]| x0 <= p[0] && p[0] <= x1 && y0 <= p[1] && p[1] <= y1;
+        let mut by_place: BTreeMap<[i64; 2], i64> = self
+            .at
+            .iter()
+            .filter(|p| within(p))
+            .map(|p| (plan(*p), p[2]))
+            .collect();
+        for p in ring {
+            match by_place.get(&plan(*p)) {
+                Some(z) if *z != p[2] => {
+                    return Err(broken("a tile's outline moves a point's elevation"));
+                }
+                Some(_) => {}
+                None => {
+                    by_place.insert(plan(*p), p[2]);
+                }
+            }
+        }
+        let corners: Vec<[i64; 3]> = by_place.iter().map(|(p, z)| [p[0], p[1], *z]).collect();
+        let index: BTreeMap<[i64; 2], usize> =
+            by_place.keys().enumerate().map(|(n, p)| (*p, n)).collect();
+        let number = |p: [i64; 3]| index.get(&plan(p)).copied();
+        let mut fixed: BTreeSet<[usize; 2]> = BTreeSet::new();
+        let sides = self
+            .near
+            .iter()
+            .filter(|t| t.iter().all(within))
+            .flat_map(|t| (0..3).map(|k| turned(*t, k)))
+            .map(|[p, q, _]| (p, q))
+            .chain(hull::edges(ring).map(|(_, p, q)| (p, q)));
+        for (p, q) in sides {
+            let (Some(p), Some(q)) = (number(p), number(q)) else {
+                return Err(broken("a kept edge's corner is not among the tile's"));
+            };
+            fixed.insert([p.min(q), p.max(q)]);
+        }
+        keep_parts(&index, parts, &mut fixed)?;
+        Ok((corners, fixed))
+    }
+
+    /// The part of the ground's edge from `u` to `v` in the cell, by its ends' places: an end in
+    /// the cell as it is, a crossing of a side's line that lies within the side exactly at its seam
+    /// (its place rounded to the nearest step along the side, as [`Cut::inner_seams`] puts it, or
+    /// outward where it is the outline's own crossing, `meets` for that side, as [`Cut::run`] puts
+    /// the tile's corner there); `None` where it only touches the cell.
+    fn cut_to_cell(
+        &self,
+        meets: &[Option<(End, End)>; 4],
+        u: [i64; 3],
+        v: [i64; 3],
+    ) -> Result<Option<[[i64; 2]; 2]>, SiteError> {
+        let [x0, y0, x1, y1] = self.square;
+        let within = |p: [i64; 3]| x0 <= p[0] && p[0] <= x1 && y0 <= p[1] && p[1] <= y1;
+        let mut ends: BTreeSet<[i64; 2]> = BTreeSet::new();
+        for p in [u, v] {
+            if within(p) {
+                ends.insert(plan(p));
+            }
+        }
+        for (side, meet) in self.sides().into_iter().zip(meets) {
+            let (ua, _) = side.axis.split(u);
+            let (va, _) = side.axis.split(v);
+            let crosses = matches!(
+                (ua.cmp(&side.across), va.cmp(&side.across)),
+                (Ordering::Less, Ordering::Greater) | (Ordering::Greater, Ordering::Less)
+            );
+            if !crosses {
+                continue;
+            }
+            let at = hull::crossing(side.axis, u, v, side.across)
+                .ok_or_else(|| broken("a crossing is past 128 bits"))?;
+            if at.order(Ratio::whole(side.from)) == Some(Ordering::Less)
+                || at.order(Ratio::whole(side.to)) == Some(Ordering::Greater)
+            {
+                continue;
+            }
+            let along = match meet {
+                Some((lo, _)) if at.order(lo.at) == Some(Ordering::Equal) => lo.at.floor(),
+                Some((_, hi)) if at.order(hi.at) == Some(Ordering::Equal) => hi.at.ceil(),
+                _ => at.nearest(),
+            }
+            .ok_or_else(|| broken("a crossing is past 64 bits"))?;
+            ends.insert(side.axis.join(side.across, along));
+        }
+        let mut ends = ends.into_iter();
+        match (ends.next(), ends.next(), ends.next()) {
+            (Some(p), Some(q), None) => Ok(Some([p, q])),
+            (Some(_), Some(_), Some(_)) => {
+                Err(broken("a ground edge meets a cell more than twice"))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The triangle of `near` whose inside holds the middle of the face `t`, if any. Places are
+    /// taken three times over, within 2^43.
+    fn holder(&self, t: [[i64; 3]; 3]) -> Option<[[i64; 3]; 3]> {
+        let three = |p: [i64; 3]| -> Option<[i64; 2]> {
+            Some([p[0].checked_mul(3)?, p[1].checked_mul(3)?])
+        };
+        let [a, b, c] = t;
+        let middle = [
+            a[0].checked_add(b[0])?.checked_add(c[0])?,
+            a[1].checked_add(b[1])?.checked_add(c[1])?,
+        ];
+        self.near.iter().copied().find(|g| {
+            let [p, q, r] = *g;
+            match (three(p), three(q), three(r)) {
+                (Some(p), Some(q), Some(r)) => {
+                    orient(p, q, middle) > 0 && orient(q, r, middle) > 0 && orient(r, p, middle) > 0
+                }
+                _ => false,
+            }
         })
     }
 
@@ -1197,7 +2007,7 @@ impl Cut<'_> {
 
     /// The tile's faces inside `ring`: the ground's triangles wholly in the cell kept, the rest
     /// made again through the ring's corners.
-    fn faces(&self, ring: &[[i64; 3]]) -> Result<Vec<Face>, SiteError> {
+    fn faces(&self, ring: &[[i64; 3]], parts: &[[[i64; 2]; 2]]) -> Result<Vec<Face>, SiteError> {
         let [x0, y0, x1, y1] = self.square;
         let within = |p: &[i64; 3]| x0 <= p[0] && p[0] <= x1 && y0 <= p[1] && p[1] <= y1;
         // Every corner by its place, so that the faces' order and least corners follow places.
@@ -1238,6 +2048,7 @@ impl Cut<'_> {
             };
             kept.insert([p.min(q), p.max(q)]);
         }
+        keep_parts(&index, parts, &mut kept)?;
         let mesh = surface::constrained(&corners, kept.into_iter().collect())?;
         let outside = outside_of(&mesh);
         let point = |v: usize| corners.get(v).copied().unwrap_or([0, 0, 0]);
@@ -1272,6 +2083,42 @@ impl Cut<'_> {
     }
 }
 
+/// Holds each breakline's part in the cell, `parts`, as a kept edge between the tile's corners
+/// numbered by `index`.
+fn keep_parts(
+    index: &BTreeMap<[i64; 2], usize>,
+    parts: &[[[i64; 2]; 2]],
+    kept: &mut BTreeSet<[usize; 2]>,
+) -> Result<(), SiteError> {
+    for [p, q] in parts {
+        let (Some(p), Some(q)) = (index.get(p), index.get(q)) else {
+            return Err(broken(
+                "a breakline's end in the cell is not among the tile's corners",
+            ));
+        };
+        kept.insert([*p.min(q), *p.max(q)]);
+    }
+    Ok(())
+}
+
+/// The parts of `parts` that lie along a side of one of `faces`.
+fn drawn(parts: Vec<[[i64; 2]; 2]>, faces: &[Face]) -> Vec<[[i64; 2]; 2]> {
+    let sides: BTreeSet<[[i64; 2]; 2]> = faces
+        .iter()
+        .flat_map(|f| {
+            (0..3).map(move |k| {
+                let [p, q, _] = turned(f.corners, k);
+                let (a, b) = (plan(p), plan(q));
+                if a < b { [a, b] } else { [b, a] }
+            })
+        })
+        .collect();
+    parts
+        .into_iter()
+        .filter(|part| sides.contains(part))
+        .collect()
+}
+
 /// Which faces lie outside the kept edges round them: those reached from the outside across edges
 /// that are not kept.
 fn outside_of(mesh: &Mesh) -> Vec<bool> {
@@ -1301,6 +2148,148 @@ fn outside_of(mesh: &Mesh) -> Vec<bool> {
         }
     }
     outside
+}
+
+/// The parts of a mesh's faces inside its kept edges: faces beside each other across a side that
+/// is not kept are in one part.
+struct Parts {
+    /// Each face's part, `None` for a face outside.
+    of: Vec<Option<usize>>,
+    /// How many parts.
+    count: usize,
+}
+
+fn parts_of(mesh: &Mesh, outside: &[bool]) -> Parts {
+    let mut of: Vec<Option<usize>> = vec![None; mesh.count()];
+    let mut count = 0_usize;
+    for (f, _, _) in mesh.faces() {
+        if outside.get(f).copied().unwrap_or(true) || of.get(f).copied().flatten().is_some() {
+            continue;
+        }
+        let part = count;
+        count = count.saturating_add(1);
+        let mut stack = vec![f];
+        if let Some(slot) = of.get_mut(f) {
+            *slot = Some(part);
+        }
+        while let Some(g) = stack.pop() {
+            for (h, fixed) in mesh.beside(g).into_iter().zip(mesh.fixed(g)) {
+                if fixed || h == OUTSIDE || outside.get(h).copied().unwrap_or(true) {
+                    continue;
+                }
+                if let Some(slot) = of.get_mut(h)
+                    && slot.is_none()
+                {
+                    *slot = Some(part);
+                    stack.push(h);
+                }
+            }
+        }
+    }
+    Parts { of, count }
+}
+
+/// The rings round the faces `keep` keeps: each side of a kept face with no kept face across,
+/// joined end to end, taking at a corner where more leave the first clockwise from the way back,
+/// so a corner two pieces touch at is in a ring of each; each ring from its least corner, by
+/// their least corners.
+fn rings_of(
+    mesh: &Mesh,
+    keep: &impl Fn(usize) -> bool,
+    point: &impl Fn(usize) -> [i64; 3],
+) -> Result<Vec<Vec<[i64; 3]>>, SiteError> {
+    let mut leaving: BTreeMap<[i64; 2], Vec<[i64; 2]>> = BTreeMap::new();
+    let mut height: BTreeMap<[i64; 2], i64> = BTreeMap::new();
+    for (f, face, beside) in mesh.faces() {
+        if !keep(f) {
+            continue;
+        }
+        for k in 0..3 {
+            let [g, _, _] = turned(beside, k);
+            if g != OUTSIDE && keep(g) {
+                continue;
+            }
+            let [p, q, _] = turned(face, k).map(point);
+            height.insert(plan(p), p[2]);
+            height.insert(plan(q), q[2]);
+            leaving.entry(plan(p)).or_default().push(plan(q));
+        }
+    }
+    let open = || broken("a tile's rings do not close");
+    let mut rings = Vec::new();
+    while let Some((start, first)) = leaving
+        .iter()
+        .find_map(|(at, out)| out.iter().min().map(|q| (*at, *q)))
+    {
+        let mut ring: Vec<[i64; 3]> = Vec::new();
+        let (mut from, mut to) = (start, first);
+        loop {
+            let out = leaving.get_mut(&from).ok_or_else(open)?;
+            let slot = out.iter().position(|q| *q == to).ok_or_else(open)?;
+            out.swap_remove(slot);
+            if out.is_empty() {
+                leaving.remove(&from);
+            }
+            let z = height.get(&from).copied().ok_or_else(open)?;
+            ring.push([from[0], from[1], z]);
+            if to == start {
+                break;
+            }
+            let back = from;
+            from = to;
+            to = leaving
+                .get(&from)
+                .and_then(|out| first_clockwise(from, back, out))
+                .ok_or_else(open)?;
+        }
+        if let Some((least, _)) = ring.iter().enumerate().min_by_key(|(_, p)| plan(**p)) {
+            ring.rotate_left(least);
+        }
+        rings.push(ring);
+    }
+    rings.sort_by_key(|ring| ring.first().map(|p| plan(*p)));
+    Ok(rings)
+}
+
+/// Of the edges leaving `at` to the places `out`, the first clockwise from the way back to
+/// `back`. Each difference is within 2^42 and each product within 2^84.
+fn first_clockwise(at: [i64; 2], back: [i64; 2], out: &[[i64; 2]]) -> Option<[i64; 2]> {
+    let way = |q: [i64; 2]| -> Option<[i128; 2]> {
+        Some([
+            i128::from(q[0]).checked_sub(i128::from(at[0]))?,
+            i128::from(q[1]).checked_sub(i128::from(at[1]))?,
+        ])
+    };
+    let cross = |a: [i128; 2], b: [i128; 2]| -> Option<i128> {
+        a[0].checked_mul(b[1])?.checked_sub(a[1].checked_mul(b[0])?)
+    };
+    let dot = |a: [i128; 2], b: [i128; 2]| -> Option<i128> {
+        a[0].checked_mul(b[0])?.checked_add(a[1].checked_mul(b[1])?)
+    };
+    let d0 = way(back)?;
+    // How far round clockwise from the way back, by halves: 0 short of a half turn, 1 a half
+    // turn, 2 past it, 3 a whole turn; within one, the more clockwise of two is the further.
+    let half = |d: [i128; 2]| -> Option<u8> {
+        Some(match cross(d0, d)?.cmp(&0) {
+            Ordering::Less => 0,
+            Ordering::Equal if dot(d0, d)? < 0 => 1,
+            Ordering::Greater => 2,
+            Ordering::Equal => 3,
+        })
+    };
+    let mut best: Option<([i128; 2], u8, [i64; 2])> = None;
+    for q in out {
+        let d = way(*q)?;
+        let h = half(d)?;
+        let better = match best {
+            None => true,
+            Some((b, bh, _)) => h < bh || (h == bh && cross(b, d)? > 0),
+        };
+        if better {
+            best = Some((d, h, *q));
+        }
+    }
+    best.map(|(_, _, q)| q)
 }
 
 /// The ground's elevation at `k` on the triangle `t` (anticlockwise), rounded to the nearest step;
@@ -1339,8 +2328,12 @@ mod tests {
         Tile {
             faces: Vec::new(),
             outline: Vec::new(),
+            rings: Vec::new(),
             square: [0, 0, 10, 10],
             contours: Vec::new(),
+            breaks: Vec::new(),
+            regions: Vec::new(),
+            subdivisions: Vec::new(),
         }
     }
 
@@ -1493,9 +2486,14 @@ mod tests {
         let points = BTreeMap::new();
         let known = Known {
             points: &points,
+            breaks: &BTreeMap::new(),
             blocks: &blocks,
             outline: None,
             held: Some(&held),
+            subdivided: false,
+            index: &BTreeMap::new(),
+            listed: None,
+            subdivisions: &BTreeMap::new(),
         };
         let mut want = Need::default();
         assert_eq!(
@@ -1513,9 +2511,14 @@ mod tests {
         let (points, blocks) = (BTreeMap::new(), BTreeMap::new());
         let known = Known {
             points: &points,
+            breaks: &BTreeMap::new(),
             blocks: &blocks,
             outline: None,
             held: Some(&held),
+            subdivided: false,
+            index: &BTreeMap::new(),
+            listed: None,
+            subdivisions: &BTreeMap::new(),
         };
         let mut want = Need::default();
         assert!(nearest(Cell { i: 0, j: 0 }, &known, &mut want).is_empty());
@@ -1541,9 +2544,14 @@ mod tests {
         let points = BTreeMap::new();
         let known = Known {
             points: &points,
+            breaks: &BTreeMap::new(),
             blocks: &blocks,
             outline: None,
             held: Some(&held),
+            subdivided: false,
+            index: &BTreeMap::new(),
+            listed: None,
+            subdivisions: &BTreeMap::new(),
         };
         let mut want = Need::default();
         let found = held_in(&known, &[[0, 0, 3_999, 3_999]], 100, &mut want);
@@ -1558,6 +2566,8 @@ mod tests {
             square: [0, 0, 100, 100],
             at: &[],
             near,
+            breaks: Vec::new(),
+            seams: Vec::new(),
         }
     }
 
@@ -1691,9 +2701,11 @@ mod tests {
             square: [0, 0, 100, 100],
             at: &at,
             near: Vec::new(),
+            breaks: Vec::new(),
+            seams: Vec::new(),
         };
         assert_eq!(
-            cut.faces(&ring),
+            cut.faces(&ring, &[]),
             Err(broken("a tile's outline moves a point's elevation"))
         );
     }
@@ -1732,5 +2744,237 @@ mod tests {
         want.sort_unstable();
         assert_eq!(only, want);
         assert!(mesh.count() > 8, "{}", mesh.count());
+    }
+
+    /// A face is held by the triangle of the ground strictly round its middle; one whose middle
+    /// lies on a side of a triangle is held by none.
+    #[test]
+    fn a_face_is_held_by_the_triangle_round_its_middle() {
+        let (a, b, c, d) = ([0, 0, 0], [90, 0, 0], [0, 90, 0], [90, 90, 0]);
+        let outline = [a, b, d, c];
+        let ground = cut(&outline, vec![[a, b, c], [b, d, c]]);
+        assert_eq!(
+            ground.holder([[0, 0, 0], [30, 0, 0], [0, 30, 0]]),
+            Some([a, b, c])
+        );
+        assert_eq!(
+            ground.holder([[60, 60, 0], [80, 60, 0], [70, 80, 0]]),
+            Some([b, d, c])
+        );
+        // Middles on the first triangle's three sides in turn: (30, 0), (45, 45) and (0, 30).
+        for face in [
+            [[20, -10, 0], [50, 0, 0], [20, 10, 0]],
+            [[40, 40, 0], [50, 40, 0], [45, 55, 0]],
+            [[-10, 20, 0], [0, 40, 0], [10, 30, 0]],
+        ] {
+            assert_eq!(ground.holder(face), None, "{face:?}");
+        }
+    }
+
+    /// Faces beside each other across a side that is not kept are one part; a face outside is in
+    /// none, even beside one inside across such a side.
+    #[test]
+    fn parts_join_across_open_sides_and_leave_out_the_outside() {
+        let corners = [[0, 0, 0], [0, 10, 0], [10, 0, 0], [10, 10, 0]];
+        let mesh = surface::constrained(&corners, vec![[0, 1], [0, 2], [1, 3], [2, 3]]).unwrap();
+        let mut outside = outside_of(&mesh);
+        let faces: Vec<usize> = mesh.faces().map(|(f, _, _)| f).collect();
+        assert_eq!(faces.len(), 2);
+        assert!(faces.iter().all(|f| !outside[*f]), "{outside:?}");
+        let parts = parts_of(&mesh, &outside);
+        assert_eq!(parts.count, 1);
+        assert!(
+            faces.iter().all(|f| parts.of[*f] == Some(0)),
+            "{:?}",
+            parts.of
+        );
+        outside[faces[1]] = true;
+        let parts = parts_of(&mesh, &outside);
+        assert_eq!(
+            (parts.count, parts.of[faces[0]], parts.of[faces[1]]),
+            (1, Some(0), None)
+        );
+    }
+
+    /// The way on from a corner is the first clockwise from the way back: one short of a half
+    /// turn before straight on, straight on before one past it, and the way back itself last; of
+    /// two short of a half turn, the less far round, whichever is listed first.
+    #[test]
+    fn the_way_on_is_the_first_clockwise_from_the_way_back() {
+        let on = |out: &[[i64; 2]]| first_clockwise([0, 0], [-10, 0], out);
+        assert_eq!(on(&[[-10, 0], [10, 0], [0, -10]]), Some([10, 0]));
+        assert_eq!(on(&[[0, -10], [0, 10]]), Some([0, 10]));
+        assert_eq!(on(&[[10, 10], [0, 10]]), Some([0, 10]));
+        assert_eq!(on(&[[0, 10], [10, 10]]), Some([0, 10]));
+        assert_eq!(on(&[[-10, 0]]), Some([-10, 0]));
+    }
+
+    /// The corners of a tile with a longest side kept refuse a ring corner at a point's place but
+    /// another elevation, as its faces do.
+    #[test]
+    fn kept_corners_refuse_a_ring_moving_a_points_elevation() {
+        let ring = [[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]];
+        let at = [[0, 0, 5]];
+        let cut = Cut {
+            outline: &ring,
+            square: [0, 0, 100, 100],
+            at: &at,
+            near: Vec::new(),
+            breaks: Vec::new(),
+            seams: Vec::new(),
+        };
+        assert_eq!(
+            cut.corners_and_edges(&ring, &[]).map(|_| ()),
+            Err(broken("a tile's outline moves a point's elevation"))
+        );
+    }
+
+    /// A triangle in plan lifted to elevation zero.
+    fn at_zero(t: [[i64; 2]; 3]) -> [[i64; 3]; 3] {
+        t.map(|[x, y]| [x, y, 0])
+    }
+
+    /// A place is near a segment within two steps of its box and of its line measured by its
+    /// spans: at the box's edge and its corner it counts; a step further off it does not, nor does
+    /// one inside the box but far from a slanting line.
+    #[test]
+    fn a_place_is_near_a_segment_within_two_steps() {
+        let (a, b) = ([0, 0], [10, 0]);
+        for (c, a, b, want) in [
+            ([5, 2], a, b, true),
+            ([5, 3], a, b, false),
+            ([13, 0], a, b, false),
+            ([-3, 0], a, b, false),
+            ([10, 0], a, [10, 10], false),
+            ([12, 2], a, b, true),
+            ([5, -3], a, b, false),
+            ([-2, -2], a, b, true),
+        ] {
+            assert_eq!(near_point(c, a, b), want, "{c:?} {a:?} {b:?}");
+        }
+    }
+
+    /// Two segments are close when they cross, touch or run in line within two steps, or an end of
+    /// one is within two steps of the other, whichever is given first; three steps off, or in line
+    /// further off, they are not.
+    #[test]
+    fn segments_within_two_steps_are_close() {
+        let (a, b) = ([0, 0], [10, 0]);
+        for (a, b, p, q, want) in [
+            (a, b, [5, -5], [5, 5], true),
+            (a, b, [0, 3], [10, 3], false),
+            (a, b, [0, 2], [10, 2], true),
+            (a, b, [13, 0], [20, 0], false),
+            (a, b, [20, 0], [30, 0], false),
+            ([20, 0], [30, 0], a, b, false),
+            (a, [0, 10], [0, 20], [0, 30], false),
+            (a, [0, 10], [0, 12], [0, 30], true),
+            (a, b, [12, 0], [20, 0], true),
+            (a, [10, 10], [10, 0], [20, -10], false),
+            (a, b, [5, 1], [6, 30], true),
+            (a, b, [5, 30], [6, 1], true),
+            ([5, 1], [6, 30], a, b, true),
+            ([5, 30], [6, 1], a, b, true),
+            (a, b, [5, 5], [15, -5], true),
+            (a, b, [15, -5], [5, 5], true),
+            (a, b, [5, -5], [15, 5], true),
+            (a, b, [15, 5], [5, -5], true),
+            (a, b, [5, 3], [5, 8], false),
+        ] {
+            assert_eq!(sides_close(a, b, p, q), want, "{a:?} {b:?} {p:?} {q:?}");
+        }
+    }
+
+    /// A segment is close to a triangle with an end inside it or on it, even far from its sides,
+    /// or passing within two steps of a side; three steps off it is not.
+    #[test]
+    fn a_segment_near_a_triangle_is_close_to_it() {
+        let f = at_zero([[0, 0], [10, 0], [0, 10]]);
+        let big = at_zero([[0, 0], [100, 0], [0, 100]]);
+        for (f, p, q, want) in [
+            (f, [2, 2], [50, 50], true),
+            (f, [0, 5], [-50, 5], true),
+            (f, [12, 0], [40, 0], true),
+            (f, [13, 1], [40, 1], false),
+            (f, [20, 20], [40, 40], false),
+            (f, [-30, 3], [-3, 3], false),
+            (f, [-30, 2], [-2, 2], true),
+            (big, [20, 20], [30, 20], true),
+        ] {
+            assert_eq!(close_side(f, p, q), want, "{f:?} {p:?} {q:?}");
+        }
+    }
+
+    /// A triangle is close to another round its first corner or touching it there, within two
+    /// steps of it, inside it or round it whole; three steps off it is not.
+    #[test]
+    fn a_triangle_near_another_is_close_to_it() {
+        let f = at_zero([[0, 0], [10, 0], [0, 10]]);
+        for (f, t, want) in [
+            (f, [[-1, -1], [5, -1], [-1, 5]], true),
+            (f, [[0, 0], [-5, 1], [-5, -1]], true),
+            (f, [[12, 0], [30, 0], [30, 5]], true),
+            (f, [[13, 0], [30, 0], [30, 5]], false),
+            (f, [[1, 1], [3, 1], [1, 3]], true),
+            (
+                at_zero([[5, 5], [6, 5], [5, 6]]),
+                [[0, 0], [100, 0], [0, 100]],
+                true,
+            ),
+        ] {
+            assert_eq!(close(f, at_zero(t)), want, "{f:?} {t:?}");
+        }
+    }
+
+    /// The triangles meeting the grown square are near it; on a sub-divided site those that do not
+    /// but come close to one that does are around it, and none further off; with no sub-division
+    /// none is around. Three squares 10 steps across, each two triangles: the square's corner is
+    /// in the first, the second touches it, the third is 10 steps off.
+    #[test]
+    fn around_are_the_triangles_close_to_the_near_ones() {
+        let at: Vec<[i64; 3]> = [0, 10, 20, 30]
+            .into_iter()
+            .flat_map(|x| [[x, 0, 0], [x, 10, 0]])
+            .collect();
+        // Points 0, 2, 4, 6 along the bottom and 1, 3, 5, 7 along the top: each square's diagonal
+        // from its lower left.
+        let mesh = surface::constrained(&at, vec![[0, 3], [2, 5], [4, 7]]).unwrap();
+        let (near, around) = near_and_around(&mesh, &at, [0, 0, 3, 3], true);
+        assert_eq!(near.len(), 2, "{near:?}");
+        assert!(near.iter().flatten().all(|p| p[0] <= 10), "{near:?}");
+        assert_eq!(around.len(), 2, "{around:?}");
+        assert!(
+            around.iter().flatten().all(|p| (10..=20).contains(&p[0])),
+            "{around:?}"
+        );
+        let (_, none) = near_and_around(&mesh, &at, [0, 0, 3, 3], false);
+        assert_eq!(none, Vec::<[[i64; 3]; 3]>::new());
+    }
+
+    /// A sub-divided site's tile cut with the outline not read (the box of its nine cells standing
+    /// in), a part meeting its cell having a corner past those nine cells, asks for the outline and
+    /// nothing else before it cuts.
+    #[test]
+    fn a_cut_reaching_past_the_nine_cells_asks_for_the_outline() {
+        let square = [0, 0, 1_000, 1_000];
+        let nine = around(square, 1_000).unwrap();
+        let near = [[[100, 100, 0], [900, 200, 0], [3_000, 500, 0]]];
+        let segments = BTreeSet::new();
+        let uncut = Uncut {
+            outline: &nine,
+            read: false,
+            square,
+            at: &near[0],
+            near: &near,
+            around: &[],
+            segments: &segments,
+        };
+        assert_eq!(
+            cut_refined(&uncut, &[], &ContourRule::DEFAULT, None).unwrap(),
+            Step::Need(Need {
+                outline: true,
+                ..Need::default()
+            })
+        );
     }
 }

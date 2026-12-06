@@ -12,19 +12,22 @@
 
 mod common;
 
-use common::{MM, defaults, id, mm, points_mm, s3, site, stored};
+use common::{MM, defaults, id, material, mm, points_mm, s3, site, stored};
 use construct_categories::TOPOGRAPHY;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
 use construct_params::Length;
 use construct_site::{
-    Block, Cell, ContourRule, DEFAULT_CELL, ELEVATION_LIMIT, Fill, LEAST_CELL, Loaded, MOST_CELL,
-    MOST_IN_CELL, MOST_SITE_ID, MOST_THICKNESS, MOST_TILES, Marks, Point, Points, Site, SiteError,
-    SitePoint, base_of, cells_of_triangle, fill, filled_reads, hull, is_site, is_site_part,
-    is_tile_recipe, outline_hole, outline_of, outline_record, outline_with, outline_without,
-    points_of, points_record, site_of_record, site_of_records, site_recipe, site_record,
-    summary_of, summary_record, tile_of, tile_reads, tile_recipe, tile_record, with_site,
+    BREAKS_ARG, Block, Breaks, Cell, ContourRule, DEFAULT_CELL, ELEVATION_LIMIT, Fill, LEAST_CELL,
+    LEAST_LONGEST, LONGEST_ARG, Loaded, MOST_CELL, MOST_IN_CELL, MOST_LONGEST, MOST_SITE_ID,
+    MOST_THICKNESS, MOST_TILES, Marks, Point, Points, Site, SiteError, SitePoint, base_of,
+    cell_of_record, cell_record, cells_of_segment, cells_of_triangle, fill, filled_reads, hull,
+    is_site, is_site_part, is_tile_recipe, outline_hole, outline_of, outline_record, outline_with,
+    outline_without, points_of, points_record, segment, site_of_record, site_of_records,
+    site_recipe, site_record, summary_of, summary_record, tile_of, tile_reads, tile_recipe,
+    tile_record, with_site,
 };
+use construct_site::{GROUNDS_ARG, REGIONS_ARG, SUBDIVIDED_ARG, Subdivision, with_subdivided};
 use construct_types::CATEGORY_KEY;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -815,9 +818,26 @@ fn fill_all(
     one: &Site,
     points: &Points,
 ) -> Result<(Vec<Vec<String>>, Recipe), SiteError> {
+    fill_with(recipe, one, points, &Breaks::default())
+}
+
+/// [`fill_all`] for a site with the breaklines `breaks`, each segment in every cell its line meets.
+fn fill_with(
+    recipe: &Recipe,
+    one: &Site,
+    points: &Points,
+    breaks: &Breaks,
+) -> Result<(Vec<Vec<String>>, Recipe), SiteError> {
     let mut by_cell: BTreeMap<Cell, Vec<SitePoint>> = BTreeMap::new();
     for p in points.points() {
         by_cell.entry(one.cell_of(p.at)).or_default().push(*p);
+    }
+    let mut crossed: BTreeMap<Cell, Vec<[[i64; 3]; 2]>> = BTreeMap::new();
+    for s in breaks.segments() {
+        for cell in cells_of_segment(*s, one.cell().steps()) {
+            by_cell.entry(cell).or_default();
+            crossed.entry(cell).or_default().push(*s);
+        }
     }
     let cells: BTreeSet<Cell> = by_cell.keys().copied().collect();
     let marks = one.marks(&cells);
@@ -848,6 +868,11 @@ fn fill_all(
                     names.push(name.to_string());
                     let found = by_cell.get(&cell).cloned().unwrap_or_default();
                     loaded.points.insert(cell, Points::new(found).unwrap());
+                    if let Some(list) = crossed.get(&cell) {
+                        loaded
+                            .breaks
+                            .insert(cell, Breaks::new(list.clone()).unwrap());
+                    }
                 }
                 assert!(!names.is_empty(), "a fill asked for nothing");
                 asked.push(names);
@@ -1048,10 +1073,354 @@ fn refusals_are_in_words() {
     }
 }
 
+/// A site's longest side kept: none unless set and then not written, written and read back when
+/// set, and refused outside its range, in words.
+#[test]
+fn a_sites_longest_side_kept_is_written_only_when_set() {
+    let points = points_mm(&[[0, 0, 0], [10_000, 0, 0], [0, 10_000, 0]]);
+    let mut settings = defaults();
+    let plain = Site::of_points(settings.clone(), &points).unwrap();
+    assert!(!site_recipe(&plain).args.contains_key(LONGEST_ARG));
+    assert_eq!(plain.settings().longest, None);
+    settings.longest = Some(mm(5_000));
+    let trimmed = Site::of_points(settings.clone(), &points).unwrap();
+    let recipe = site_recipe(&trimmed);
+    assert_eq!(
+        recipe.args.get(LONGEST_ARG),
+        Some(&Value::String(stored(mm(5_000))))
+    );
+    assert_eq!(base_of(&recipe), Ok(trimmed.base()));
+    assert_eq!(trimmed.settings().longest, Some(mm(5_000)));
+    for edge in [LEAST_LONGEST, MOST_LONGEST] {
+        settings.longest = Some(edge);
+        assert!(Site::of_points(settings.clone(), &points).is_ok());
+    }
+    for past in [
+        Length::from_steps(LEAST_LONGEST.steps() - 1),
+        Length::from_steps(MOST_LONGEST.steps() + 1),
+    ] {
+        settings.longest = Some(past);
+        assert_eq!(
+            Site::of_points(settings.clone(), &points).map(|_| ()),
+            Err(SiteError::Longest)
+        );
+    }
+    assert_eq!(
+        SiteError::Longest.to_string(),
+        "a site's longest side kept is from 10 mm to 100000000 mm"
+    );
+}
+
+/// A tile of a site with a longest side kept that is not one ring is filled with its rings, for
+/// the plan, and its cell's square in place of the outline: a survey every 2.5 m with its middle
+/// point missing, in one cell 40 m across, has a hole at 4 m, so two rings; at 10 mm no triangle
+/// is kept, and the tile has no faces and no rings. With every side kept, the same tile is filled
+/// with its outline, as before.
+#[test]
+fn a_tile_of_pieces_is_filled_with_its_rings_and_square() {
+    let mut at = Vec::new();
+    for i in 0..=12 {
+        for j in 0..=12 {
+            if (i, j) != (6, 6) {
+                at.push([
+                    i * 2_500 + 1_000,
+                    j * 2_500 + 1_000,
+                    (i * 13 + j * 7) % 5 * 100,
+                ]);
+            }
+        }
+    }
+    let points = points_mm(&at);
+    let filled = |longest: Option<Length>| {
+        let mut settings = defaults();
+        settings.cell = mm(40_000);
+        settings.longest = longest;
+        let one = Site::of_points(settings, &points).unwrap();
+        fill_all(&tile_recipe(&id("s1"), Cell { i: 0, j: 0 }), &one, &points)
+            .unwrap()
+            .1
+    };
+    let keys = |recipe: &Recipe| {
+        recipe
+            .args
+            .keys()
+            .cloned()
+            .collect::<Vec<String>>()
+            .join(",")
+    };
+    let holed = filled(Some(mm(4_000)));
+    assert_eq!(
+        keys(&holed),
+        "bottom,contours,faces,material,reads,rings,square"
+    );
+    assert_eq!(holed.args["rings"].as_array().unwrap().len(), 2);
+    let side = mm(40_000).steps();
+    assert_eq!(holed.args["square"], json!([0, 0, side, side]));
+    let bare = filled(Some(LEAST_LONGEST));
+    assert_eq!(
+        keys(&bare),
+        "bottom,contours,faces,material,reads,rings,square"
+    );
+    assert_eq!(bare.args["faces"], json!([]));
+    assert_eq!(bare.args["rings"], json!([]));
+    let whole = filled(None);
+    assert_eq!(keys(&whole), "bottom,contours,faces,material,outline,reads");
+}
+
+/// A cell's record with breaklines: its points and the segments its square meets, read back
+/// strictly; a cell only breaklines meet has a record with no points; one with neither, a segment
+/// that does not meet the cell, too many segments or an empty list written out are refused.
+#[test]
+fn a_cells_record_with_breaklines() {
+    let width = mm(10_000).steps();
+    let cell = Cell { i: 1, j: 0 };
+    let points = points_mm(&[[12_000, 3_000, 100], [15_000, 6_000, 200]]);
+    let across = segment(s3([5_000, 5_000, 0]), s3([25_000, 6_000, 300]));
+    let breaks = Breaks::new(vec![across]).unwrap();
+    let record = cell_record(
+        &id("s1"),
+        &id("doc"),
+        "Site 1",
+        width,
+        cell,
+        &points,
+        &breaks,
+    )
+    .unwrap();
+    assert_eq!(record.recipe.args[BREAKS_ARG], breaks.to_value());
+    assert_eq!(
+        cell_of_record(&record, &id("s1"), width, cell).unwrap(),
+        (points.clone(), breaks.clone())
+    );
+    assert_eq!(points_of(&record, &id("s1"), width, cell).unwrap(), points);
+    let plain = points_record(&id("s1"), &id("doc"), "Site 1", width, cell, &points).unwrap();
+    assert!(!plain.recipe.args.contains_key(BREAKS_ARG));
+    assert_eq!(
+        cell_of_record(&plain, &id("s1"), width, cell).unwrap(),
+        (points.clone(), Breaks::default())
+    );
+    let bare = cell_record(
+        &id("s1"),
+        &id("doc"),
+        "S",
+        width,
+        cell,
+        &Points::default(),
+        &breaks,
+    )
+    .unwrap();
+    assert_eq!(
+        cell_of_record(&bare, &id("s1"), width, cell).unwrap(),
+        (Points::default(), breaks.clone())
+    );
+    assert_eq!(
+        cell_record(
+            &id("s1"),
+            &id("doc"),
+            "S",
+            width,
+            cell,
+            &Points::default(),
+            &Breaks::default()
+        ),
+        Err(SiteError::TooFew { count: 0 })
+    );
+    let away = Breaks::new(vec![segment(s3([0, 0, 0]), s3([5_000, 9_000, 0]))]).unwrap();
+    assert!(matches!(
+        cell_record(&id("s1"), &id("doc"), "S", width, cell, &points, &away),
+        Err(SiteError::Malformed(_))
+    ));
+    let record =
+        |breaks: &Breaks| cell_record(&id("s1"), &id("doc"), "S", width, cell, &points, breaks);
+    let along = |from: i64, to: i64| {
+        Breaks::new(vec![segment(s3([from, 5_000, 0]), s3([to, 5_000, 0]))]).unwrap()
+    };
+    // Along y = 5 m, whose line crosses the cell: beyond either side is refused, touching either
+    // side is not.
+    assert!(matches!(
+        record(&along(25_000, 30_000)),
+        Err(SiteError::Malformed(_))
+    ));
+    assert!(matches!(
+        record(&along(0, 5_000)),
+        Err(SiteError::Malformed(_))
+    ));
+    assert!(record(&along(20_000, 25_000)).is_ok());
+    assert!(record(&along(5_000, 10_000)).is_ok());
+    let most = Breaks::new(
+        (0..i64::try_from(MOST_IN_CELL).unwrap())
+            .map(|k| segment(s3([10_000 + k, 0, 0]), s3([10_000 + k, 9_000, 0])))
+            .collect(),
+    )
+    .unwrap();
+    assert!(record(&most).is_ok());
+    let many = Breaks::new(
+        (0..=i64::try_from(MOST_IN_CELL).unwrap())
+            .map(|k| segment(s3([10_000 + k, 0, 0]), s3([10_000 + k, 9_000, 0])))
+            .collect(),
+    )
+    .unwrap();
+    assert_eq!(
+        cell_record(&id("s1"), &id("doc"), "S", width, cell, &points, &many),
+        Err(SiteError::BreaksFull {
+            at: "x 10000 mm, y 0 mm".to_owned()
+        })
+    );
+    let mut empty = plain.clone();
+    empty.recipe.args.insert(BREAKS_ARG.to_owned(), json!([]));
+    assert!(matches!(
+        cell_of_record(&empty, &id("s1"), width, cell),
+        Err(SiteError::Malformed(_))
+    ));
+}
+
+/// A tile a breakline crosses is filled with faces that follow it and its part in the cell for
+/// the plan; with none the filled recipe has no such argument.
+#[test]
+fn a_tile_a_breakline_crosses_is_filled_with_its_part() {
+    let points = points_mm(&[
+        [0, 2_000, 0],
+        [5_000, 1_000, 900],
+        [10_000, 2_000, 0],
+        [5_000, 3_000, 900],
+    ]);
+    let one = site(&points);
+    let recipe = tile_recipe(&id("s1"), Cell { i: 0, j: 0 });
+    let valley = segment(s3([0, 2_000, 0]), s3([10_000, 2_000, 0]));
+    let (_, full) = fill_with(&recipe, &one, &points, &Breaks::new(vec![valley]).unwrap()).unwrap();
+    assert_eq!(
+        full.args[BREAKS_ARG],
+        json!([[[0, 2_000 * MM], [10_000 * MM, 2_000 * MM]]])
+    );
+    let faces = full.args["faces"].as_array().unwrap();
+    assert_eq!(faces.len(), 2);
+    for face in faces {
+        let corners: Vec<[i64; 3]> = serde_json::from_value(face.clone()).unwrap();
+        assert!(
+            corners.contains(&valley[0]) && corners.contains(&valley[1]),
+            "{face}"
+        );
+    }
+    let (_, plain) = fill_all(&recipe, &one, &points).unwrap();
+    assert!(!plain.args.contains_key(BREAKS_ARG));
+}
+
 /// A tile's recipe is known as one, and no other record of a site is.
 #[test]
 fn only_a_tiles_recipe_is_a_tiles() {
     assert!(is_tile_recipe(&tile_recipe(&id("s1"), Cell { i: 0, j: 0 })));
     let record = site_record(&id("s1"), &id("doc"), "Hill", &site(&hill())).unwrap();
     assert!(!is_tile_recipe(&record.recipe));
+}
+
+/// A site's own record holds the sub-divided mark only while it is set, `true`; a change of its
+/// settings keeps it, taking it away leaves the record as it was, and any other value is refused.
+#[test]
+fn a_sites_sub_divided_mark_is_kept_and_read_strictly() {
+    let points = hill();
+    let one = site(&points);
+    let record = site_record(&id("s1"), &id("doc"), "Hill", &one).unwrap();
+    assert!(!record.recipe.args.contains_key(SUBDIVIDED_ARG));
+    assert!(!site_of_record(&record).unwrap().subdivided());
+    let marked = with_subdivided(record.clone(), true).unwrap();
+    assert_eq!(marked.recipe.args[SUBDIVIDED_ARG], json!(true));
+    assert!(site_of_record(&marked).unwrap().subdivided());
+    assert_eq!(with_site(marked.clone(), &one).unwrap(), marked);
+    assert_eq!(with_subdivided(marked.clone(), false).unwrap(), record);
+    let mut wrong = marked;
+    wrong
+        .recipe
+        .args
+        .insert(SUBDIVIDED_ARG.to_owned(), json!(false));
+    assert!(matches!(
+        site_of_record(&wrong),
+        Err(SiteError::Malformed(_))
+    ));
+    let mut wall = record;
+    wall.kind = "wall".to_owned();
+    assert!(matches!(
+        with_subdivided(wall, true),
+        Err(SiteError::NotASite(_))
+    ));
+}
+
+/// The tile of a sub-divided site is filled from the blocks' lists of sub-divisions and the
+/// sub-divisions they name, read as it asks: each face's sub-division and each sub-division's ID
+/// and material are written, and what it read is listed. The same site unmarked reads no list and
+/// is filled as before.
+#[test]
+fn a_sub_divided_tile_is_filled_with_its_grounds() {
+    let points = hill();
+    let one = site(&points);
+    let record = site_record(&id("s1"), &id("doc"), "Hill", &one).unwrap();
+    let marked = site_of_record(&with_subdivided(record, true).unwrap()).unwrap();
+    let ring: Vec<[i64; 2]> = [
+        [1_000, 1_000],
+        [2_500, 1_000],
+        [2_500, 5_000],
+        [1_000, 5_000],
+    ]
+    .into_iter()
+    .map(|p| p.map(|v| v * MM))
+    .collect();
+    let path = Subdivision::new(id("s1"), material("concrete-regular"), vec![ring]).unwrap();
+    let listing: BTreeSet<Block> = path
+        .blocks(one.cell().steps())
+        .unwrap()
+        .into_iter()
+        .collect();
+    let cells: BTreeSet<Cell> = [Cell { i: 0, j: 0 }].into_iter().collect();
+    let marks = one.marks(&cells);
+    let recipe = tile_recipe(&id("s1"), Cell { i: 0, j: 0 });
+    let mut loaded = Loaded::default();
+    let mut asked: Vec<String> = Vec::new();
+    let full = loop {
+        match fill(&recipe, &id("s1"), &marked, &loaded).unwrap() {
+            Fill::Built(full) => break full,
+            Fill::Need(wants) => {
+                if wants.outline.is_some() {
+                    loaded.outline = Some(one.outline().to_vec());
+                }
+                for (block, name) in wants.blocks {
+                    asked.push(name.to_string());
+                    let found = marks.get(&block).cloned();
+                    loaded
+                        .blocks
+                        .insert(block, found.unwrap_or_else(|| Marks::outside(block)));
+                }
+                for cell in wants.points.keys() {
+                    loaded.points.insert(*cell, points.clone());
+                }
+                for (block, name) in wants.index {
+                    asked.push(name.to_string());
+                    let listed = if listing.contains(&block) {
+                        [id("D-1")].into_iter().collect()
+                    } else {
+                        BTreeSet::new()
+                    };
+                    loaded.index.insert(block, listed);
+                }
+                assert!(wants.listing.is_none(), "a small tile reads no listing");
+                for sub in wants.subdivisions {
+                    asked.push(sub.to_string());
+                    loaded.subdivisions.insert(sub, path.clone());
+                }
+            }
+        }
+    };
+    assert!(asked.contains(&"s1.d.0_0".to_owned()), "{asked:?}");
+    assert!(asked.contains(&"D-1".to_owned()), "{asked:?}");
+    assert_eq!(
+        full.args[GROUNDS_ARG],
+        json!([{ "id": "D-1", "material": "concrete-regular" }])
+    );
+    let faces = full.args["faces"].as_array().unwrap().len();
+    let regions = full.args[REGIONS_ARG].as_array().unwrap();
+    assert_eq!(regions.len(), faces);
+    assert!(regions.contains(&json!(0)) && regions.contains(&Value::Null));
+    let reads = filled_reads(&full);
+    assert!(reads.contains(&"s1.d.0_0".to_owned()) && reads.contains(&"D-1".to_owned()));
+    let (_, plain) = fill_all(&recipe, &one, &points).unwrap();
+    assert!(!plain.args.contains_key(REGIONS_ARG) && !plain.args.contains_key(GROUNDS_ARG));
+    assert!(filled_reads(&plain).iter().all(|r| !r.starts_with("s1.d")));
 }
