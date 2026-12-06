@@ -18,7 +18,7 @@ use std::cmp::Ordering;
 pub(crate) const KIND: Kind = Kind {
     id: "extension",
     name: "Extension",
-    keys: "sr",
+    keys: Some("sh"),
     rank: 130,
     glyph: &[
         Stroke::Line(&[[-8, -3], [-8, 3]]),

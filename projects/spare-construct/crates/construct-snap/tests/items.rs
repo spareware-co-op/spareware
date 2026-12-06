@@ -183,7 +183,7 @@ fn every_refusal_has_a_code_and_words() {
         SnapError::BadKind("y".to_owned()),
         SnapError::NoItem(4),
         SnapError::BadQuestion("z".to_owned()),
-        SnapError::Increments("a ladder is empty"),
+        SnapError::Increments("a ladder does not rise"),
     ];
     let codes: Vec<&str> = all.iter().map(SnapError::code).collect();
     assert_eq!(
@@ -216,7 +216,7 @@ fn every_refusal_has_a_code_and_words() {
             "the snap cannot be added: y",
             "there is no item 4 in the view",
             "the question cannot be read: z",
-            "the increments are not usable: a ladder is empty",
+            "the increments are not usable: a ladder does not rise",
         ]
     );
 }

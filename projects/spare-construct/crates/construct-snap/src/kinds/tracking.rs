@@ -11,7 +11,7 @@ use crate::{Class, Found, Kind, Look, Shape, Stroke};
 pub(crate) const KIND: Kind = Kind {
     id: "tracking",
     name: "Tracking",
-    keys: "sk",
+    keys: None,
     rank: 110,
     glyph: &[
         Stroke::Line(&[[-7, 0], [7, 0]]),
