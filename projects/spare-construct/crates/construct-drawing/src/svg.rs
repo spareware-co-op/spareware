@@ -13,6 +13,9 @@
 //! picture was cropped); the strokes follow, over the hatches, each an SVG
 //! `line` (a segment) or `path` (an arc) at its printed width with round ends, carrying its
 //! element and its face's role as `data-element` and `data-role`. Line patterns are drawn solid.
+//! Every pen is drawn with `vector-effect="non-scaling-stroke"`, its width in pixels of the paper
+//! (`pen`), so a line keeps its width on screen however near a view is zoomed and prints at its
+//! printed width.
 //! [`Svg::labelled`] writes the names a section's or an elevation's levels and grids carry
 //! ([`crate::datum::Label`]) last, each an SVG `text` in a sans-serif face at its printed height,
 //! in its colour, carrying its element and role the same way; the document's box then holds each
@@ -319,19 +322,23 @@ fn arc(
     ))
 }
 
-/// A pen's printed `width` at 1:`n` as the stroke attributes of `colour`: printed micrometres at
-/// 1:n are n micrometres of the model each, so the width is micrometres times n over 1000, in
-/// model millimetres.
-fn pen(colour: Colour, width: Micrometres, n: i128) -> Result<String, DrawingError> {
-    let width = i128::from(width.get())
-        .checked_mul(n)
+/// A pen's printed `width` as the stroke attributes of `colour`, its width the same on the screen
+/// however near a view is zoomed, as a drawing program draws its pens, and the same on paper at
+/// any scale. `vector-effect="non-scaling-stroke"` gives the width in the document's own units, the
+/// CSS pixels of its `width` and `height` (millimetres of paper, 96 to 25.4 mm), not the model
+/// millimetres of its viewBox; so the width is printed micrometres times 96 over 25,400 (12 over
+/// 3,175) pixels, and prints at its printed width. A page that draws the picture's lines in its own
+/// drawing shows them that many pixels wide at every zoom.
+fn pen(colour: Colour, width: Micrometres) -> Result<String, DrawingError> {
+    let pixels = i128::from(width.get())
+        .checked_mul(12)
         .ok_or(DrawingError::TooBig)?;
     Ok(format!(
-        "stroke=\"#{:02x}{:02x}{:02x}\" stroke-width=\"{}\"",
+        "stroke=\"#{:02x}{:02x}{:02x}\" stroke-width=\"{}\" vector-effect=\"non-scaling-stroke\"",
         colour.0,
         colour.1,
         colour.2,
-        decimal(width, 1000)?
+        decimal(pixels, 3175)?
     ))
 }
 
@@ -381,7 +388,7 @@ impl Svg {
             let attrs = |cap: &str| -> Result<String, DrawingError> {
                 Ok(format!(
                     "fill=\"none\" {} stroke-linecap=\"{cap}\"{} data-material=\"{}\"",
-                    pen(hatch.colour, hatch.width, n)?,
+                    pen(hatch.colour, hatch.width)?,
                     tone(hatch.opacity)?,
                     hatch.material.as_str()
                 ))
@@ -389,9 +396,9 @@ impl Svg {
             write_pattern(&mut out, &hatch.lines, &attrs)?;
         }
         for line in &picture.strokes {
-            write_stroke(&mut out, line, n)?;
+            write_stroke(&mut out, line)?;
         }
-        write_over(&mut out, &picture.over, n)?;
+        write_over(&mut out, &picture.over)?;
         for label in labels {
             let (at_x, at_y) = xy(label.at)?;
             let size = decimal(
@@ -568,10 +575,10 @@ fn write_pattern(
 }
 
 /// One line of the picture: an SVG `line` (a segment) or `path` (an arc).
-fn write_stroke(out: &mut String, line: &Stroke, n: i128) -> Result<(), DrawingError> {
+fn write_stroke(out: &mut String, line: &Stroke) -> Result<(), DrawingError> {
     let stroke = format!(
         "{} stroke-linecap=\"round\"{}",
-        pen(line.colour, line.width, n)?,
+        pen(line.colour, line.width)?,
         tone(line.opacity)?
     );
     let data = format!(
@@ -603,7 +610,7 @@ fn write_stroke(out: &mut String, line: &Stroke, n: i128) -> Result<(), DrawingE
 /// What a view draws over its model: solid fills (an SVG `path` closed, filled in its colour with
 /// no stroke), then pattern lines (one `path` of straight pieces, as a material's hatch), then
 /// lines; each carrying its item as `data-element`.
-fn write_over(out: &mut String, over: &Over, n: i128) -> Result<(), DrawingError> {
+fn write_over(out: &mut String, over: &Over) -> Result<(), DrawingError> {
     for fill in &over.fills {
         let mut d = String::new();
         for (i, p) in fill.outline.iter().enumerate() {
@@ -624,14 +631,14 @@ fn write_over(out: &mut String, over: &Over, n: i128) -> Result<(), DrawingError
         let attrs = |cap: &str| -> Result<String, DrawingError> {
             Ok(format!(
                 "fill=\"none\" {} stroke-linecap=\"{cap}\" data-element=\"{}\" data-role=\"pattern\"",
-                pen(hatch.colour, hatch.width, n)?,
+                pen(hatch.colour, hatch.width)?,
                 hatch.element.as_str()
             ))
         };
         write_pattern(out, &hatch.lines, &attrs)?;
     }
     for line in &over.strokes {
-        write_stroke(out, line, n)?;
+        write_stroke(out, line)?;
     }
     Ok(())
 }

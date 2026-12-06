@@ -575,6 +575,10 @@ ACT.stacksiteimportmake = () => {
   const sending = { site, sent: 0, parts: parts.length + lines.length };
   IMPORT.sending = sending;
   closeDlg();
+  // Closing the dialog hands the focus back to what had it when it opened, a field of this palette
+  // (the file was picked after typing the site's name). The palette is not drawn again while one of
+  // its fields has the focus (refreshSide), so it lets go, and the send is shown part by part.
+  if ($('#pv-side')?.contains(document.activeElement)) document.activeElement.blur();
   const next = () => {
     sending.sent += 1;
     if (sending.sent < parts.length) manage('site.points', { element: site, points: parts[sending.sent] }, 'site-import', next);
