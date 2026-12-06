@@ -26,6 +26,9 @@
 //! - `room`: one solid, its loop with its holes extruded from its base up to its upper limit, in
 //!   the child module `room` (job 5.4); its lengths are construct-params' steps
 //!   ([`crate::room_plan`]).
+//! - `site`: one solid, one polyhedron of its ground's triangles, its flat bottom and an upright
+//!   side under each edge of its outline, in the child module `site` (job 14.16); its points are
+//!   construct-params' steps ([`crate::site_plan`]).
 //! - `column`: one solid, its ring extruded from its base up to its height, in the child module
 //!   `column` (job 14.7); its lengths are construct-params' steps ([`crate::column_plan`]).
 //! - `stair`: one solid per piece, each the solid construct-stairs worked out for it (a run's side
@@ -129,6 +132,7 @@ mod railing;
 mod roof;
 mod room;
 mod seated;
+mod site;
 mod stacked;
 mod stair;
 
@@ -847,6 +851,10 @@ pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
         let plan = crate::room_plan::RoomPlan::of(recipe)?;
         return room::names(op_id(recipe)?, &plan);
     }
+    if crate::site_plan::is_site(recipe) {
+        let plan = crate::site_plan::SitePlan::of(recipe)?;
+        return site::names(op_id(recipe)?, &plan);
+    }
     if crate::column_plan::is_column(recipe) {
         let plan = crate::column_plan::ColumnPlan::of(recipe)?;
         return column::names(op_id(recipe)?, &plan);
@@ -1221,8 +1229,8 @@ impl<E: Engine> Kernel<E> {
         self.band
     }
 
-    /// A floor, a roof, a stair, a railing, a placed family, a room, a column or a box seated in a
-    /// wall at an angle,
+    /// A floor, a roof, a stair, a railing, a placed family, a room, a site, a column or a box
+    /// seated in a wall at an angle,
     /// each built by its own builder; `None` for any other recipe, which [`Kernel::build_hosting`]
     /// builds as a wall or a box.
     fn build_other_kind(
@@ -1247,6 +1255,9 @@ impl<E: Engine> Kernel<E> {
         }
         if crate::room_plan::is_room(host) {
             return Some(self.build_room(host, hosted.len()));
+        }
+        if crate::site_plan::is_site(host) {
+            return Some(self.build_site(host, hosted.len()));
         }
         if crate::column_plan::is_column(host) {
             return Some(self.build_column(host, hosted.len()));

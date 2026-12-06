@@ -36,8 +36,8 @@ use construct_params::Length;
 use construct_regen::kernel::{Kernel, KernelSolid};
 use construct_styles::{LineStyles, ObjectStyles, Scale};
 use engine_geometry::value::engine::{
-    Answer, Cut, CutEdge, CutLoop, CutPoint, DisplayMesh, Edition, Engine, EngineError, GridPlane,
-    Profile, Section, Tolerance, Volume,
+    Answer, Cut, CutEdge, CutLoop, CutPoint, DisplayMesh, Edition, Engine, EngineError, Facet,
+    GridPlane, Profile, Section, Tolerance, Volume,
 };
 use engine_geometry::value::grid::GridStep;
 use kit_core::Id;
@@ -116,6 +116,10 @@ impl Engine for Boxes {
 
     fn loft(&mut self, _: &[Section]) -> Result<Cuboid, EngineError> {
         Err(unsupported("loft"))
+    }
+
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Cuboid, EngineError> {
+        Err(unsupported("polyhedron"))
     }
 
     fn unite(&mut self, _: &Cuboid, _: &Cuboid) -> Result<Cuboid, EngineError> {
