@@ -521,7 +521,10 @@ function pickDimension(id, at) {
   DM.held = null;
   if (d.layout.kind === 'horizontal' || d.layout.kind === 'vertical') {
     const value = mmOfStored(d.layout.kind === 'horizontal' ? d.layout.y : d.layout.x);
-    DM.drag = { id, kind: d.layout.kind, start: value, value };
+    // Moved from where it is grabbed, on its line: by whole length increments, as a point drawn
+    // from one moves.
+    const from = d.layout.kind === 'horizontal' ? [at.x, value] : [value, at.y];
+    DM.drag = { id, kind: d.layout.kind, start: value, value, from };
     return;
   }
   // An aligned line goes through the point it is let go at; an angle, a radius or an arc length
@@ -578,7 +581,7 @@ document.addEventListener(
 window.addEventListener('pointermove', (event) => {
   if (!DM.drag || !$('#pv-canvas svg')) return;
   const at = toModel(event);
-  const point = snapped(at);
+  const point = snapped(at, DM.drag.from ? { from: DM.drag.from } : {});
   DM.drag.value = DM.drag.point ? point : point[DM.drag.kind === 'horizontal' ? 1 : 0];
   queueDraw();
 });

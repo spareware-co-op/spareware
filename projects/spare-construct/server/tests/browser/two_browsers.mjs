@@ -2842,10 +2842,17 @@ await shot(anna, 'anna-dimension');
 // Anna lets go of the tool, picks the dimension by its line and drags the line up; Ben sees it move.
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => document.querySelector('#pv-canvas svg') && !document.querySelector('#pv-side select[data-key="dim-layout"]'));
-check((await ben.locator(dimLines).getAttribute('data-line')) === '8350', "the line is at 8350 in Ben's browser");
+// Placed by a click with nothing to snap to, the line is where the pointer was, on a grid step.
+const dimLineAt = (page) => page.locator(dimLines).getAttribute('data-line').then(Number);
+const dimPlaced = await dimLineAt(anna);
+const dimPixel = await anna.evaluate(() => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a));
+check(
+  (await dimLineAt(ben)) === dimPlaced && (await dimListing())[0].layout.y === `length:q0:${Math.round(dimPlaced * 6400)}` && Math.abs(dimPlaced - 8350) <= dimPixel,
+  `the line is where Anna clicked, ${dimPlaced} mm, in Ben's browser and on the server`,
+);
 // A line has no height for the browser to find: it is picked where the model puts it.
-const [lineX, lineY] = await onScreen(anna, 9000, 8350);
-const [liftX, liftY] = await onScreen(anna, 9000, 8150);
+const [lineX, lineY] = await onScreen(anna, 9000, dimPlaced);
+const [liftX, liftY] = await onScreen(anna, 9000, dimPlaced - 200);
 await anna.mouse.move(lineX, lineY);
 await anna.mouse.down();
 for (let i = 1; i <= 10; i += 1) {
@@ -2853,10 +2860,13 @@ for (let i = 1; i <= 10; i += 1) {
   await anna.waitForTimeout(16);
 }
 await anna.mouse.up();
-await ben.waitForFunction((at) => document.querySelector(at)?.dataset.line === '8150', dimLines);
-await anna.waitForFunction((at) => document.querySelector(at)?.dataset.line === '8150', dimLines);
-check((await dimValue(ben)) === dimFirst, "Anna drags the dimension's line, and Ben's browser draws it there, its value unchanged");
-check((await dimListing())[0].layout.y === `length:q0:${8150 * 6400}`, 'and the server stores the line at 8150');
+// Dragged 200 mm from where it was grabbed, it moves by whole length increments: 200 mm exactly.
+const dimLifted = Math.round(dimPlaced * 6400) - 200 * 6400;
+for (const page of [ben, anna]) {
+  await page.waitForFunction(([at, q]) => Math.round(Number(document.querySelector(at)?.dataset.line) * 6400) === q, [dimLines, dimLifted]);
+}
+check((await dimValue(ben)) === dimFirst, "Anna drags the dimension's line 200 mm, and Ben's browser draws it there, its value unchanged");
+check((await dimListing())[0].layout.y === `length:q0:${dimLifted}`, 'and the server stores the line 200 mm from where it was, exactly');
 await anna.waitForSelector(`${dimLines}[data-picked="yes"]`);
 check((await anna.locator('#pv-side [data-dim-segment="0"]').textContent()) === dimFirst, "the palette reads the same value");
 

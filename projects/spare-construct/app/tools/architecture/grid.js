@@ -309,7 +309,8 @@ document.addEventListener(
 window.addEventListener('pointermove', (event) => {
   if (!(G.drag || (S.tool === 'grid' && S.pend)) || !$('#pv-canvas svg')) return;
   const at = toModel(event);
-  const point = snapped(at, G.drag ? {} : { from: S.pend });
+  // A dragged end moves from where it was, by whole increments, as a point drawn from one does.
+  const point = snapped(at, { from: G.drag ? G.drag.outline[G.drag.end] : S.pend });
   if (G.drag) G.drag.to = point;
   else G.preview = point;
   queueDraw();
