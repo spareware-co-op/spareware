@@ -378,7 +378,7 @@ register.ribbons({ id: 'datum', order: 1010, ribbon: (config) => datumRibbon(con
 register.hints({ id: 'grid', order: 10, hint: () => (S.tool === 'grid' ? gridHint() : undefined) });
 register.selections({ id: 'datum', order: 20, selection: (id) => (ownDatum(id) ? datumProperties(ownDatum(id)) : undefined) });
 register.layers({ id: 'datums', order: 30, under: (scale) => datumsSvg(scale) });
-register.picks({ id: 'datum', order: 20, pick: 'g.datum.own', key: 'datum' });
+register.picks({ id: 'datum', order: 20, pick: 'g.datum.own', key: 'datum', records: () => (C.model ? C.datums.get(C.model.id) : undefined) });
 register.models({ id: 'datums', order: 10, open: () => loadDatums(), forget: () => forgetDatums() });
 
 // What files loaded before this one use from it, bound once it has loaded.
