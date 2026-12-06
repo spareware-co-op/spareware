@@ -85,15 +85,21 @@ const s3Look = (ids, area = null, probe = null) =>
       // Clear of the view's edges, its "Fit the model" button (top left) and its notice (along its foot),
       // 4 pixels further in than the part s3Box keeps to, so the small boxes round these points stay in it.
       const clear = (x, y) => x > rect.left + 124 && x < rect.right - 12 && y > rect.top + 52 && y < rect.bottom - 52;
+      // For each of `wanted`, also `alone`: the point nearest its middle where a ray meets it first and
+      // a box 7 pixels round which meets no other of `wanted`'s triangles' rectangle (or null).
       const found = {};
+      const tried = {};
       for (const id of wanted) {
         const r = boundsOf(id);
         const [mx, my] = [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
         const tries = [];
         for (let i = 0; i <= 16; i += 1) for (let j = 0; j <= 16; j += 1) tries.push([r.left + ((r.right - r.left) * i) / 16, r.top + ((r.bottom - r.top) * j) / 16]);
         tries.sort((a, b) => Math.hypot(a[0] - mx, a[1] - my) - Math.hypot(b[0] - mx, b[1] - my));
-        found[id] = { ...r, drawn: drawnOf(id), at: tries.find(([x, y]) => clear(x, y) && firstAt(x, y) === id) ?? null };
+        tried[id] = tries.filter(([x, y]) => clear(x, y) && firstAt(x, y) === id);
+        found[id] = { ...r, drawn: drawnOf(id), at: tried[id][0] ?? null };
       }
+      const apart = ([x, y], d) => x + 7 < d.left || x - 7 > d.right || y + 7 < d.top || y - 7 > d.bottom;
+      for (const id of wanted) found[id].alone = tried[id].find((point) => wanted.every((other) => other === id || apart(point, found[other].drawn))) ?? null;
       const reach = area ?? { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
       const others = store.ids().filter((id) => {
         if (wanted.includes(id)) return false;
@@ -296,44 +302,82 @@ const s3Holds = (outer, inner) => inner.left >= outer.left && inner.right <= out
 // meets it).
 const s3WhollyIn = (found, area, own) => s3Mine.filter((id) => !own.includes(id) && found[id].drawn.front && s3Holds(area, found[id].drawn));
 const s3Touching = (found, area, own) => s3Mine.filter((id) => !own.includes(id) && s3Meets(area, found[id].drawn));
-// The two of the deck's walls (not the slanted one, whose boxes the section's corner check uses)
-// that the section's window goes round, as the view `found` them: the first pair, in the deck's
-// order, with every triangle corner in front of her, whose window (6 pixels round their triangles)
-// holds no other wall of hers wholly, whose box over the first one's left half meets no other wall's
-// triangles, and both of which lie in the clear part. Null if no pair does.
-const s3PairIn = (found) => {
+// Where the section's boxes go, from a place, as the view `found` them, or why they cannot:
+// - `pair`, `window`: two of the deck's walls (not the slanted one), every triangle corner in front of
+//   her, and a window 6 pixels round their triangles that holds no other wall of hers wholly;
+// - `halfOf`, `half`: a wall of the deck (not the slanted one) and a box over one half of it (left,
+//   right, top or bottom), 6 pixels past it on its other sides, that no other wall's triangles reach;
+// - `onSd`, `onOther` (below);
+// - `corner`: a small box in a corner of the slanted wall's boxes (which cover more of the screen
+//   than the wall) that no other wall's triangles reach and where no ray meets anything, 4 pixels round
+//   included.
+// Every one lies in the clear part. The first that serves, in the deck's order, is taken.
+const s3PlanIn = async (found) => {
   const ids = s3Deck.filter((id) => id !== 'W-sd' && found[id].drawn.front);
-  for (const p of ids) {
-    for (const q of ids) {
-      if (p === q) continue;
-      const [a, b] = [found[p].drawn, found[q].drawn];
+  let pair = null;
+  for (let i = 0; i < ids.length && !pair; i += 1) {
+    for (let j = i + 1; j < ids.length && !pair; j += 1) {
+      const [a, b] = [found[ids[i]].drawn, found[ids[j]].drawn];
       const window = s3Grow({ left: Math.min(a.left, b.left), right: Math.max(a.right, b.right), top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom) }, 6);
-      const half = { left: a.left - 6, right: (a.left + a.right) / 2, top: a.top - 6, bottom: a.bottom + 6 };
-      if (s3Fits(window) && s3Fits(half) && s3WhollyIn(found, window, [p, q]).length === 0 && s3Touching(found, half, [p]).length === 0) return { pair: [p, q], window, half };
+      if (s3Fits(window) && s3WhollyIn(found, window, [ids[i], ids[j]]).length === 0) pair = { pair: [ids[i], ids[j]], window };
     }
   }
-  return null;
+  if (!pair) return { why: 'no two walls a window round them fits in the clear part' };
+  let half = null;
+  for (const id of ids) {
+    const d = found[id].drawn;
+    const [mx, my] = [(d.left + d.right) / 2, (d.top + d.bottom) / 2];
+    const halves = [
+      { left: d.left - 6, right: mx, top: d.top - 6, bottom: d.bottom + 6 },
+      { left: mx, right: d.right + 6, top: d.top - 6, bottom: d.bottom + 6 },
+      { left: d.left - 6, right: d.right + 6, top: d.top - 6, bottom: my },
+      { left: d.left - 6, right: d.right + 6, top: my, bottom: d.bottom + 6 },
+    ];
+    const box = halves.find((h) => s3Fits(h) && s3Touching(found, h, [id]).length === 0);
+    if (box) {
+      half = { halfOf: id, half: box };
+      break;
+    }
+  }
+  if (!half) return { why: 'no half of a wall a box over it fits in the clear part clear of the other walls' };
+  const sd = found['W-sd'];
+  let corner = null;
+  for (const [x, y, dx, dy] of [[sd.left, sd.top, 1, 1], [sd.right, sd.top, -1, 1], [sd.left, sd.bottom, 1, -1], [sd.right, sd.bottom, -1, -1]]) {
+    const area = { left: Math.min(x + 2 * dx, x + 10 * dx), right: Math.max(x + 2 * dx, x + 10 * dx), top: Math.min(y + 2 * dy, y + 10 * dy), bottom: Math.max(y + 2 * dy, y + 10 * dy) };
+    if (!s3Fits(area) || s3Touching(found, area, ['W-sd']).length) continue;
+    if ((await s3Look([], null, s3Grow(area, 4))).hits.length === 0) {
+      corner = area;
+      break;
+    }
+  }
+  if (!corner) return { why: "no empty corner of the slanted wall's boxes in the clear part" };
+  // `onSd`, `onOther`: small boxes on the slanted wall and on another of the deck's walls, each round
+  // a point where a ray meets that wall first and no other wall's triangles come near.
+  const other = s3Deck.find((id) => id !== 'W-sd' && found[id].alone);
+  if (!found['W-sd'].alone || !other) return { why: 'no point on the slanted wall and another wall clear of the other walls' };
+  return { ...pair, ...half, corner, other, onSd: s3Square(found['W-sd'].alone, 3), onOther: s3Square(found[other].alone, 3) };
 };
+const s3Rects = (found) => `their triangles: ${s3Deck.map((id) => `${id} ${['left', 'right', 'top', 'bottom'].map((k) => Math.round(found[id].drawn[k])).join('/')}${found[id].drawn.front ? '' : ' partly behind'}`).join(', ')}; clear part ${['left', 'right', 'top', 'bottom'].map((k) => Math.round(s3Parts.clear[k])).join('/')}`;
 let s3View = null;
-let s3Pair = null;
+let s3Plan = null;
 const s3Tried = [];
 for (const at of s3Candidates.clean) {
   await s3Put(at, s3Candidates.middle);
   await aFrame();
   const look = await s3Look(s3Mine);
   const reached = s3Mine.every((id) => look.found[id].front && look.found[id].at);
-  const pair = s3PairIn(look.found);
-  s3Tried.push(`${at.map(Math.round).join(',')}: others ${look.others.join(' ') || 'none'}${reached ? '' : ', not every wall reached'}${pair ? '' : `, no two walls a window round them fits in the clear part${look.others.length ? '' : ` (their triangles: ${s3Deck.map((id) => `${id} ${['left', 'right', 'top', 'bottom'].map((k) => Math.round(look.found[id].drawn[k])).join('/')}${look.found[id].drawn.front ? '' : ' partly behind'}`).join(', ')}; clear part ${['left', 'right', 'top', 'bottom'].map((k) => Math.round(s3Parts.clear[k])).join('/')})`}`}`);
-  if (look.others.length === 0 && reached && pair) {
+  const plan = look.others.length === 0 && reached ? await s3PlanIn(look.found) : null;
+  s3Tried.push(`${at.map(Math.round).join(',')}: others ${look.others.join(' ') || 'none'}${reached ? '' : ', not every wall reached'}${plan?.why ? `, ${plan.why} (${s3Rects(look.found)})` : ''}`);
+  if (plan && !plan.why) {
     s3View = look;
-    s3Pair = pair;
-    console.log(`      she looks up from ${at.map(Math.round).join(', ')} (the walls' middle at ${s3Candidates.middle.map(Math.round).join(', ')}); the window goes round ${pair.pair.join(' and ')}`);
+    s3Plan = plan;
+    console.log(`      she looks up from ${at.map(Math.round).join(', ')} (the walls' middle at ${s3Candidates.middle.map(Math.round).join(', ')}); the window goes round ${plan.pair.join(' and ')}, the half box over ${plan.halfOf}`);
     break;
   }
 }
 check(
   s3View !== null,
-  `from one of the places under the deck, nothing else of the model is in the picture and a window round two walls fits its clear part (clean by boxes: ${s3Candidates.clean.length}; tried: ${s3Tried.join('; ') || 'none'}; in the way, tallest first: ${s3Candidates.tallest.join('; ')})`,
+  `from one of the places under the deck, nothing else of the model is in the picture and the section's boxes fit its clear part (clean by boxes: ${s3Candidates.clean.length}; tried: ${s3Tried.join('; ') || 'none'}; in the way, tallest first: ${s3Candidates.tallest.join('; ')})`,
 );
 check(
   s3Mine.every((id) => s3View.found[id].front && s3View.found[id].at),
@@ -382,50 +426,38 @@ await smWaitChosen(anna, [], 'a click on nothing lets go of everything');
 
 // Boxes. A window round two walls chooses both.
 const s3Of = (id) => s3View.found[id];
-const [s3P, s3Q] = s3Pair.pair;
-const s3Window = s3Pair.window;
-const s3Else = (area, own) => s3Mine.filter((id) => !own.includes(id) && s3Meets(area, s3Of(id)));
+const [s3P, s3Q] = s3Plan.pair;
+const s3Window = s3Plan.window;
 check(s3WhollyIn(s3View.found, s3Window, [s3P, s3Q]).length === 0, `no other wall lies wholly where the window round ${s3P} and ${s3Q} goes (${s3WhollyIn(s3View.found, s3Window, [s3P, s3Q]).join(', ') || 'none'})`);
 await s3Box(s3Window, false);
 await smWaitChosen(anna, [s3P, s3Q], 'a box left to right (a window) round two walls chooses both');
 await shot(anna, 'anna-select-3d');
 // Over half of one wall: a window has nothing wholly inside it; a crossing touches the wall.
-const s3Half = s3Pair.half;
-check(s3Touching(s3View.found, s3Half, [s3P]).length === 0, `no other wall's triangles reach over half of ${s3P} (${s3Touching(s3View.found, s3Half, [s3P]).join(', ') || 'none'})`);
+const s3H = s3Plan.halfOf;
+const s3Half = s3Plan.half;
+check(s3Touching(s3View.found, s3Half, [s3H]).length === 0, `no other wall's triangles reach over half of ${s3H} (${s3Touching(s3View.found, s3Half, [s3H]).join(', ') || 'none'})`);
 await s3Box(s3Half, false);
 await smWaitChosen(anna, [], 'a window over half a wall chooses nothing: only what is wholly inside it');
 await s3Box(s3Half, true);
-await smWaitChosen(anna, [s3P], 'the same box right to left (a crossing) chooses the wall it touches');
-// The slanted wall's boxes cover more of the screen than the wall: a corner of them where no ray meets
-// anything, 4 pixels round included, no other wall's boxes reach, and clear of the view's own
-// controls along its edges (as the points the section clicks are), so a press there is the view's.
+await smWaitChosen(anna, [s3H], 'the same box right to left (a crossing) chooses the wall it touches');
+// The slanted wall's boxes cover more of the screen than the wall: in an empty corner of them (found
+// with the place) a crossing chooses nothing.
 const s3Sd = s3Of('W-sd');
-const s3Canvas = await anna.evaluate(() => {
-  const r = document.querySelector('#iso-canvas canvas').getBoundingClientRect();
-  return { left: r.left + 120, right: r.right - 8, top: r.top + 48, bottom: r.bottom - 48 };
-});
-const s3Inside = (area) => area.left >= s3Canvas.left && area.right <= s3Canvas.right && area.top >= s3Canvas.top && area.bottom <= s3Canvas.bottom;
-let s3Corner = null;
-for (const [x, y, dx, dy] of [[s3Sd.left, s3Sd.top, 1, 1], [s3Sd.right, s3Sd.top, -1, 1], [s3Sd.left, s3Sd.bottom, 1, -1], [s3Sd.right, s3Sd.bottom, -1, -1]]) {
-  const area = { left: Math.min(x + 2 * dx, x + 10 * dx), right: Math.max(x + 2 * dx, x + 10 * dx), top: Math.min(y + 2 * dy, y + 10 * dy), bottom: Math.max(y + 2 * dy, y + 10 * dy) };
-  if (!s3Inside(area) || s3Else(area, ['W-sd']).length) continue;
-  if ((await s3Look([], null, s3Grow(area, 4))).hits.length === 0) {
-    s3Corner = area;
-    break;
-  }
-}
+const s3Corner = s3Plan.corner;
 check(s3Corner !== null, `an empty corner of the slanted wall's boxes (${JSON.stringify(s3Corner)}, in ${JSON.stringify(s3Sd)})`);
 await s3Box(s3Corner, true);
 await smWaitChosen(anna, [], "a crossing in the empty corner of the slanted wall's boxes chooses nothing: what is drawn counts, not its boxes");
-const s3OnSd = s3Square(s3At['W-sd'], 3);
-const s3OnSa = s3Square(s3At['W-sa'], 3);
-check(s3Else(s3OnSd, ['W-sd']).length === 0 && s3Else(s3OnSa, ['W-sa']).length === 0, 'no other wall reaches the small boxes on the slanted wall and on W-sa');
+const { onSd: s3OnSd, onOther: s3OnOther, other: s3Other } = s3Plan;
+check(
+  s3Touching(s3View.found, s3OnSd, ['W-sd']).length === 0 && s3Touching(s3View.found, s3OnOther, [s3Other]).length === 0,
+  `no other wall's triangles reach the small boxes on the slanted wall and on ${s3Other} (${[...s3Touching(s3View.found, s3OnSd, ['W-sd']), ...s3Touching(s3View.found, s3OnOther, [s3Other])].join(', ') || 'none'})`,
+);
 await s3Box(s3OnSd, true);
 await smWaitChosen(anna, ['W-sd'], 'a crossing on the slanted wall chooses it');
-await s3Box(s3OnSa, true, 'Control');
-await smWaitChosen(anna, ['W-sa', 'W-sd'], 'with Ctrl a box adds to what is chosen');
+await s3Box(s3OnOther, true, 'Control');
+await smWaitChosen(anna, [s3Other, 'W-sd'], 'with Ctrl a box adds to what is chosen');
 await s3Box(s3OnSd, true, 'Shift');
-await smWaitChosen(anna, ['W-sa'], 'with Shift a box takes away');
+await smWaitChosen(anna, [s3Other], 'with Shift a box takes away');
 
 // Tab over the chain's middle wall offers the chain; a click chooses it; Esc lets go.
 await s3Click(s3View.empty);
