@@ -392,13 +392,13 @@ where
     F: FnOnce(&BTreeMap<Id, Element>, &dyn Sense) -> Result<Plan, String> + Send,
 {
     let document = &edit.target;
-    let (planned, hashes) = match plan_for(txn, project, document, planner).await? {
+    let (outcome, hashes) = match plan_for(txn, project, document, planner).await? {
         Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
 
     // Another person's claim on anything it rewrites refuses it, as it refuses any edit.
-    for record in &planned.changed {
+    for record in &outcome.changed {
         let holder =
             claims::held_by_another(txn, project, document, &record.id, &edit.person, now_ms)
                 .await?;
@@ -412,15 +412,15 @@ where
     // Written in the staged transaction, so a refusal below leaves nothing.
     let mut changes = Vec::new();
     let mut taken: Vec<ClaimChange> = Vec::new();
-    let made: BTreeSet<Id> = planned
+    let made: BTreeSet<Id> = outcome
         .made
         .iter()
         .map(|record| record.id.clone())
         .collect();
-    let written: Vec<Element> = planned
+    let written: Vec<Element> = outcome
         .changed
         .iter()
-        .chain(&planned.made)
+        .chain(&outcome.made)
         .cloned()
         .collect();
     for record in &written {
@@ -457,7 +457,7 @@ where
     }
     // Everything on each host still fits it, and what was written there sits where it fits.
     let rewritten: BTreeSet<Id> = written.iter().map(|record| record.id.clone()).collect();
-    for host in &planned.hosts {
+    for host in &outcome.hosts {
         match seat(txn, project, document, host, &rewritten).await? {
             Ok(placed) => {
                 for (id, hash) in placed {
@@ -517,7 +517,7 @@ where
         types: &types,
         families: &*library,
     };
-    Ok(planner(&model, &answers).map(|planned| (planned, hashes)))
+    Ok(planner(&model, &answers).map(|made| (made, hashes)))
 }
 
 /// The refusal of a selection that holds a curtain system without the wall it covers a face of
