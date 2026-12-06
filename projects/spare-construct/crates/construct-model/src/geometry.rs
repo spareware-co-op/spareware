@@ -233,7 +233,7 @@ pub struct Hosted<'a> {
     pub key: &'a str,
     /// How to build it.
     pub recipe: &'a Recipe,
-    /// Where its shape's origin sits in its host's shape's own frame, in whole millimetres, as a
+    /// Where its shape's origin sits in its host's shape's own frame, in grid steps, as a
     /// [`Placement`](crate::element::Placement) is.
     pub at: crate::element::Placement,
 }

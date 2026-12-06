@@ -233,7 +233,7 @@ fn an_embedded_curtain_wall_stands_on_its_hosts_line_and_cuts_its_opening() {
         (opening.width, opening.height, opening.along_y),
         (Length::from_mm(4000), Length::from_mm(2400), false)
     );
-    assert_eq!(cut_at.x, 1000);
+    assert_eq!(cut_at.whole_mm().unwrap()[0], 1000);
     let fits = |cw: &Element| {
         let hosting = hosting::read(cw).unwrap().unwrap();
         let (at, cut) = hosting::cut_of(&edition, &host, &host_recipe, cw, &cw.recipe, &hosting)

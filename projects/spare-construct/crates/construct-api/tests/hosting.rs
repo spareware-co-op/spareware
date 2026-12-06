@@ -79,7 +79,7 @@ impl Geometry for Cutter {
         let cuts: Vec<Value> = hosted
             .iter()
             .map(|h| {
-                json!({ "key": h.key, "at": [h.at.x, h.at.y, h.at.z],
+                json!({ "key": h.key, "at": h.at.whole_mm(),
                         "width": h.recipe.args.get("width") })
             })
             .collect();

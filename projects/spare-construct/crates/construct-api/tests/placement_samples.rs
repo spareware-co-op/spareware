@@ -5,7 +5,8 @@
 //! bytes; the log's chain holds; and a desk moved to a point off the millimetre grid is written in
 //! grid steps, exactly, the chain holding after it and every older key as it was.
 //!
-//! The samples are recorded once, on the code before grid steps, by `record` below:
+//! The samples were recorded once, on main at 3c6cfb6e8 (the code before grid steps, where this
+//! piece left from), by `record` below:
 //! `cargo test -p construct-api --test placement_samples -- --ignored record`. Never record them
 //! again over these: a new spelling gets samples of its own (kit-ops' samples are kept the same
 //! way).

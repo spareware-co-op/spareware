@@ -24,7 +24,7 @@ use crate::cloud::elements::write_record;
 use crate::cloud::hosting::{Which, fit, host_for};
 use construct_dimensions::{Dimension, Feature, Move, equalize};
 use construct_grids::Datums;
-use construct_model::element::{Element, Placement};
+use construct_model::element::Element;
 use construct_params::{Length, Value};
 use construct_regen::hosting::{self, HOST_OP, Hosting};
 use construct_regen::wall_plan;
@@ -102,7 +102,7 @@ fn moved_box(record: &Element, by: [i64; 2]) -> Result<Element, String> {
             Length::from_steps(by[0]),
             Length::from_steps(by[1])
         ));
-    };
+    }
     let mut after = record.clone();
     after.placement = record
         .placement

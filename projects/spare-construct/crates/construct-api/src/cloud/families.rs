@@ -161,7 +161,7 @@ struct Args {
     along: Option<String>,
     up: Option<String>,
     values: Option<BTreeMap<String, Option<String>>>,
-    /// A standing family's point, each a length in whole millimetres.
+    /// A standing family's point, each a length, exact to a grid step.
     x: Option<String>,
     y: Option<String>,
     /// A standing family's turn, an angle.

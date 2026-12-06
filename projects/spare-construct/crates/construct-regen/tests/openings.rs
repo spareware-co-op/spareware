@@ -66,7 +66,10 @@ impl Geometry for Seen {
         let mut built = Boxes.build_hosting(host, hosted)?;
         for h in hosted {
             built.names.push(FaceName {
-                name: format!("{}@{},{}", h.key, h.at.x, h.at.y),
+                name: match h.at.whole_mm() {
+                    Some([x, y, _]) => format!("{}@{x},{y}", h.key),
+                    None => format!("{}@{:?}", h.key, h.at),
+                },
                 role: HANDED.to_owned(),
             });
         }

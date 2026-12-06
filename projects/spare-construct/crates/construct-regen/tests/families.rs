@@ -80,7 +80,7 @@ impl Geometry for Cutter {
             .map(|h| {
                 json!({
                     "key": h.key,
-                    "at": [h.at.x, h.at.y, h.at.z],
+                    "at": h.at.whole_mm(),
                     "turn": h.recipe.args.get(families::TURN_ARG).cloned().unwrap_or(json!(0)),
                 })
             })

@@ -82,7 +82,7 @@ impl Geometry for Cutter {
         let mut built = Boxes.build(host)?;
         let cuts: Vec<Value> = hosted
             .iter()
-            .map(|h| json!({ "key": h.key, "at": [h.at.x, h.at.y, h.at.z] }))
+            .map(|h| json!({ "key": h.key, "at": h.at.whole_mm() }))
             .collect();
         built.body = serde_json::to_vec(&json!({ "cut": cuts })).unwrap();
         Ok(built)

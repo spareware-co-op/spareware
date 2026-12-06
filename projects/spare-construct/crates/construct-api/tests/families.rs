@@ -83,7 +83,7 @@ impl Geometry for Cutter {
         let cuts: Vec<Value> = hosted
             .iter()
             .map(|h| {
-                json!({ "key": h.key, "at": [h.at.x, h.at.y, h.at.z],
+                json!({ "key": h.key, "at": h.at.whole_mm(),
                         "width": h.recipe.args.get("turn") })
             })
             .collect();
@@ -1539,7 +1539,7 @@ async fn standing_a_family_is_refused_in_words() {
     let mut cases = Vec::new();
     let no_point = json!({ "element": "D-9", "family": DESK, "type": "d1500x750", "x": "1 m" });
     cases.push(no_point);
-    cases.push(stand("D-9", DESK, "d1500x750", "1 m", "1.0005 m"));
+    cases.push(stand("D-9", DESK, "d1500x750", "1 m", "1.0000001 m"));
     let mut wall = stand("D-9", DESK, "d1500x750", "1 m", "1 m");
     wall["host"] = json!("W-1");
     cases.push(wall);
@@ -1560,7 +1560,7 @@ async fn standing_a_family_is_refused_in_words() {
     }
     assert_eq!(refusals[0], "Desk needs the point it stands at: x and y.");
     assert!(
-        refusals[1].contains("is not a whole number of millimetres"),
+        refusals[1].contains("is not a whole number of grid steps"),
         "{}",
         refusals[1]
     );
@@ -1618,6 +1618,18 @@ async fn standing_a_family_is_refused_in_words() {
         .await
         .unwrap_err();
     assert!(nowhere.starts_with("A move needs a point"), "{nowhere}");
+}
+
+/// A desk stands exactly at a typed point off the millimetre grid (piece A149): a snapped or
+/// typed point is placed where it was found, in grid steps, not rounded to a millimetre.
+#[tokio::test]
+async fn a_desk_stands_exactly_at_a_point_between_millimetres() {
+    let stack = Stack::new(Arc::new(Cutter)).await;
+    let place = stand("D-1", DESK, "d1500x750", "1.0005 m", "-0.00015625 m");
+    stack.edit("family.place", place).await.unwrap();
+    let (_, desk) = stack.record("D-1").await.unwrap();
+    assert_eq!(desk.placement.steps(), Some([6_403_200, -1_000, 0]));
+    assert_eq!(desk.placement.whole_mm(), None);
 }
 
 /// A wall cabinet and a basin hang against a wall's face: each seated with its origin on that
