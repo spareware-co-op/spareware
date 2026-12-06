@@ -11,6 +11,7 @@ import { liveRibbon } from './ribbon.js';
 import { drawOptionsBar } from './options-bar.js';
 import { clearProblems, watchHeldControls } from './problems.js';
 import { drawPlan, plan } from './plan.js';
+import { deleteChosen, followSelect } from './selection.js';
 import { threeD } from './viewport3d.js';
 
 // --- The demo's frame, with the sample taken out of what's connected ---
@@ -75,6 +76,7 @@ function takeOverTheFrame() {
   select = (id) => {
     if (S.sel && S.sel !== id) letGo(S.sel);
     clearProblems(/^(param:|element-type)/);
+    followSelect(id);
     demoSelect(id);
   };
 
@@ -114,7 +116,8 @@ function takeOverTheFrame() {
   $('#saved').innerHTML = '';
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Delete' && !event.target.closest('input,textarea,select')) ACT.stackdelete();
+    // More than one chosen: all of them, in one step (core/selection.js).
+    if (event.key === 'Delete' && !event.target.closest('input,textarea,select')) deleteChosen();
   });
   setInterval(drawPlan, 1000); // claims run out by themselves
   watchHeldControls();

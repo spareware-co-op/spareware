@@ -51,6 +51,15 @@ const KINDS = {
     req: { id: 's', owns: 'f' },
     opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's' },
   },
+  // A kind of mark the plan draws that can be chosen with others (core/selection.js): the selector
+  // of one mark (`pick`, such as `g.datum.own`), the data attribute holding its ID (`key`, such as
+  // `datum` for `data-datum`), its kind in words when the mark does not say (`kind`), and the records
+  // behind the marks when the tool holds them (`records()`, a Map of ID to `{ el }` as `C.elements`
+  // holds an element: for a mark's kind and type, and Select all instances in the model).
+  picks: { req: { id: 's', pick: 's', key: 's' }, opt: { order: 'n', kind: 's', records: 'f' } },
+  // What Tab offers after an element under the pointer (core/selection.js): the chain it is joined in,
+  // itself among them (walls end to end), as a list of IDs; the first answer.
+  chains: { req: { id: 's', chain: 'f' }, opt: { order: 'n' } },
   // How the plan stacks the elements: the first answer for an element, else walls over the rest.
   drawOrders: { req: { id: 's', drawOrder: 'f' }, opt: { order: 'n' } },
   // The plan's layers: `before` runs before anything is drawn; `under(scale)` is drawn under the

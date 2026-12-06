@@ -483,7 +483,7 @@ Changes sync one operation at a time instead of through a central file, so there
 - Ordering: one server deciding the order is simpler and safer than pure peer-to-peer merging for a model with constraints and regeneration. Free text (notes, comments) can use a text CRDT; Automerge, Yrs and Loro are Rust and MIT-licensed.
 - After sync, each client replays the operations and gets an identical result, because the kernel is deterministic. Only operations travel between users, never geometry.
 - Permissions: per project, per discipline and per element category.
-- One step for many: a command on a selection is one entry of the log, so one undo takes it all back. Deleting a selection runs each element's own kind's delete command on the entry's one transaction, all or nothing ([note CON-A3-F3-P2](notes/CON-A3-F3-P2-select-many.md)).
+- One step for many: a command on a selection is one entry of the log, so one undo takes it all back. Deleting a selection runs each element's own kind's delete command on the entry's one transaction, all or nothing. The page's selection is `app/core/selection.js`: what can be chosen is the core's elements and each mark a tool registers (`register.picks`), and what Tab offers as a chain each kind's tool registers (`register.chains`), so it names no kind ([note CON-A3-F3-P2](notes/CON-A3-F3-P2-select-many.md)).
 - Storage: the operation log is folded into chunk snapshots now and then; old operations stay for history.
 
 **Discuss**
@@ -611,6 +611,7 @@ The interface is HTML; the 3D and 2D views come from a GPU renderer fed straight
 - Precision: positions relative to the camera, so city coordinates never jitter.
 - 2D views: lines at true weights at any zoom, with patterns as GPU fills, all from the drawing engine's output.
 - Picking and snapping: a GPU ID buffer for picking; snapping against exact kernel geometry, not triangles.
+  Built so far (piece A143, note [CON-A3-F3-P1-object-snaps](notes/CON-A3-F3-P1-object-snaps.md)): `crates/construct-snap` finds the snaps within reach of the pointer in plan, each the nearest grid step to its exact point: close, ends, middles, centres, quadrants, intersections, apparent intersections, perpendiculars, tangents, points, tracking lines, parallels, extensions, nearest points, and grids, levels and reference planes, one snap a place, ranked particular points first and the hovered element's next; and length and angle increments by zoom. Each kind (`kinds/`) and each shape behind the `Shape` trait (`shapes/`) is a file of its own that the build script lists; a pack adds kinds through `Kinds::with`; a linked model's items carry their link and can be switched off. The page's snap service, replacing the fixed 50 mm snap, is the next piece; snapping on work planes and in 3D is not built.
 - Styles: shaded, hidden line, realistic, sun and shadows. Real-time photo rendering and VR are built in (see Third-party features built in).
 
 **Discuss**
