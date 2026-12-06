@@ -179,8 +179,16 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, the beams' included, matches the server's`);
 }
+// The beam deck stands 50 m up, in every 3D view's picture (a later section looks up from under a deck
+// and wants nothing else of the model in the picture): the section deletes its beams and columns.
+const bmMembers = [...(await bmNew(anna, bmBefore)), ...bmColumns.map((c) => c.element)];
+for (const element of bmMembers) await anna.evaluate((id) => window.spare.edit('element.delete', { element: id }), element);
+for (const page of [anna, ben]) {
+  await page.waitForFunction((ids) => window.spare.pending.length === 0 && ids.every((id) => !window.spare.elements.has(id)), bmMembers);
+}
+pass(`the section deletes its ${bmMembers.length} beams and columns, and both pages hold them no more`);
 // Grid lines are drawn in every plan: the section deletes its own, so the sections after it find
-// their plans as they were (the beams and columns stay on the beam deck, drawn in its plan alone).
+// their plans as they were.
 for (const { grid } of bmGrids) await anna.evaluate((id) => window.spare.edit('grid.delete', { grid: id }), grid);
 for (const page of [anna, ben]) {
   await page.waitForFunction(
