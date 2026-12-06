@@ -105,6 +105,14 @@ pub enum ModifyError {
         /// The most records one command makes.
         most: usize,
     },
+    /// A line to align that is not parallel to its reference.
+    NotParallel,
+    /// A line to align that is on its reference already.
+    AlreadyThere,
+    /// An offset by no distance, or by less than none.
+    NoDistance,
+    /// An offset's side given by a point on the line itself.
+    OnTheLine,
     /// A radial array whose copies come round onto the original.
     RoundAgain {
         /// How many it was asked for.
@@ -191,6 +199,18 @@ impl fmt::Display for ModifyError {
             Self::TooMany { most } => write!(
                 f,
                 "That would make more than {most} elements at once: make the array in parts."
+            ),
+            Self::NotParallel => write!(
+                f,
+                "The line to align is not parallel to the reference: align lines that run the                  same way."
+            ),
+            Self::AlreadyThere => {
+                write!(f, "That line is on the reference already: nothing moves.")
+            }
+            Self::NoDistance => write!(f, "An offset is a distance above zero."),
+            Self::OnTheLine => write!(
+                f,
+                "The side to offset to is a point off the line, on that side."
             ),
             Self::RoundAgain { count, most } => write!(
                 f,
