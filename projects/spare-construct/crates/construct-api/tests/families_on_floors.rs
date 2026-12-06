@@ -57,6 +57,10 @@ const WASTE: &str = include_str!("../../construct-families/recipes/floor-waste.j
 const WASTE_ID: &str = "01KAXF3M1Y0F100RWASTE00004";
 /// The floor waste made a recessed light ([`light_text`]).
 const LIGHT: &str = "office.downlight";
+/// FW-1's void over its floor's edge, refused in the words its floor's openings and shafts are
+/// fitted in (construct-openings).
+const OVER_THE_EDGE: &str = "family FW-1 crosses or touches the edge of its floor: it must lie \
+                             wholly inside the floor, clear of its edge";
 
 fn i(text: &str) -> Id {
     Id::parse(text).unwrap()
@@ -529,11 +533,12 @@ async fn a_floor_waste_is_put_on_a_floor_moved_turned_and_deleted_with_undo() {
     assert_eq!(moved.props["@host.x"], "length:q0:16001600");
     assert_eq!(moved.props["@host.y"], "length:q0:22400000");
 
-    // Onto the floor above, moved a metre out of line, at the same point of the model: in that
-    // floor's frame, on its level.
+    // Onto the floor above, moved a metre out of line, at the same point of the model, on its
+    // level. A floor keeps its placement at the origin (a move moves its boundary), so its frame
+    // is the plan's.
     let shift = json!({ "elements": ["F-2"], "by": ["-1000 mm", "0"] });
     stack.edit("modify.move", shift).await.unwrap();
-    assert_eq!(stack.record("F-2").await.unwrap().placement.x, -1000);
+    assert_eq!(stack.record("F-2").await.unwrap().placement.x, 0);
     stack
         .edit("family.move", json!({ "element": "FW-1", "host": "F-2" }))
         .await
@@ -542,7 +547,7 @@ async fn a_floor_waste_is_put_on_a_floor_moved_turned_and_deleted_with_undo() {
     assert_eq!(above.references.len(), 1);
     assert_eq!(above.references[0].element.as_str(), "F-2");
     assert_eq!(above.references[0].signature.as_deref(), Some("top"));
-    assert_eq!(above.props["@host.x"], "length:q0:22401600");
+    assert_eq!(above.props["@host.x"], "length:q0:16001600");
     assert_eq!(above.props["@host.y"], "length:q0:22400000");
     assert_eq!([above.placement.x, above.placement.y], [2500, 3500]);
     let tie = construct_levels::base_of(&above).unwrap().unwrap();
@@ -704,12 +709,15 @@ async fn a_family_on_a_floor_is_refused_in_words() {
     odd["turn"] = json!("north");
     let words = stack.edit("family.place", odd.clone()).await.unwrap_err();
     cases.push((odd, words));
-    // Its void would cross the floor's edge: the builder's words, naming it.
-    let edge = stack
-        .edit("family.place", place("FW-1", "F-1", "0", "1 m"))
-        .await
-        .unwrap_err();
-    assert!(edge.starts_with("family FW-1: "), "{edge}");
+    // Its void would cross the floor's edge: the words the floor's openings and shafts are fitted
+    // in, naming it.
+    stack
+        .refuses(
+            "family.place",
+            place("FW-1", "F-1", "0", "1 m"),
+            OVER_THE_EDGE,
+        )
+        .await;
     for (args, words) in cases {
         stack.refuses("family.place", args, &words).await;
     }
@@ -748,11 +756,13 @@ async fn a_family_on_a_floor_is_refused_in_words() {
             "C-1 is a ceiling: a family hosted on a floor sits on the top of a floor.",
         )
         .await;
-    let past = stack
-        .edit("family.move", json!({ "element": "FW-1", "x": "8000 mm" }))
-        .await
-        .unwrap_err();
-    assert!(past.starts_with("family FW-1: "), "{past}");
+    stack
+        .refuses(
+            "family.move",
+            json!({ "element": "FW-1", "x": "8000 mm" }),
+            OVER_THE_EDGE,
+        )
+        .await;
     stack
         .refuses(
             "family.flip",
@@ -819,7 +829,8 @@ async fn a_familys_void_and_an_opening_or_a_shaft_keep_apart() {
     let outline = json!({ "element": "S-1", "outline": rect(2800, 2800, 3200, 3200) });
     let refused = stack.edit("shaft.outline", outline).await.unwrap_err();
     assert!(refused.contains("shaft S-1"), "{refused}");
-    // Beside it, an opening is drawn as before, and both openings cut the floor.
+    // Beside it, an opening is drawn as before: both openings and the shaft through it cut the
+    // floor, and the family's void is taken from its layers.
     let beside =
         json!({ "element": "O-2", "host": "F-1", "outline": rect(4000, 4000, 4500, 4500) });
     stack.edit("opening.draw", beside).await.unwrap();
@@ -828,7 +839,7 @@ async fn a_familys_void_and_an_opening_or_a_shaft_keep_apart() {
     let (cuts, recesses) = openings::floor_takes(&mut snapshot, &i("p"), &i(DOCUMENT), &floor)
         .await
         .unwrap();
-    assert_eq!((cuts.len(), recesses.len()), (2, 1));
+    assert_eq!((cuts.len(), recesses.len()), (3, 1));
 }
 
 /// A family is not put on a sloped floor, in the builder's words (`ShapedFloorCut`), as an opening
