@@ -19,7 +19,7 @@ use crate::model::{Key, Recipe, Visibility};
 use construct_categories::CategoryId;
 use construct_params::Length;
 use engine_geometry::value::engine::{
-    Cut, DisplayMesh, Edition, Engine, EngineError, GridPlane, Profile, Section, Volume,
+    Cut, DisplayMesh, Edition, Engine, EngineError, Facet, GridPlane, Profile, Section, Volume,
 };
 use engine_geometry::value::grid::{GridStep, P3};
 use kit_core::Id;
@@ -127,6 +127,10 @@ impl Engine for Boxes {
 
     fn loft(&mut self, _: &[Section]) -> Result<Reach, EngineError> {
         Err(unanswered("loft"))
+    }
+
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Reach, EngineError> {
+        Err(unanswered("polyhedron"))
     }
 
     fn unite(&mut self, a: &Reach, b: &Reach) -> Result<Reach, EngineError> {

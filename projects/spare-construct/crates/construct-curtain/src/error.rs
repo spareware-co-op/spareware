@@ -503,7 +503,7 @@ impl fmt::Display for CurtainError {
             Self::CornerNotAtEnd { id, mullion } => write!(
                 f,
                 "the profile {id} is a corner profile: it stands where a curtain wall ends, on its \
-                 vertical border mullions, not on its {mullion} mullions"
+                 start border or its end border mullions, not on its {mullion} mullions"
             ),
             Self::ProfileOnFace(id) => write!(
                 f,

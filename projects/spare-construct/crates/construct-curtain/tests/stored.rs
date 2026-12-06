@@ -315,3 +315,108 @@ fn the_default_set_lays_out() {
     // 1.2 m: 5 equal columns, one row: 5. One pane: 1.
     assert_eq!(panels, [12, 5, 1]);
 }
+
+/// A type whose two ends differ, or whose foot and head do, is written as version 4, each border
+/// on its own; one whose borders are alike each way is written as before, each pair once, and
+/// neither spelling reads under the other's version. Version 4 holds a turn and a profile too.
+#[test]
+fn a_type_whose_borders_differ_is_written_as_version_four() {
+    let rectangle = |width: i64| {
+        format!(
+            r#"{{"shape":"rectangle","width":"length:q0:{}","depth":"length:q0:960000","offset":"length:q0:0","material":"timber-douglas-fir"}}"#,
+            width * 6400
+        )
+    };
+    let (p50, p80) = (rectangle(50), rectangle(80));
+    let own = spec(
+        every(1500),
+        every(1000),
+        Mullions {
+            border_end: Some(mullion(80, 150)),
+            ..all(&mullion(50, 150))
+        },
+        Crossing::Vertical,
+    );
+    let text = own.to_text().unwrap();
+    let expected = format!(
+        r#"{{"version":4,"vertical":{{"layout":"spacing","spacing":"length:q0:9600000","justify":"start"}},"horizontal":{{"layout":"spacing","spacing":"length:q0:6400000","justify":"start"}},"panel":{{"kind":"glazed","thickness":"length:q0:153600","offset":"length:q0:0","material":"glass-plate"}},"mullions":{{"interior-vertical":{p50},"interior-horizontal":{p50},"border-start":{p50},"border-end":{p80},"border-foot":{p50},"border-head":{p50}}},"crossing":"vertical"}}"#
+    );
+    assert_eq!(text, expected);
+    assert_eq!(CurtainSpec::from_text(&text).unwrap(), own);
+    for other in [r#""version":1"#, r#""version":2"#, r#""version":3"#] {
+        let moved = text.replacen(r#""version":4"#, other, 1);
+        assert!(CurtainSpec::from_text(&moved).is_err(), "{moved}");
+    }
+    // Its foot and its head differing alone make it version 4 too.
+    let headless = spec(
+        every(1500),
+        every(1000),
+        Mullions {
+            border_head: None,
+            ..all(&mullion(50, 150))
+        },
+        Crossing::Vertical,
+    );
+    let text = headless.to_text().unwrap();
+    assert!(text.starts_with(r#"{"version":4,"#), "{text}");
+    assert!(text.contains(r#""border-head":null}"#), "{text}");
+    assert_eq!(CurtainSpec::from_text(&text).unwrap(), headless);
+    // Alike each way: each pair once, version 1, the same bytes as before; its pairs spelt on
+    // their own, or under version 4, are refused, never repaired.
+    let alike = spec(
+        every(1500),
+        every(1000),
+        all(&mullion(50, 150)),
+        Crossing::Vertical,
+    )
+    .to_text()
+    .unwrap();
+    assert!(alike.starts_with(r#"{"version":1,"#));
+    assert!(alike.contains(r#""border-vertical":"#) && !alike.contains("border-start"));
+    let spelt_own = expected.replacen(
+        &format!(r#""border-end":{p80}"#),
+        &format!(r#""border-end":{p50}"#),
+        1,
+    );
+    assert!(matches!(
+        CurtainSpec::from_text(&spelt_own),
+        Err(CurtainError::Malformed(_))
+    ));
+    let paired_four = alike.replacen(r#""version":1"#, r#""version":4"#, 1);
+    assert!(matches!(
+        CurtainSpec::from_text(&paired_four),
+        Err(CurtainError::Malformed(_))
+    ));
+    let mixed = expected.replacen(r#""border-start":"#, r#""border-vertical":"#, 1);
+    assert!(CurtainSpec::from_text(&mixed).is_err());
+    // Turned, it stays version 4 with its angle; made from a profile, version 4 with the profile.
+    let turned = own
+        .clone()
+        .with_turn(construct_params::Angle::from_units(
+            30 * construct_params::Angle::UNITS_PER_DEGREE,
+        ))
+        .unwrap();
+    let text = turned.to_text().unwrap();
+    assert!(
+        text.starts_with(r#"{"version":4,"#) && text.contains(r#""angle":"#),
+        "{text}"
+    );
+    assert_eq!(CurtainSpec::from_text(&text).unwrap(), turned);
+    let named = own.clone().with_mullions(Mullions {
+        border_start: Some(
+            construct_curtain::Profile::made_from(
+                Id::parse("corner-100").unwrap(),
+                mm(0),
+                common::material("timber-douglas-fir"),
+            )
+            .unwrap(),
+        ),
+        ..own.mullions().clone()
+    });
+    let text = named.to_text().unwrap();
+    assert!(
+        text.starts_with(r#"{"version":4,"#) && text.contains(r#""profile":"corner-100""#),
+        "{text}"
+    );
+    assert_eq!(CurtainSpec::from_text(&text).unwrap(), named);
+}
