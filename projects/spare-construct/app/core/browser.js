@@ -5,6 +5,8 @@ import { C, api, modelUrl, post, say } from './state.js';
 import { refreshProject } from './hub.js';
 import { loadLinks } from './shapes.js';
 import { redraw } from './dialogs.js';
+import { binnedModelHtml, folderHtml, modelActsHtml, projectHeadHtml, projectLabel, projectsMoreHtml } from './files-screens.js';
+import './files.js';
 
 // --- The project browser ---
 
@@ -21,13 +23,13 @@ function drawBrowser() {
     `<details data-k="${key}"${BOPEN.has(key) ? ' open' : ''}><summary>${ic('chev', 'sm chev')}${key}</summary>${body}</details>`;
 
   let tree = '';
-  const name = C.data?.project.name || 'No project';
-  tree += `<div class="pad stack-head"><div class="lbl">Project</div><b>${esc(name)}</b><div class="small faint">${esc(C.hub?.name || '')}</div></div>`;
+  const administrator = Boolean(C.me?.administrator);
+  tree += projectHeadHtml({ project: C.data?.project, hubName: C.hub?.name, administrator });
   tree += group(
     'Projects',
-    C.projects
-      .map((p) => leaf('stackproject', p.id, p.name, p.id === C.project, 'folder', `data-project="${esc(p.id)}"`))
-      .join('') || noProjects(),
+    (C.projects
+      .map((p) => leaf('stackproject', p.id, projectLabel(p), p.id === C.project, 'folder', `data-project="${esc(p.id)}"`))
+      .join('') || noProjects()) + projectsMoreHtml({ administrator, inHub: Boolean(C.hub), binned: C.people?.binned }),
   );
   tree += group(
     'Views',
@@ -59,8 +61,6 @@ function noProjects() {
   return `<p class="pad small faint" data-no-hub>You are in no hub yet. ${next}</p>`;
 }
 
-const FOLDERS = { wip: 'WIP', shared: 'Shared', consumed: 'Consumed' };
-
 function projectFiles(leaf) {
   let html = '';
   for (const incoming of C.data.incoming) {
@@ -72,10 +72,14 @@ function projectFiles(leaf) {
       html += `<div class="stack-folder faint" data-hidden-folder="${esc(team.id)}">WIP: only this team can see it</div>`;
     }
     for (const folder of team.folders) {
-      html += `<div class="stack-folder" data-folder="${esc(team.id)}/${folder.kind}">${FOLDERS[folder.kind]}</div>`;
+      html += folderHtml(team, folder);
+      if (folder.kind === 'bin') {
+        for (const model of folder.models) html += binnedModelHtml(team, model);
+        continue;
+      }
       for (const model of folder.models || []) {
         const open = leaf('stackmodel', model.id, model.name, C.model?.id === model.id, 'file', `data-team="${esc(team.id)}" data-model="${esc(model.id)}"`);
-        html += `<div class="stack-row">${open}<button class="btn sm" data-act="stackshare" data-a="${esc(model.id)}" data-team="${esc(team.id)}">Share</button></div>`;
+        html += `<div class="stack-row">${open}${modelActsHtml(team, model)}</div>`;
       }
       for (const item of folder.packages || []) {
         const from = item.from ? ` (from ${item.from.hub_name})` : '';
@@ -203,6 +207,7 @@ ACT.stacklink = () => {
     });
   for (const team of C.data.teams) {
     for (const folder of team.folders) {
+      if (folder.kind === 'bin') continue; // a model in the bin is linked by nobody
       for (const model of folder.models || []) {
         if (team.id === C.team && model.id !== C.model.id) {
           add(`${model.name}: live, from your team’s WIP`, { kind: 'live', source: model.id });

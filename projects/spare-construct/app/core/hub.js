@@ -1,11 +1,12 @@
 // Signing in and choosing where to work.
 
-import { C, api, initials } from './state.js';
+import { C, api, initials, say } from './state.js';
 import { reloadEarlyFrame, takeOverTheFrame } from './frame.js';
 import { drawBrowser } from './browser.js';
 import { openModel, stopOpening } from './open.js';
 import { loadGeometry } from './shapes.js';
 import { connect } from './channel.js';
+import { listen } from './directory-live.js';
 
 // --- Signing in and choosing where to work ---
 
@@ -24,6 +25,7 @@ async function boot() {
   drawHubs();
   $('#b-team').innerHTML = `<span class="avs" aria-hidden="true"><span class="av me">${esc(initials(person.name))}</span></span><span class="hide-s">${esc(person.name)}</span>`;
   CHG.stackhub = (select) => openHub(select.value);
+  listen(directoryChanged);
   await openFirstHub();
   document.documentElement.dataset.stack = 'ready';
 }
@@ -57,6 +59,37 @@ async function rereadMe() {
   drawHubs();
   if (!C.hub) await openFirstHub();
   else if (!C.project) await openHub(C.hub.id);
+  else refresh();
+}
+
+/**
+ * Reads again what the directory says of this person after it changed (the server's directory
+ * notice, core/directory-live.js, or this page's own change, core/files.js): their hubs; the open
+ * hub's projects and people, and its bin for an administrator; and the open project's teams. A hub
+ * they are no longer in closes, and their first hub opens. A project that is closed to them now (in
+ * the bin, or they were taken off it) closes, saying so, and the hub's first project opens. A person
+ * with no project open opens the hub's first one as soon as there is one.
+ */
+async function directoryChanged() {
+  C.me = await api('/api/me');
+  drawHubs();
+  if (C.hub && !C.me.hubs.some((hub) => hub.id === C.hub.id)) {
+    closeProject();
+    Object.assign(C, { hub: null, people: null, projects: [] });
+  }
+  if (!C.hub) {
+    await openFirstHub();
+    return;
+  }
+  const mine = hubOpening;
+  const data = await api(`/api/hubs/${C.hub.id}`);
+  if (mine !== hubOpening) return; // another hub was opened while this came
+  Object.assign(C, { hub: data.hub, people: data, projects: data.projects });
+  if (C.project && !data.projects.some((project) => project.id === C.project)) {
+    say(`${C.data?.project.name ?? 'The project'} is closed to you now.`);
+    await openHub(C.hub.id);
+  } else if (C.project) await refreshProject();
+  else if (data.projects.length) await openProject(data.projects[0].id);
   else refresh();
 }
 
@@ -104,7 +137,7 @@ async function openProject(id) {
   C.head = C.data.head;
   connect();
   const models = C.data.teams.flatMap((team) =>
-    team.folders.flatMap((f) => (f.models || []).map((model) => ({ team: team.id, model }))),
+    team.folders.filter((f) => f.kind === 'wip').flatMap((f) => f.models.map((model) => ({ team: team.id, model }))),
   );
   if (models.length) await openModel(models[0].team, models[0].model);
   if (mine !== projectOpening) return; // another project was opened, or this one closed, while its model opened
@@ -112,6 +145,12 @@ async function openProject(id) {
   else refresh();
 }
 
+/**
+ * Reads the open project's teams and folders again. C.models holds the models of the WIP folders the
+ * person sees, the ones a page opens. The open model takes its new name, if it was renamed; one that
+ * is no longer among them (its team put it in the bin) closes, saying so, and the project opens
+ * afresh.
+ */
 async function refreshProject() {
   const mine = projectOpening;
   const data = await api(`/api/projects/${C.project}`);
@@ -120,14 +159,45 @@ async function refreshProject() {
   C.models.clear();
   for (const team of C.data.teams) {
     for (const folder of team.folders) {
-      for (const model of folder.models || []) C.models.set(model.id, model);
+      if (folder.kind === 'wip') for (const model of folder.models) C.models.set(model.id, model);
     }
   }
   $('#stack-project').textContent = C.data.project.name;
   $('#pal-browser-h small').textContent = `· ${C.data.project.name}`;
   drawBrowser();
+  const fresh = C.model && C.models.get(C.model.id);
+  if (fresh) Object.assign(C.model, { name: fresh.name, package: fresh.package });
+  else if (C.model) {
+    say(`${C.model.name} is no longer in your team’s WIP folder.`);
+    await openProject(C.project);
+  }
+}
+
+// The project's folders read again after they changed: one read at a time, and one more after it
+// however many changes came meanwhile, so a change this page made and the server's notice of it
+// (core/channel.js, `folders`) never close a binned model twice.
+let foldersReading = null;
+let foldersAgain = false;
+
+/** Reads the open project's folders again (refreshProject), once for any number of changes. */
+function foldersChanged() {
+  if (foldersReading) {
+    foldersAgain = true;
+    return foldersReading;
+  }
+  foldersReading = (async () => {
+    try {
+      do {
+        foldersAgain = false;
+        if (C.project) await refreshProject();
+      } while (foldersAgain);
+    } finally {
+      foldersReading = null;
+    }
+  })();
+  return foldersReading;
 }
 
 ACT.stackproject = (button) => openProject(button.dataset.a);
 
-export { boot, refreshProject, rereadMe };
+export { boot, directoryChanged, foldersChanged, openProject, refreshProject, rereadMe };

@@ -177,6 +177,14 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
         }
     }
 
+    /// Every entry the directory's log takes from now on: for a page that shows the directory live.
+    pub async fn directory_entries(&self) -> tokio::sync::broadcast::Receiver<Arc<kit_ops::Entry>> {
+        self.directory
+            .get(&kit_store::Scope::Directory)
+            .await
+            .subscribe()
+    }
+
     /// Starts an empty directory. Does nothing to one already started.
     pub async fn start_directory(&self) -> Result<(), StoreError> {
         let system = id_of_hash(SYSTEM)?;

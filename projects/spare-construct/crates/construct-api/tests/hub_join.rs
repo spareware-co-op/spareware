@@ -20,7 +20,8 @@ use construct_model::rows::HubRole;
 use kit_core::Id;
 use kit_ops::Edit;
 use kit_store::memory::Memory;
-use kit_store::{Kv, Place as KitPlace, Txn, read_row, to_row};
+use kit_store::{Kv, Place as KitPlace, Scope, Txn, read_row, to_row};
+use kit_sync::Context;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -32,6 +33,12 @@ fn i(text: &str) -> Id {
 /// orderer runs a batch, and keeps the transaction: their answers, in order.
 async fn batch(store: &Memory, edits: &[(&str, Value)]) -> Vec<Result<(), String>> {
     let mut txn = store.begin().await.unwrap();
+    let scope = Scope::Directory;
+    let context = Context {
+        scope: &scope,
+        now_ms: 0,
+        head: 0,
+    };
     let mut said = Vec::new();
     for (cmd, args) in edits {
         let edit = Edit {
@@ -44,7 +51,7 @@ async fn batch(store: &Memory, edits: &[(&str, Value)]) -> Vec<Result<(), String
             args: args.clone(),
             author_ms: 0,
         };
-        said.push(apply(&mut txn, &edit).await.unwrap().map(|_| ()));
+        said.push(apply(&mut txn, &context, &edit).await.unwrap().map(|_| ()));
     }
     txn.commit().await.unwrap();
     said
@@ -190,6 +197,10 @@ fn handles_takes_the_directorys_commands_and_no_others() {
         "hub.join",
         "hub.permit",
         "project.add",
+        "project.create",
+        "project.rename",
+        "project.bin",
+        "project.restore",
         "project.person",
         "team.add",
         "team.person",
@@ -198,7 +209,8 @@ fn handles_takes_the_directorys_commands_and_no_others() {
     }
     for cmd in [
         "wall.add",
-        "project.create",
+        "project.delete",
+        "project.created",
         "person.admin",
         "hub",
         "hub.",

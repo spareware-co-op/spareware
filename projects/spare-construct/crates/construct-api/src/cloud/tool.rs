@@ -3,8 +3,8 @@
 //! A tool of a project's commands is one module of [`crate::cloud`] that implements [`Tool`]: its
 //! name, the commands it runs, the generic commands its guard is asked before, its undo rule, its
 //! warning rules, its schedule fields, the room bounding default of each category of element it
-//! makes (job 6.3b), and the command that deletes each of its records that `element.delete` does
-//! not (job 25.1).
+//! makes (job 6.3b), the edits that make its default types in a new model (job 26.1), and the
+//! command that deletes each of its records that `element.delete` does not (job 25.1).
 //! Each tool is named once, in the ordered `tools!` list in `cloud/mod.rs`, which expands to
 //! [`Tools`](crate::cloud::Tools): whether a command is a tool's, whether it is a step of undo,
 //! running it behind the guards of the tools that guard it, every tool's undo rule, every
@@ -137,6 +137,17 @@ pub trait Tool {
         claim_ms: u64,
     ) -> impl Future<Output = Result<Outcome, StoreError>> + Send;
 
+    /// The edits that make its default types in a new model, each a command of its own with its
+    /// arguments, in their order: what a starter template that names this tool sends (job 26.1).
+    /// None, unless a tool says otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Its fixed data that can't be read, in its words.
+    fn starters() -> Result<Vec<(&'static str, serde_json::Value)>, String> {
+        Ok(vec![])
+    }
+
     /// Refuses a command of a tool it guards ([`Tool::GUARDS`]) that would go behind its own
     /// commands, naming the command to use. The inner error is the refusal.
     ///
@@ -261,6 +272,20 @@ macro_rules! tools {
                     .iter()
                     .flat_map(|(_, fields)| fields.iter().copied())
                     .collect()
+            }
+
+            /// The edits that make the default types of the tool of this name in a new model
+            /// ([`Tool::starters`]); `None` when no tool has that name.
+            ///
+            /// [`Tool::starters`]: crate::cloud::tool::Tool::starters
+            #[must_use]
+            pub fn starters(name: &str) -> Option<Result<Vec<(&'static str, ::serde_json::Value)>, String>> {
+                $(
+                    if <$module::$tool as $crate::cloud::tool::Tool>::NAME == name {
+                        return Some(<$module::$tool as $crate::cloud::tool::Tool>::starters());
+                    }
+                )+
+                None
             }
 
             /// Whether a tool runs this command.
