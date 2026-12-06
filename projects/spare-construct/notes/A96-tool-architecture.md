@@ -47,7 +47,7 @@ The core is what every tool needs and no tool owns:
 | --- | --- |
 | `state.js` | The connection's state (`C`: me, the project, the open model, its elements, claims, links), the constants, small helpers, `api` and `post` |
 | `frame.js` | The demo's frame, with the sample taken out of what is connected |
-| `ribbon.js`, `ribbon-check.js` | The ribbon host: the page's own ribbon, none of the mock-up's (piece A154, note [CON-A22-F1-P2](CON-A22-F1-P2-live-ribbon.md)), and the pure check that names an entry that runs nothing |
+| `ribbon.js`, `ribbon-check.js`, `works.js` | The ribbon host: the page's own ribbon, none of the mock-up's (piece A154, note [CON-A22-F1-P2](CON-A22-F1-P2-live-ribbon.md)); the pure check that names an entry that runs nothing, is a stub, or is greyed out in every state; and the frame's own lists (the demo's commands the page keeps, the screens it draws) that the click guard and the check both read |
 | `hub.js`, `browser.js`, `open.js` | Signing in, the project browser, opening a model or a package |
 | `shapes.js` | What the page builds with the geometry compiled for the browser, and the checks against the server's checkpoints |
 | `channel.js` | The connection and the ordered log: the socket, `edit`, `receive`, `apply`, `turnBack`, claims let go |
@@ -73,7 +73,7 @@ register.layers({ id: 'floor-sketch', order: 50, over: () => floorSketch() });
 | Kind | What the tool gives | Where the core asks it |
 | --- | --- | --- |
 | `disciplines` | id, label | the discipline a tool's ribbon belongs to |
-| `tools` | its `S.tool` id, discipline, `place(at, event)`, `commands`, `test` (its two-browser section) | a click in the plan while it is the tool |
+| `tools` | its `S.tool` id, discipline, `place(at, event)` or `press(event)`, `commands`, `test` (its two-browser section) | a click in the plan while it is the tool: `place` once the press reaches the plan's own handler, `press` before anything else hears it (a tool whose presses would otherwise pick what is under them); a tool with neither takes no click, and the ribbon's check names its button |
 | `ribbons` | `ribbon(config)` | the ribbon host: under 1000 into the ribbon's places beside the core's first entries, 1000 and over after the core's (a selection's own Modify tab) |
 | `hints` | `hint()` | the line under the ribbon: the first answer |
 | `palettes` | `palette(piece)` (`always` to be asked after an earlier answer) | the side panel: the first answer |

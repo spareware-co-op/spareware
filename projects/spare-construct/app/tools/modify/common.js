@@ -203,9 +203,9 @@ document.addEventListener('keydown', (event) => {
 });
 
 /**
- * The tools' buttons: in the Modify tab's Modify panel, where the page's own sample had them,
- * and in a Modify panel on the selection's tab or the tool's own, so a person can start one from what
- * they have picked.
+ * The tools' buttons: in the Modify tab's Modify panel (a place core/ribbon.js lays out and leaves
+ * empty for them), and in a Modify panel on the selection's tab or the tool's own, so a person can
+ * start one from what they have picked.
  */
 function modifyRibbon(config, tool) {
   const label = LABELS[tool];
