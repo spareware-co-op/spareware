@@ -1337,15 +1337,12 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         // changed builds again the beams whose ends stood within its reach before and stand
         // within it now, so their cut-backs follow it.
         let grid = was_grid || element.kind == construct_grids::GRID_KIND;
-        if grid {
-            hosts.extend(Box::pin(grid_readers(txn, project, document, element_id, walls)).await?);
-        }
-        let met = Box::pin(members_met(
-            txn, project, document, walls, was_member, &element,
-        ))
-        .await?;
-        if grid || met.is_some() {
-            hosts.extend(met.into_iter().flatten());
+        let readers = grid_read(txn, project, document, element_id, grid).await?;
+        let stood = was_member.filter(|before| **before != element);
+        if grid || stood.is_some() || is_member(&element) {
+            let plan = Box::pin(walls.plan(txn, project, document)).await?;
+            hosts.extend(beams_again(plan, &readers, stood.as_deref(), &element));
+            hosts.extend(readers);
             hosts.sort();
             hosts.dedup();
         }
@@ -2571,55 +2568,43 @@ async fn readers_of<R: Reader>(
     Ok(found)
 }
 
-/// The columns and beams that read grid line `grid` (one step deep), with the beams whose ends
-/// stand at them in the document's plan as the pass holds it (job 18.1).
-async fn grid_readers<T: Txn>(
+/// The columns and beams that read grid line `grid`, one step deep, when it `changed`; else none.
+async fn grid_read<T: Txn>(
     txn: &mut T,
     project: &Id,
     document: &Id,
     grid: &Id,
-    walls: &mut Documents,
+    changed: bool,
 ) -> Result<Vec<Id>, StoreError> {
-    let mut readers = readers_of(txn, project, document, grid).await?;
-    let plan = walls.plan(txn, project, document).await?;
-    let mut met = Vec::new();
-    for reader in &readers {
-        let record = plan
-            .columns
-            .get(reader)
-            .or_else(|| plan.framing.beams.get(reader));
-        if let Some(record) = record {
-            met.extend(crate::beams::meeting(plan, record));
-        }
+    if !changed {
+        return Ok(Vec::new());
     }
-    readers.extend(met);
-    Ok(readers)
+    readers_of(txn, project, document, grid).await
 }
 
-/// The beams whose ends stood within reach of a column or a beam before it was written (`was`)
-/// or stand within reach of it now (`element`), in the document's plan as the pass holds it:
-/// `None` when it neither was nor is one (job 18.1).
-async fn members_met<T: Txn>(
-    txn: &mut T,
-    project: &Id,
-    document: &Id,
-    walls: &mut Documents,
-    was: Option<Box<Element>>,
+/// The beams to build again when an element is written (job 18.1), in the document's plan as the
+/// pass holds it: those whose ends stand at the columns and beams `readers` names, and, when it is
+/// or was a column or a beam, those whose ends stood within reach of what it was (`stood`) or
+/// stand within reach of it now.
+fn beams_again(
+    plan: &crate::pass_plan::Plan,
+    readers: &[Id],
+    stood: Option<&Element>,
     element: &Element,
-) -> Result<Option<Vec<Id>>, StoreError> {
-    let stood = was.filter(|before| **before != *element);
-    if stood.is_none() && !is_member(element) {
-        return Ok(None);
+) -> Vec<Id> {
+    let read = readers.iter().filter_map(|reader| {
+        plan.columns
+            .get(reader)
+            .or_else(|| plan.framing.beams.get(reader))
+    });
+    let mut again: Vec<Id> = read
+        .flat_map(|member| crate::beams::meeting(plan, member))
+        .collect();
+    if stood.is_some() || is_member(element) {
+        let members = stood.into_iter().chain([element]);
+        again.extend(members.flat_map(|member| crate::beams::meeting(plan, member)));
     }
-    let plan = walls.plan(txn, project, document).await?;
-    Ok(Some(
-        stood
-            .as_deref()
-            .into_iter()
-            .chain([element])
-            .flat_map(|member| crate::beams::meeting(plan, member))
-            .collect(),
-    ))
+    again
 }
 
 /// Whether a record is one a beam's end can meet: a column or a beam (job 18.1).
