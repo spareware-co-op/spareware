@@ -21,6 +21,7 @@ import { C } from './state.js';
 import { stepWords } from './undo.js';
 import { pageRuns, shownEntries, unbacked } from './ribbon-check.js';
 import { LIVE_SCREENS } from './works.js';
+import { runningTool } from './options-bar.js';
 
 // The ribbon's places: each tab, and the panels the core fills or a tool looks for by name. A tool
 // that brings a panel of its own puts it where it belongs (the Datum panel after Build, the Text
@@ -107,21 +108,29 @@ function architecture() {
     { label: 'Modify', icon: 'select', act: 'seltool', pressed: S.tool === 'select', tip: 'Stop the current tool and select elements. Esc does the same.' },
   ]);
   fill(config, 'mod', 'Properties', [{ label: 'Properties', icon: 'props', act: 'uipal', a: 'props', pressed: S.ui.props }]);
-  // A tool in use in a plan has a tab of its own: stop placing, or take another tool.
-  if (S.screen === 'plan' && S.tool !== 'select' && !FRAMEV[S.view]) {
-    const tools = new Set(entries('tools').filter((tool) => tool.discipline === 'architecture').map((tool) => tool.id));
-    config.contextual.push({
-      id: 'tool',
-      key: `tool:${S.tool}`,
-      group: 'Modify',
-      label: `Place ${TOOLNAME[S.tool]}`,
-      panels: [
-        { label: 'Select', items: [{ label: 'Modify', icon: 'select', act: 'seltool', tip: 'Stop placing. Esc does the same.' }] },
-        { label: 'Draw', items: DTOOLS.architecture.filter(([id]) => tools.has(id)).map(([id]) => DT_('architecture', id)) },
-      ],
-    });
-  }
   return { config, places };
+}
+
+/**
+ * A tool in use in a plan has a tab of its own, as in the other program (01-the-page.md section 6):
+ * "Modify | Place <Thing>", holding the Modify tab's panels as they stand once every tool has added
+ * its buttons, then the tool's own panels (its `tab()`, register.tools: its ways of drawing, its
+ * modes). The options it changes from one use to the next are on the options bar under the ribbon
+ * (core/options-bar.js). It comes first of the contextual tabs.
+ */
+function toolTab(config) {
+  const tool = runningTool();
+  if (!tool) return;
+  const own = tool.tab?.() ?? {};
+  const named = DTOOLS.architecture.find(([id]) => id === S.tool)?.[1] ?? TOOLNAME[S.tool] ?? S.tool;
+  const modify = (tabOf(config, 'mod')?.panels ?? []).map((panel) => ({ ...panel, items: [...panel.items] }));
+  config.contextual.unshift({
+    id: 'tool',
+    key: `tool:${S.tool}`,
+    group: 'Modify',
+    label: own.label ?? `Place ${named}`,
+    panels: [...modify, ...(own.panels ?? [])],
+  });
 }
 
 /** The quick access bar's Undo and Redo: this person's own steps in the open model, from the server. */
@@ -217,6 +226,7 @@ function liveRibbon() {
   selectionTab(config);
   // A selection's or a tool's own entries, after the core's (register.ribbons, 1000 and over).
   for (const entry of entries('ribbons')) if (entry.order >= 1000) entry.ribbon(config);
+  toolTab(config);
   return shown(config, places);
 }
 

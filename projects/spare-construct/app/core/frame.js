@@ -8,6 +8,7 @@ import { LIVE_SCREENS, WORKS } from './works.js';
 import { drawBrowser } from './browser.js';
 import { letGo } from './channel.js';
 import { liveRibbon } from './ribbon.js';
+import { drawOptionsBar } from './options-bar.js';
 import { clearProblems, watchHeldControls } from './problems.js';
 import { drawPlan, plan } from './plan.js';
 import { threeD } from './viewport3d.js';
@@ -63,6 +64,12 @@ function takeOverTheFrame() {
   renderBrowser = drawBrowser;
 
   ribbonCfg = liveRibbon;
+  // The options bar under the ribbon follows it: drawn each time the ribbon is (core/options-bar.js).
+  const demoRibbon = renderRibbon;
+  renderRibbon = () => {
+    demoRibbon();
+    drawOptionsBar();
+  };
 
   const demoSelect = select;
   select = (id) => {
