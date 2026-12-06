@@ -82,7 +82,7 @@ pub mod op {
 /// own record of what it is, so the engine behind it can change and the program does not (25).
 pub mod engine {
     pub use geom_op::engine::{
-        Answer, Cut, CutEdge, CutLoop, CutPoint, DisplayMesh, Edition, Engine, EngineError,
+        Answer, Cut, CutEdge, CutLoop, CutPoint, DisplayMesh, Edition, Engine, EngineError, Facet,
         GridPlane, Profile, Section, Tolerance, Volume,
     };
 }

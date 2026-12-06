@@ -5,12 +5,13 @@
 //! operations: the extrusion of a flat profile with holes along a straight vector
 //! ([`Engine::extrude`]), one solid less another ([`Engine::subtract`]) and every piece that leaves
 //! ([`Engine::subtract_pieces`]), a loft through flat
-//! polygon sections ([`Engine::loft`]), two solids united ([`Engine::unite`]), a solid's volume
+//! polygon sections ([`Engine::loft`]), the solid a closed set of flat faces bounds
+//! ([`Engine::polyhedron`]), two solids united ([`Engine::unite`]), a solid's volume
 //! ([`Engine::volume`]), a display mesh of it ([`Engine::mesh`]), the closed loops where a plane
 //! cuts it ([`Engine::section`]) and the engine's own record of what answers each of them
 //! ([`Engine::edition`]). Every argument and result is a kernel value or a plain number: grid
 //! points and steps of the engine's [`GridStep`] (chapter 6), exactness classes, and this module's
-//! [`Profile`], [`Section`], [`Volume`], [`DisplayMesh`], [`GridPlane`], [`Cut`], [`Edition`] and
+//! [`Profile`], [`Section`], [`Facet`], [`Volume`], [`DisplayMesh`], [`GridPlane`], [`Cut`], [`Edition`] and
 //! [`EngineError`]. Each engine keeps its own solid type behind [`Engine::Solid`]. The first
 //! engine is geom-solidcore's (decision 32.70), outside the kernel's workspace; an exact engine of
 //! the kernel's own takes its place by implementing the same trait.
@@ -56,6 +57,14 @@ pub struct Profile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
     /// The polygon's corners, in order round it.
+    pub corners: Vec<P3>,
+}
+
+/// One face of a polyhedron ([`Engine::polyhedron`]): a closed flat polygon, every corner a grid
+/// point on one plane, in order anticlockwise seen from outside the solid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Facet {
+    /// The polygon's corners, anticlockwise seen from outside.
     pub corners: Vec<P3>,
 }
 
@@ -272,6 +281,26 @@ pub trait Engine {
     /// [`EngineError::Unsupported`] for walls the engine does not make yet, and the engine's
     /// refusals, a loft whose walls cross among them.
     fn loft(&mut self, sections: &[Section]) -> Result<Self::Solid, EngineError>;
+
+    /// The solid whose boundary is `facets`, each its own flat face.
+    ///
+    /// What the facets must be: each a polygon of at least three corners, none twice, on one
+    /// plane, with an area, listed anticlockwise seen from outside the solid; together closed,
+    /// each side of a facet (from one corner to the next) the side of exactly one other facet, run
+    /// the other way round between the same two grid points (the caller matches the corners; the
+    /// engine adds none and moves none), so that they enclose a volume above zero. Facets in one
+    /// plane stay faces of their own, as a loft's walls do. Facets that are not as above are an
+    /// invalid input; facets that cross, or meet other than along their shared sides and corners,
+    /// are a fault the engine reports as a refusal: neither is ever a solid. One solid of many
+    /// faces is made at once, where a loft of each and a union of the pieces would be many
+    /// operations.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Invalid`] for facets that are not as above, an inside-out set among them,
+    /// [`EngineError::Unsupported`] for an engine that does not make one yet, and the engine's
+    /// refusals, facets that cross among them.
+    fn polyhedron(&mut self, facets: &[Facet]) -> Result<Self::Solid, EngineError>;
 
     /// `a` united with `b`, one solid; neither is changed.
     ///
