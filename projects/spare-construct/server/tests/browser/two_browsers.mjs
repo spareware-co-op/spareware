@@ -309,7 +309,7 @@ console.log('\n   Drawing and deleting');
 const newWall = () =>
   [...document.querySelectorAll('g.element')].find((g) => /^W-[0-9a-f]{8}$/.test(g.dataset.id))
     ?.dataset.id;
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 const area = await anna.locator('#pv-canvas').boundingBox();
 await anna.mouse.click(area.x + area.width * 0.3, area.y + area.height * 0.55);
 await anna.mouse.click(area.x + area.width * 0.6, area.y + area.height * 0.55);
@@ -317,7 +317,7 @@ await ben.waitForFunction(newWall);
 pass("Anna's new wall appears in Ben's browser");
 const wallId = await ben.evaluate(newWall);
 await anna.keyboard.press('Escape');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 const wallBox = await box(anna, wallId);
 await anna.mouse.click(wallBox.x + wallBox.width / 2, wallBox.y + wallBox.height / 2);
 await ben.waitForFunction(() =>
@@ -1739,7 +1739,7 @@ await ben.waitForFunction(() => document.getElementById('h-view').textContent ==
 await ben.waitForFunction(() => !document.querySelector('g.element[data-id="D-101"]'));
 pass("showing the roof shows its plan, without Level 1's doors");
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await ben.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 const roofPlan = await ben.locator('#pv-canvas').boundingBox();
 await ben.mouse.click(roofPlan.x + roofPlan.width * 0.3, roofPlan.y + roofPlan.height * 0.4);
 await ben.mouse.click(roofPlan.x + roofPlan.width * 0.6, roofPlan.y + roofPlan.height * 0.4);
@@ -1868,7 +1868,7 @@ check(
   ['wall-brick-veneer-90', 'wall-concrete-200', 'wall-partition-stud-90'].every((id) => layeredTypes.types.some((t) => t.id === id)),
   "the seed's model has the default wall types, made through the log",
 );
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 const wallTypeField = '#pv-side select[data-key="wall-type"]';
 const wallTopField = '#pv-side select[data-key="wall-top"]';
 await anna.waitForSelector(wallTypeField);
@@ -1924,7 +1924,7 @@ pass('and her redo puts it back, built again of its type, in both browsers');
 
 // Ben places a door on it from his own plan.
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await ben.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 const layeredBox = await box(ben, layeredId);
 await ben.mouse.click(layeredBox.x + layeredBox.width / 2, layeredBox.y + layeredBox.height / 2);
 const doorOnIt = (id) =>
@@ -2001,7 +2001,7 @@ const bothTake = async (id, want, label) => {
 const freeEnd = await filledByServer(layeredId);
 check((await filledOnPage(ben, layeredId)) === freeEnd, "the first wall's end is free, and both pages hold the server's filling of it");
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector(wallTypeField);
 await anna.locator(wallTypeField).selectOption({ label: 'Concrete 200' });
 const cornerStart = await onPlan(anna, 5000, 9500);
@@ -2301,7 +2301,7 @@ const gridName = '#pv-side input[data-key="datum-name"]';
 const drawGrid = async (from, to) => {
   await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-  await ben.click('#ribbon [data-act="dtool"][data-a="architecture:grid"]');
+  await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:grid"]');
   await clickModel(ben, ...from);
   await clickModel(ben, ...to);
   await ben.keyboard.press('Escape');
@@ -2411,7 +2411,7 @@ const floorHome = async (page) => {
 await floorHome(anna);
 await floorHome(ben);
 check((await asAnna('floor-types')).types.length === 0, 'the seed has no floor types yet');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 const floorTypeField = '#pv-side select[data-key="floor-type"]';
 await anna.waitForSelector(`${floorTypeField} option[value="floor-concrete-150-screed-50"]`, { state: 'attached' });
 const floorTypesMade = await asAnna('floor-types');
@@ -2567,7 +2567,7 @@ const wallsOf = (page) =>
   page.evaluate(() => [...window.spare.elements.values()].filter((p) => p.el.recipe.op === 'wall.layered').map((p) => p.el.id));
 const wallsBefore = await wallsOf(ben);
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await ben.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 const viewWallStart = await onPlan(ben, 2000, 10000);
 const viewWallEnd = await onPlan(ben, 4500, 10000);
 await ben.mouse.click(viewWallStart.x, viewWallStart.y);
@@ -2693,7 +2693,7 @@ await anna.evaluate(() => {
   };
 });
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 // Each point is clicked on the plan itself, so the click waits until nothing else is over it. For
 // 3.8 s after the floors section turns Anna's crossing boundary back, its notice is over the plan's
 // lower middle with a "Send a report" button that takes clicks. On a fast run the second wall's end
@@ -2796,7 +2796,7 @@ pass("Anna draws two vertical walls, 4000 mm apart, and both browsers have them"
 
 // The tool: picking a wall by the side nearer the click; the palette lists what is picked.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:dim"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:dim"]').click();
 await anna.waitForSelector('#pv-side select[data-key="dim-layout"]');
 check((await anna.locator('#pv-side select[data-key="dim-layout"]').inputValue()) === 'horizontal', 'the dimension tool offers a horizontal dimension to begin with');
 const pickAt = async (page, id, fraction) => {
@@ -2962,7 +2962,7 @@ const angGrid = async (from, to) => {
   const before = await ownGridIds(anna);
   await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:grid"]');
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:grid"]');
   await anna.waitForSelector('#pv-canvas svg');
   await clickPlan(anna, ...from);
   await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.includes('other end'));
@@ -3012,7 +3012,7 @@ const newLayered = (before) =>
 const drawWalls = async (page, walls) => {
   await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-  await page.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+  await page.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   const before = await wallsOf(page);
   for (const [n, [x0, y0, x1, y1]] of walls.entries()) {
     await page.waitForSelector('#pv-canvas svg');
@@ -3037,7 +3037,7 @@ const bothHave = async (before, count) => {
 
 // The tool offers every kind; an angle is two grids and a click inside the angle meant.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:dim"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:dim"]').click();
 const kindSelect = '#pv-side select[data-key="dim-layout"]';
 await anna.waitForSelector(kindSelect);
 const kinds = await anna.locator(`${kindSelect} option`).evaluateAll((options) => options.map((o) => o.value));
@@ -3109,7 +3109,7 @@ await drawWalls(anna, [
 await bothHave(eqWallsBefore, 4);
 const eqWalls = (await anna.evaluate(newLayered, eqWallsBefore)).sort((a, b) => a[1][0] - b[1][0]).map((w) => w[0]);
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:dim"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:dim"]').click();
 await anna.waitForSelector(kindSelect);
 const eqRun = await makeDimension('horizontal', [[11000, 9100], [11600, 9100], [13500, 9100], [14000, 9100]], [12500, 10000]);
 const runTexts = (page) => page.locator(`#pv-canvas g.dim[data-dim="${eqRun.id}"] text.dimt[data-segment]`).allTextContents();
@@ -3232,7 +3232,7 @@ const roofHome = async (page) => {
 };
 await roofHome(anna);
 await roofHome(ben);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:roof"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:roof"]');
 const roofTypeField = '#pv-side select[data-key="roof-type"]';
 await anna.waitForSelector(`${roofTypeField} option[value="roof-steel-rafter-150"]`, { state: 'attached' });
 check(
@@ -3520,7 +3520,7 @@ check(stairTop.shown === `${stairBase + 400} mm`, 'Ben makes a level 400 mm abov
 
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:stair"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:stair"]');
 const stairField = (key) => `#pv-side [data-key="stair-${key}"]`;
 await anna.waitForSelector(`${stairField('category')} option[value="main-private"]`, { state: 'attached' });
 await anna.waitForSelector(`${stairField('top')} option[value="${stairTop.id}"]`, { state: 'attached' });
@@ -3761,7 +3761,7 @@ console.log('\n   Placed families');
 const famKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const famWallFrom = await onPlan(anna, 6500, -1200);
 const famWallTo = await onPlan(anna, 11000, -1200);
@@ -3774,7 +3774,7 @@ const famWall = await ben.evaluate(famWallOf, famKnown);
 await anna.keyboard.press('Escape');
 pass("Anna's new wall for the family appears in Ben's browser");
 
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
 await anna.waitForSelector('#pv-side select[data-key="family-choice"] option', { state: 'attached' });
 const famChoices = await anna.locator('#pv-side select[data-key="family-choice"] option').allTextContents();
 check(
@@ -3935,7 +3935,7 @@ const dfamMake = async ({ into = '', name = '', mark, width, height }) => {
 };
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
-await ben.locator('#ribbon [data-act="stackfamilies"]').click();
+await ben.locator('#ribbon [data-rb-body="man"] [data-act="stackfamilies"]').click();
 await ben.waitForSelector(`${manager} [data-key="gen-mark"]`);
 await ben.waitForSelector(`${manager} section[data-library-family]`);
 const dfamServer = await asAnna('families');
@@ -3972,7 +3972,7 @@ check(
   'Ben makes a door type from a spec: a door family of the model, made by the generator, none placed',
 );
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
 await anna.waitForSelector('#pv-side select[data-key="family-choice"] option', { state: 'attached' });
 await anna.waitForFunction(() =>
   [...document.querySelectorAll('#pv-side select[data-key="family-choice"] option')].some((o) => o.textContent === 'Test doors'),
@@ -3981,7 +3981,7 @@ pass("the new door type is listed in Ben's dialog and in Anna's family tool");
 // The dialog's scrim covers the undo button: close it, undo and redo, and open it again.
 await closeDialog();
 await undoRedo('A generated door type', dfamNames, (names) => !names.includes('Test doors'), (names) => names.includes('Test doors'));
-await ben.locator('#ribbon [data-act="stackfamilies"]').click();
+await ben.locator('#ribbon [data-rb-body="man"] [data-act="stackfamilies"]').click();
 await ben.waitForSelector(`${manager} [data-key="gen-mark"]`);
 await dfamSection('Test doors').waitFor();
 pass('the generated family is listed again once redone, in the dialog');
@@ -4088,7 +4088,7 @@ await ben.waitForSelector(`#pv-side [data-family-properties="${dfamId}"]`);
 await ben.keyboard.press('Delete');
 await anna.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), dfamId);
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
-await ben.locator('#ribbon [data-act="stackfamilies"]').click();
+await ben.locator('#ribbon [data-rb-body="man"] [data-act="stackfamilies"]').click();
 await ben.waitForFunction(
   (id) => /0 copies placed/.test(document.querySelector(`#stack-manage section[data-family="${id}"]`)?.textContent ?? ''),
   dfam.id,
@@ -4126,7 +4126,7 @@ console.log('\n   Components');
 const cmpKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:component"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:component"]');
 await anna.waitForSelector('#pv-side select[data-key="component-category"] option', { state: 'attached' });
 const cmpCategories = await anna.locator('#pv-side select[data-key="component-category"] option').allTextContents();
 check(
@@ -4321,7 +4321,7 @@ console.log('\n   Openings and shafts');
 const opKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const opWallFrom = await onPlan(anna, 7000, 9000);
 const opWallTo = await onPlan(anna, 11000, 9000);
@@ -4335,7 +4335,7 @@ await anna.keyboard.press('Escape');
 pass("Anna's wall for the opening appears in Ben's browser");
 
 // The opening tool: its size is typed in the palette, and the click is the middle of the opening.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:opening"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:opening"]');
 const opWidthField = '#pv-side input[data-key="opening-tool-width"]';
 await anna.waitForSelector(opWidthField);
 check(
@@ -4382,7 +4382,7 @@ await shot(ben, 'ben-opening');
 // A floor of Anna's, above the building, drawn from the floor tool as in the floors section, with an
 // opening in it from the floor opening tool: two corners inside the floor.
 const opFloorTypeField = '#pv-side select[data-key="floor-type"]';
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 await anna.waitForSelector(`${opFloorTypeField} option[value="floor-concrete-150-screed-50"]`, { state: 'attached' });
 await anna.locator(opFloorTypeField).selectOption({ label: 'Concrete 150, 50 screed' });
 const opClicks = async (page, corners) => {
@@ -4405,7 +4405,7 @@ const opAreaShown = async () => (await asAnna(`parameters/${opFloor}`)).paramete
 await until(opAreaShown, (shown) => shown === '9.00 m²', 'the server works out the area of the floor, 9 m2');
 pass("Anna's floor, 5 m by 1.8 m, is in the plan with its area, 9.00 m²");
 
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor-opening"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor-opening"]');
 await anna.waitForSelector('#pv-side [data-opening-sketch="empty"]');
 await opClicks(anna, [[1000, -2000], [2000, -1500]]);
 const opFloorOpening = () => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'opening.floor')?.el.id;
@@ -4425,7 +4425,7 @@ const opAreaIs = (shown) => document.querySelector('#pv-side [data-read-only="fl
 await anna.waitForFunction(opAreaIs, '8.50 m²');
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await ben.click('#ribbon [data-act="dtool"][data-a="architecture:shaft"]');
+await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:shaft"]');
 const opStartField = '#pv-side select[data-key="shaft-tool-level"]';
 await ben.waitForSelector(`${opStartField} option[value="2"]`, { state: 'attached' });
 check(
@@ -4551,7 +4551,7 @@ await toArchitecture(anna);
 await toArchitecture(ben);
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:room"]');
 const roomNameField = '#pv-side input[data-key="room-tool-name"]';
 const roomNumberField = '#pv-side input[data-key="room-tool-number"]';
 await anna.waitForSelector(`${roomNumberField}[value="1"]`);
@@ -4698,7 +4698,7 @@ await roofHome(ben);
 const angKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const angFromAt = await onPlan(anna, -2400, 8500);
 const angToAt = await onPlan(anna, 500, 10150);
@@ -4798,7 +4798,7 @@ await anna.evaluate(() => {
     },
   };
 });
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 const angDoorClick = await onPlan(anna, ...angPoint(angLength * 0.15));
 // What is under the click, as her page has it when the click comes.
 const angUnder = await anna.evaluate(([x, y]) => {
@@ -4851,7 +4851,7 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 // The family tool: a window of the library, clicked toward the wall's far end.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
 await anna.waitForSelector('#pv-side select[data-key="family-choice"] option', { state: 'attached' });
 await anna.locator('#pv-side select[data-key="family-choice"]').selectOption({ label: 'Fixed window' });
 await anna.waitForSelector('#pv-side select[data-key="family-type"]');
@@ -5111,7 +5111,7 @@ console.log('\n   Floors, sloped and with slab edges');
 // it began.
 await floorHome(anna);
 await floorHome(ben);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 await anna.locator(floorTypeField).selectOption({ label: 'Concrete 200' });
 await anna.waitForSelector('#pv-side [data-floor-layers="floor-concrete-200"]');
 const slFloorA = [[7000, -2300], [10000, -2300], [10000, -500], [7000, -500]];
@@ -5395,7 +5395,7 @@ await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 // Ben draws a wall where the deleted one stood, a little past each end, and the loop is closed.
 const warnWallAt = async (page, from, to) => {
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-  await page.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+  await page.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   const a = await onPlan(page, from[0], from[1]);
   const b = await onPlan(page, to[0], to[1]);
   await page.mouse.click(a.x, a.y);
@@ -5618,7 +5618,7 @@ await ben.waitForSelector(table);
 
 // Anna places a room in the other half of the building with the Room tool; Ben's table gains a row.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:room"]');
 await anna.locator('#pv-side input[data-key="room-tool-name"]').fill('Store');
 await anna.locator('#pv-side input[data-key="room-tool-name"]').press('Enter');
 const storeClick = await onPlan(anna, 7000, 4000);
@@ -6071,7 +6071,7 @@ const cwHome = async (page) => {
 await cwHome(anna);
 await cwHome(ben);
 const cwKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:curtain"]');
 const cwTypeField = '#pv-side select[data-key="curtain-type"]';
 await anna.waitForSelector(`${cwTypeField} option[value="curtain-storefront"]`, { state: 'attached' });
 check(
@@ -6245,7 +6245,7 @@ await cwLetGo(anna);
 await ben.waitForFunction((id) => !window.spare.claims.has(id), cwId);
 
 // A wall of Anna's, and a curtain wall embedded in it by picking it.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const cwWallKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const cwWallFrom = await onPlan(anna, 7000, 10300);
@@ -6257,7 +6257,7 @@ const cwWallOf = (known) =>
 await ben.waitForFunction(cwWallOf, cwWallKnown);
 const cwWall = await ben.evaluate(cwWallOf, cwWallKnown);
 await anna.keyboard.press('Escape');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:curtain"]');
 await anna.locator('#pv-side select[data-key="curtain-mode"]').selectOption('embed');
 await anna.locator('#pv-side input[data-key="curtain-length"]').fill('1200');
 await anna.locator('#pv-side input[data-key="curtain-length"]').press('Enter');
@@ -6586,7 +6586,7 @@ console.log('\n   Room separation lines and area plans');
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:room"]');
 await anna.waitForSelector(roomNameField);
 await anna.locator(roomNameField).fill('Kitchen');
 await anna.locator(roomNameField).press('Enter');
@@ -6616,7 +6616,7 @@ check(
 const openSpace = Number.parseFloat(holder.room.area);
 
 // Anna draws the line from the middle of the south wall to the middle of the north wall.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:room-line"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:room-line"]');
 await anna.waitForSelector('#pv-side [data-line-sketch="empty"]');
 const lineFrom = await onPlan(anna, 2000, 100);
 await anna.mouse.click(lineFrom.x, lineFrom.y);
@@ -6732,14 +6732,14 @@ const drawBoundary = async (page, from, to, count) => {
   await anna.waitForFunction((n) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line').length === n, count);
   await ben.waitForFunction((n) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line').length === n, count);
 };
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:area-line"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:area-line"]');
 await anna.waitForSelector('#pv-side [data-line-sketch="empty"]');
 await drawBoundary(anna, [1000, 1000], [11000, 1000], 1);
 await drawBoundary(anna, [11000, 1000], [11000, 7000], 2);
 await drawBoundary(anna, [11000, 7000], [1000, 7000], 3);
 await anna.keyboard.press('Escape');
 // Ben draws the fourth, closing the loop, and the line is his own.
-await ben.click('#ribbon [data-act="dtool"][data-a="architecture:area-line"]');
+await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:area-line"]');
 await ben.waitForSelector('#pv-side [data-line-sketch="empty"]');
 await drawBoundary(ben, [1000, 7000], [1000, 1000], 4);
 await ben.keyboard.press('Escape');
@@ -6750,7 +6750,7 @@ for (const page of [anna, ben]) {
 pass('Anna draws three area boundary lines and Ben the fourth, and both plans draw all four');
 
 // Anna places an area inside the loop.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:area"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:area"]');
 const areaNameField = '#pv-side input[data-key="area-tool-name"]';
 const areaNumberField = '#pv-side input[data-key="area-tool-number"]';
 await anna.waitForSelector(`${areaNumberField}[value="1"]`);
@@ -7142,7 +7142,7 @@ console.log('\n   Floors, shape-edited');
 // floor, so the plan ends as it began. Ben only reads, so no claim of his is in her way.
 await floorHome(anna);
 await floorHome(ben);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 await anna.locator(floorTypeField).selectOption({ label: 'Concrete 150, 50 screed' });
 await anna.waitForSelector('#pv-side [data-floor-layers="floor-concrete-150-screed-50"]');
 const fsCorners = [[7000, -2300], [10000, -2300], [10000, -500], [7000, -500]];
@@ -7365,7 +7365,7 @@ const mdEdge = await onPlan(anna, 14000, 2000);
 check(mdEdge.x < mdCanvas.x + mdCanvas.width - 20 && mdEdge.x > mdCanvas.x, "the ground the section draws on is on Anna's plan");
 const mdKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const mdFrom = await onPlan(anna, 12600, 2000);
 const mdTo = await onPlan(anna, 14400, 2000);
@@ -7452,10 +7452,15 @@ const mdPick = async (page, id, along = 0.85) => {
   await page.waitForFunction((i) => S.sel === i, id);
 };
 // Starts a Modify tool from the ribbon, wherever its button is shown.
+// The button is on the Modify tab, on a selected element's own tab and on a tool's tab: the one on
+// the tab shown is pressed, else the Modify tab is brought up; each locator names its tab.
 const mdTool = async (page, tool) => {
-  const button = () => page.locator(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`).filter({ visible: true }).first();
-  if (!(await button().count())) await page.locator('#ribbon [role="tab"]', { hasText: /^Modify$/ }).first().click();
-  await button().click();
+  const shown = await page.evaluate((a) => {
+    const body = document.querySelector('#ribbon [data-rb-body]:not([hidden])');
+    return body?.querySelector(`[data-act="dtool"][data-a="${a}"]`) ? body.dataset.rbBody : null;
+  }, `architecture:${tool}`);
+  if (!shown) await page.locator('#ribbon [data-rb-tab="mod"]').click();
+  await page.locator(`#ribbon [data-rb-body="${shown ?? 'mod'}"] [data-act="dtool"][data-a="architecture:${tool}"]`).click();
   await page.waitForSelector(`#pv-side [data-modify-tool="${tool}"]`);
 };
 const mdClick = async (page, x, y) => {
@@ -7472,7 +7477,7 @@ const mdThere = (id) => window.spare.elements.has(id);
 
 // The door: the door tool, a click a quarter of the way along the wall.
 await mdLineIs(mdWall, [12600, 2000, 14400, 2000], 'the wall');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 await anna.waitForFunction(() => S.tool === 'door');
 await mdClick(anna, 13400, 2000);
 let mdDoor;
@@ -7673,7 +7678,7 @@ const svHome = async (page) => {
 };
 await svHome(anna);
 await svHome(ben);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const svFrom = await onPlan(anna, 7500, 9200);
 const svTo = await onPlan(anna, 12500, 9200);
@@ -7684,7 +7689,7 @@ const svWallOf = (known) =>
 await ben.waitForFunction(svWallOf, svKnown);
 const svWall = await ben.evaluate(svWallOf, svKnown);
 await anna.keyboard.press('Escape');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 const svWallBox = await box(anna, svWall);
 await anna.mouse.click(svWallBox.x + svWallBox.width / 2, svWallBox.y + svWallBox.height / 2);
 const svDoorOf = (known) =>
@@ -7703,7 +7708,7 @@ check(svDoorAt > 7500 && svDoorAt < 12500, `Anna's door stands in her wall, its 
 
 // The section tool, from the View tab: two picks across the wall, through the door.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:section"]');
+await anna.click('#ribbon [data-rb-body="view"] [data-act="dtool"][data-a="architecture:section"]');
 await anna.waitForSelector('#pv-side select[data-key="section-new-look"]');
 const svA = await onPlan(anna, svDoorAt, 10200);
 const svB = await onPlan(anna, svDoorAt, 8400);
@@ -7796,7 +7801,7 @@ await svBack(ben);
 
 // A section along neither axis is made and marked; opening it, the server says it is not drawn yet.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:section"]');
+await anna.click('#ribbon [data-rb-body="view"] [data-act="dtool"][data-a="architecture:section"]');
 await anna.waitForSelector('#pv-side select[data-key="section-new-look"]');
 const svC = await onPlan(anna, svDoorAt - 1500, 10000);
 const svD = await onPlan(anna, svDoorAt + 1500, 9600);
@@ -7827,7 +7832,7 @@ pass('Anna deletes it from its properties and it is gone from both plans');
 
 // The elevation tool: one press makes the building's four elevations.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:elevation"]');
+await anna.click('#ribbon [data-rb-body="view"] [data-act="dtool"][data-a="architecture:elevation"]');
 await anna.waitForSelector('#pv-side select[data-key="elevation-new-faces"]');
 const svPress = await onPlan(anna, -2000, 3000);
 await anna.mouse.click(svPress.x, svPress.y);
@@ -7905,7 +7910,7 @@ const rlTop = (await stairLevels()).find((l) => l.name === 'Rail top');
 check(rlTop.shown === `${stairBase + 3100} mm`, 'Ben makes a level 3100 mm above Level 1');
 
 // Anna's stair, as in the stairs section: two clicks, its top the new level.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:stair"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:stair"]');
 const rlStairField = (key) => `#pv-side [data-key="stair-${key}"]`;
 await anna.waitForSelector(`${rlStairField('top')} option[value="${rlTop.id}"]`, { state: 'attached' });
 await anna.locator(rlStairField('top')).selectOption(rlTop.id);
@@ -7928,7 +7933,7 @@ const rlStairMiddle = (id) => {
 await anna.waitForFunction(rlStairMiddle, rlStair);
 
 // The railing tool: the stair is picked, and a railing is made on it.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:railing"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:railing"]');
 await anna.waitForSelector('#pv-side [data-railing-rules]');
 const rlRules = await asAnna('railings');
 check(
@@ -7996,7 +8001,7 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 // Anna sketches a railing: three points and Enter.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:railing"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:railing"]');
 await anna.waitForSelector('#pv-side [data-railing-sketch="empty"]');
 const rlSketchKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const rlPoints = [[10000, 6000], [11500, 6000], [11500, 7200]];
@@ -8155,7 +8160,7 @@ await colToArchitecture(anna);
 await colToArchitecture(ben);
 const colGridsBefore = await anna.locator(colOwnGrids).count();
 const colDrawGrid = async (from, to) => {
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:grid"]');
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:grid"]');
   await colClick(anna, ...from);
   await colClick(anna, ...to);
   await anna.keyboard.press('Escape');
@@ -8175,7 +8180,7 @@ const colGrids = [];
 for (const line of colLines) colGrids.push(await colGridId(anna, line));
 pass("Anna draws two vertical and two horizontal grid lines with the grid tool, and Ben's browser draws them");
 
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:column"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:column"]');
 const colField = (key) => `#pv-side [data-key="column-${key}"]`;
 await anna.waitForSelector(colField('defaults'));
 check((await asAnna('columns')).types.length === 0, 'the model has no column types yet, and the tool offers to add the default ones');
@@ -8274,7 +8279,7 @@ await ben.locator(`#browser [data-act="stackscheddelete"][data-a="${colSchedule.
 await anna.waitForFunction((name) => ![...document.querySelectorAll('#browser [data-act="stackschedule"] span')].some((s) => s.textContent === name), 'Column list');
 
 // A column turned 30 degrees at a point, and one that ends below the cut plane.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:column"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:column"]');
 await anna.locator(colField('mode')).selectOption('point');
 await anna.locator(colField('turn')).fill('30');
 await anna.locator(colField('turn')).press('Enter');
@@ -8388,7 +8393,7 @@ await toArchitecture(anna);
 await toArchitecture(ben);
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:ceiling"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:ceiling"]');
 await anna.waitForSelector('#pv-side select[data-key="ceiling-type"]');
 const ceilingTypeList = await asAnna('ceiling-types');
 check(
@@ -8520,7 +8525,7 @@ const dtGroup = (type) => `#pv-canvas g.dtl[data-detail-type="${type}"]`;
 const dtList = (view) => asAnna(`views/${view}/detail`);
 const dtTool = async (page, tool) => {
   await page.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-  await page.locator(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`).first().click();
+  await page.locator(`#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:${tool}"]`).click();
   await page.waitForFunction((id) => S.tool === id, tool);
 };
 const dtLeave = async (page) => {
@@ -8814,7 +8819,7 @@ for (const page of [anna, ben]) {
 }
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:text"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:text"]').click();
 await anna.waitForSelector('#hint b:text-is("Text:")');
 const txFrom = await onPlan(anna, 6000, 9200);
 const txTo = await onPlan(anna, 7500, 9800);
@@ -9278,7 +9283,7 @@ const oeWallAlong = async (page, name, known, want) => {
   throw new Error(`FAILED: ${name}'s page holds a wall along ${want.join(', ')}; its new walls: ${JSON.stringify(await oeNewWalls(page, known))}`);
 };
 const oeDraw = async (y, height, known) => {
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   await anna.waitForSelector(wallTopField);
   // No first point is held from before: the wall runs from Anna's first click.
   await anna.waitForFunction(() => S.tool === 'wall' && !S.pend);
@@ -9300,7 +9305,7 @@ const oeFamilyOn = (page, wall, known) =>
   page.evaluate(([w, k]) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'family.instance' && p.el.references?.[0]?.element === w && !k.includes(p.el.id))?.el.id ?? null, [wall, known]);
 // The family tool with the library's single swing door, 900 by 2100, at `up` above the wall's base.
 const oeDoorTool = async (page, up) => {
-  await page.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+  await page.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
   await page.waitForSelector('#pv-side select[data-key="family-choice"] option', { state: 'attached' });
   await page.locator('#pv-side select[data-key="family-choice"]').selectOption({ label: 'Single swing door' });
   await page.waitForSelector('#pv-side select[data-key="family-type"] option', { state: 'attached' });
@@ -9700,7 +9705,7 @@ await roofHome(ben);
 const arcKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-shape"]');
 await anna.locator('#pv-side select[data-key="wall-shape"]').selectOption('three');
 await anna.waitForSelector('#hint:has-text("Curved wall")');
@@ -9756,7 +9761,7 @@ await anna.waitForFunction((id) => {
   const piece = window.spare.elements.get(id);
   return Boolean(piece?.shape?.names?.length && piece.fill?.recipe?.args?.layers);
 }, arcWall);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 await anna.waitForSelector('#hint:has-text("Door:")');
 const arcDoorClick = await onPlan(anna, -1900, 3500);
 await anna.mouse.click(arcDoorClick.x, arcDoorClick.y);
@@ -10635,7 +10640,7 @@ for (const page of [anna, ben]) {
 
 // The Filled Region tool offers the drafting patterns.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:detail-region"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:detail-region"]').click();
 await anna.waitForFunction(() => S.tool === 'detail-region');
 const fpSelect = '#pv-side select[data-key="detail-region-pattern"]';
 await anna.waitForFunction((sel) => document.querySelector(`${sel} option`), fpSelect);
@@ -10975,7 +10980,7 @@ console.log('\n   Ceilings, shape-edited');
   }
   // What stands on Level 1 now, which Ben's page holds only once it shows that plan.
   const csKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:ceiling"]');
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:ceiling"]');
   await anna.waitForSelector('#pv-side select[data-key="ceiling-mode"]');
   await anna.locator('#pv-side select[data-key="ceiling-mode"]').selectOption('sketch');
   await anna.waitForSelector('#pv-side [data-ceiling-sketch="empty"]');
@@ -11216,7 +11221,7 @@ console.log('\n   Roofs, flat and shape-edited');
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   // What stands on Level 1 now, which Ben's page holds only once it shows that plan.
   const rsKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:roof"]');
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:roof"]');
   const rsTypeField = '#pv-side select[data-key="roof-type"]';
   await anna.waitForSelector(`${rsTypeField} option[value="roof-concrete-200-insulated"]`, { state: 'attached' });
   await anna.locator(rsTypeField).selectOption({ label: 'Concrete 200, 100 insulation' });
@@ -11432,7 +11437,7 @@ for (const page of [anna, ben]) {
   await page.click('#browser [data-act="view"][data-a="l2"]');
   await page.waitForSelector('#pv-canvas g.element[data-id="W-201"]');
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-  await page.waitForSelector('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+  await page.waitForSelector('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 }
 // What each page holds once a change of view has settled: the same set of pieces for three reads
 // half a second apart.
@@ -11497,7 +11502,7 @@ const ajPoint = (along) => [ajStart[0] + (2600 * along) / ajLength, ajStart[1] +
 // A wall drawn by Anna from `from` to `to` with the wall tool, Shift held on the second point so it
 // keeps its angle; she lets go of the tool after it.
 const ajDraw = async (from, to, known) => {
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
   await anna.waitForFunction(() => S.tool === 'wall' && !S.pend);
   const a = await onPlan(anna, ...from);
@@ -11521,7 +11526,7 @@ await bothTake(ajA, await filledByServer(ajA), "both pages take the server's fil
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 
 // Anna's door, by the door tool: the click is the middle of the door, 900 mm along the wall.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 await anna.waitForFunction(() => S.tool === 'door');
 await mdClick(anna, ...ajPoint(900));
 const ajDoorOn = (wall) =>
@@ -11536,7 +11541,7 @@ await ben.waitForFunction(ajDrawn, ajDoor);
 pass("Anna's door is in the wall at an angle, in both pages");
 
 // Ben's window of the library, by the family tool, 2000 mm along the wall, its sill 900 mm up.
-await ben.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
 await ben.waitForSelector('#pv-side select[data-key="family-choice"] option', { state: 'attached' });
 await ben.locator('#pv-side select[data-key="family-choice"]').selectOption({ label: 'Fixed window' });
 await ben.waitForSelector('#pv-side select[data-key="family-type"] option', { state: 'attached' });
@@ -12342,7 +12347,7 @@ const laTypeListAgain = await la
   .then(() => true, () => false);
 check(laTypeListAgain, "and so are its category's types");
 await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await la.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await la.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 check(await laNamesModel(la, 'wallTypes.key', 'arch-model'), 'and so are the wall types');
 await la.keyboard.press('Escape');
 
@@ -12445,7 +12450,7 @@ for (const { tool, mode, what, gesture } of laCases) {
     // As the palette's Place list sets it: the list is drawn only once the types are in.
     if (mode) await la.evaluate((m) => { window.spare.curtainTool.mode = m; }, mode);
     await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-    await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+    await la.click(`#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:${tool}"]`);
     await until(async () => hold.asked(), (n) => n >= 1, `the ${tool} tool asks for the Arch model's ${tool} types`);
     await gesture();
     await until(async () => hold.asked(), (n) => n >= 2, `${what} asks for them itself, to draw with`);
@@ -12475,7 +12480,7 @@ for (const { tool, mode, what, gesture } of laCases) {
 await laOpenModel(la, 'arch-model');
 await la.evaluate(() => { window.spare.curtainTool.mode = 'draw'; });
 for (const tool of ['wall', 'ceiling', 'curtain', 'floor', 'roof']) {
-  await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+  await la.click(`#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:${tool}"]`);
   check(await laNamesModel(la, `${tool}Types.key`, 'arch-model'), `back on the Arch model, the ${tool} tool reads the model's ${tool} types again and has them`);
   await la.keyboard.press('Escape');
 }
@@ -12490,7 +12495,7 @@ for (const { tool, mode, what, gesture } of laCases) {
     await laOpenModel(la, 'arch-model');
     if (mode) await la.evaluate((m) => { window.spare.curtainTool.mode = m; }, mode);
     await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-    await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+    await la.click(`#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:${tool}"]`);
     await until(async () => hold.asked(), (n) => n >= 1, `the ${tool} tool asks for the Arch model's ${tool} types`);
     await gesture();
     await until(async () => hold.asked(), (n) => n >= 2, `${what} asks for them itself, to draw with`);
@@ -12518,7 +12523,7 @@ await la.evaluate(() => { window.spare.curtainTool.mode = 'draw'; });
 // (tools/architecture/floor.js, forgotten with the model; the roof tool draws on the same sketch).
 for (const tool of ['floor', 'roof']) {
   await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-  await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+  await la.click(`#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:${tool}"]`);
   check(await laHasOpen(la, `${tool}Types.key`), `the ${tool} tool has the Arch model's ${tool} types`);
   for (const [x, y] of [[6000, 5000], [9000, 5000], [9000, 7000], [6000, 5000]]) await laClick(la, x, y);
   const ready = await la.locator('#hint').textContent();
@@ -12572,13 +12577,13 @@ for (const [tool, path, kept] of [['wall', 'wall-types', 'wallTypes'], ['family'
   try {
     await laOpenModel(la, 'arch-model');
     await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-    await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+    await la.click(`#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:${tool}"]`);
     await until(async () => fail.asked(), (n) => n >= 1, `the ${tool} tool asks for the Arch model's ${path}`);
     const answers = await laAnswers(la, `arch-model/${path}`);
     fail.release();
     await laAnswered(la, `arch-model/${path}`, answers);
     await la.keyboard.press('Escape');
-    await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+    await la.click(`#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:${tool}"]`);
     await until(async () => fail.asked(), (n) => n >= 2, `the read failed, and the ${tool} tool chosen again asks again`);
     check(await laHasOpen(la, `${kept}.key`), `and has them: it is not left loading (${fail.asked()} asks)`);
   } finally {
@@ -12592,12 +12597,12 @@ for (const [tool, path, kept] of [['wall', 'wall-types', 'wallTypes'], ['family'
 const laLibrary = await laHoldFirst(la, '**/models/arch-model/families', { json: () => [] });
 try {
   await laOpenModel(la, 'arch-model');
-  await la.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+  await la.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
   await until(async () => laLibrary.asked(), (n) => n >= 1, 'the family tool asks for the library');
   await la.keyboard.press('Escape');
   await laOpenPackage(la);
   await laOpenModel(la, 'arch-model');
-  await la.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+  await la.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
   await until(async () => laLibrary.asked(), (n) => n >= 2, 'opened again, the Arch model reads the library itself');
   check(await laHasOpen(la, 'library.key'), 'and has it');
   const answers = await laAnswers(la, 'arch-model/families');
@@ -12623,7 +12628,7 @@ const laOffered = () =>
     };
   });
 await laOpenModel(la, 'arch-model');
-await la.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+await la.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:room"]');
 const laFirstOffered = await until(laOffered, (now) => now.number && now.schemes, 'the room tool offers the next number, and the browser lists the area schemes');
 check(Boolean(laFirstOffered), `in this opening the room tool offers ${laFirstOffered?.number}`);
 await la.keyboard.press('Escape');
@@ -12632,7 +12637,7 @@ const laRooms = await laHold(la, '**/models/arch-model/rooms');
 const laAreas = await laHold(la, '**/models/arch-model/areas');
 try {
   await laOpenModel(la, 'arch-model');
-  await la.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+  await la.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:room"]');
   await until(async () => laRooms.asked(), (n) => n >= 1, 'the room tool asks for the next number again');
   await until(async () => laAreas.asked(), (n) => n >= 1, 'the browser asks for the area schemes again');
   const shown = await laOffered();
@@ -13204,7 +13209,7 @@ const sgShowLevel = async (page) => {
 };
 await sgShowLevel(anna);
 await sgShowLevel(ben);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:roof"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:roof"]');
 const sgTypeField = '#pv-side select[data-key="roof-type"]';
 await anna.waitForSelector(sgTypeField);
 await anna.waitForSelector('#pv-side [data-glazing-tool]');
@@ -13433,7 +13438,7 @@ try {
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 
 // A wall below the glazing, and a curtain system of the Storefront type on its face.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const sgWallKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const sgWallSpot = await sgClear(anna, 3600, 600);
@@ -13448,7 +13453,7 @@ const sgWallOf = (known) =>
 await ben.waitForFunction(sgWallOf, sgWallKnown);
 const sgWall = await ben.evaluate(sgWallOf, sgWallKnown);
 await anna.keyboard.press('Escape');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:curtain"]');
 await anna.waitForSelector('#pv-side select[data-key="curtain-mode"]');
 await anna.locator('#pv-side select[data-key="curtain-mode"]').selectOption('face');
 await anna.waitForSelector('#pv-side [data-curtain-tool="face"]');
@@ -13522,7 +13527,7 @@ const sgOpenModel = async (id) => {
 };
 // Anna's page holds the Interiors model's curtain types, so on the Arch model it has none until read.
 await sgOpenModel('interiors-model');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:curtain"]');
 await anna.waitForFunction(() => window.spare.curtainTypes?.key.split('/')[1] === 'interiors-model');
 // Each read is held while `holding` is set, and goes on once let go. The hand is taken away only
 // once every read's going on has finished: Playwright answers a read still in the hand itself when
@@ -13548,7 +13553,7 @@ try {
   await sgShowLevel(anna);
   // The tool stays picked when a model is opened, and its ribbon button puts a picked tool down.
   const sgFacing = () => document.querySelector('#hint')?.textContent.startsWith('Curtain system:');
-  if (!(await anna.evaluate(sgFacing))) await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+  if (!(await anna.evaluate(sgFacing))) await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:curtain"]');
   await anna.waitForFunction(sgFacing);
   const sgSent = await anna.evaluate(() => window.spare.counter);
   const sgAsked = sgCurtainReads.length;
@@ -13663,7 +13668,7 @@ check(slAt !== null, `a press at ${JSON.stringify(slAt)} in Anna's plan reaches 
 
 // The Spot Elevation tool: a click on the floor.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:spot-elevation"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:spot-elevation"]').click();
 await anna.waitForFunction(() => S.tool === 'spot-elevation');
 await anna.waitForSelector('#pv-side select[data-key="spot-new-level"]');
 await clickModel(anna, ...slAt);
@@ -13782,7 +13787,7 @@ pass("Anna's undo puts the floor back, and both pages show the spot's value agai
 
 // The Spot Coordinate tool: north and east from the model's origin, then from the survey point.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:spot-coordinate"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:spot-coordinate"]').click();
 await anna.waitForFunction(() => S.tool === 'spot-coordinate');
 await anna.waitForSelector('#pv-side [data-spot-survey-unset]');
 for (const page of [anna, ben]) await page.waitForSelector('#pv-canvas g.element[data-id="F-sl"] .body');
@@ -14033,7 +14038,7 @@ check(adOnWall !== null && adEmpty.length >= 2, `a press at ${JSON.stringify(adO
 
 // The tool, from the Annotate tab's Dimension panel: the wall picked, then an empty place.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:auto-dim"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:auto-dim"]').click();
 await anna.waitForFunction(() => S.tool === 'auto-dim');
 await anna.waitForSelector('#pv-side select[data-key="auto-dim-what"]');
 check(
@@ -14132,7 +14137,7 @@ check(
 await anna.evaluate(() => ACT.seltool());
 await anna.waitForFunction(() => S.tool === 'select');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:auto-dim"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:auto-dim"]').click();
 await anna.waitForFunction(() => S.tool === 'auto-dim');
 await anna.waitForSelector('#pv-side select[data-key="auto-dim-what"]');
 await clickModel(anna, ...adOnDoor);
@@ -14330,7 +14335,7 @@ await anna.waitForSelector('#pv-side [data-auto-dim-note]');
 await anna.evaluate(() => ACT.seltool());
 await anna.waitForFunction(() => S.tool === 'select');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:auto-dim"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:auto-dim"]').click();
 await anna.waitForFunction(() => S.tool === 'auto-dim');
 await anna.waitForSelector('#pv-side select[data-key="auto-dim-what"]');
 check((await anna.locator('#pv-side [data-auto-dim-note]').count()) === 0, 'put down and taken up again, the tool shows no note of a string made before');
@@ -14340,5 +14345,194 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the auto dimensions, matches the server's`);
 }
+console.log('\n   The ribbon holds only real commands');
+// Covers: app/core/ribbon.js app/core/ribbon-check.js app/core/works.js app/core/frame.js
+//   app/core/plan.js app/core/registry.js app/tools/modify/common.js app/tools/views/sectionview.js
+//   app/tools/architecture/area.js app/tools/architecture/dimension.js app/tools/architecture/grid.js
+//   app/tools/architecture/floor.js app/tools/architecture/roof.js app/tools/architecture/opening.js
+//   app/tools/annotate/text.js app/tools/project/views.js demo/workshop/js/ui.js
+//   crates/construct-api/src/cloud/views.rs
+// Every entry of the live ribbon runs a command that the page and its server carry out (plan job
+// 25.22, piece A154): none is the mock-up's, none is a stub, and none is greyed out in every state a
+// person can reach. The page's own check (window.spare.ribbonUnbacked(), core/ribbon-check.js, whose
+// rules check_ribbon_real.mjs tries) names any entry that runs nothing here. Anna's ribbon is asked
+// with nothing selected; with each tool on the ribbon taken up by its own button, and put down again;
+// with a wall, a door, a grid, a dimension and a detail line selected in the auto deck plan, and a
+// spot and a section in the spot deck plan; with a step to redo; in the 3D view; and on Workshop's
+// tabs with a feature rolled back, a step to undo and to redo, and a drawing. What it shows in each
+// (window.spare.ribbonEntries()) is kept, and no entry is greyed out in all of them. The Build panel
+// has one Component button, the tool's, with no menu of doors, and no Window button (no window tool
+// yet); no entry shows or hides a category (that is the view's Visibility, on the View tab), and once
+// a tool is put down no tool button stays pressed. Grids follow the open view's Visibility: hidden in
+// one plan, they are drawn in a second plan of the same level, made with the project browser's Make
+// plan.
+const { alwaysDisabled } = await import(new URL('../../../app/core/ribbon-check.js', import.meta.url).href);
+const ribbonLeft = (page) => page.evaluate(() => window.spare.ribbonUnbacked());
+// What the ribbon showed in each state the section took Anna's page through, greyed out or not.
+const ribbonSeen = [];
+const ribbonSays = async (page, when) => {
+  const left = await ribbonLeft(page);
+  check(left.length === 0, `${when}, every entry of the ribbon runs something real (${left.join('; ')})`);
+  ribbonSeen.push(await page.evaluate(() => window.spare.ribbonEntries()));
+};
+await anna.evaluate(() => ACT.seltool());
+await anna.waitForFunction(() => S.tool === 'select');
+await ribbonSays(anna, 'with nothing selected in a plan');
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await shot(anna, 'anna-ribbon-architecture');
+const ribbonBuild = await anna.evaluate(() =>
+  RB.cfg.tabs
+    .find((tab) => tab.id === 'arch')
+    .panels.find((panel) => panel.label === 'Build')
+    .items.flatMap((item) => item.stack ?? [item])
+    .map((item) => ({ label: item.label, act: item.act, a: item.a, menu: Boolean(item.menu) })),
+);
+const ribbonComponents = ribbonBuild.filter((item) => item.label === 'Component');
+check(
+  ribbonComponents.length === 1 && ribbonComponents[0].a === 'architecture:component' && !ribbonBuild.some((item) => item.menu || item.a === 'architecture:window'),
+  `the Build panel has one Component button, the tool's, no menu of doors and no Window button (${ribbonBuild.map((item) => item.label).join(', ')})`,
+);
+check((await anna.locator('#ribbon [data-act="vcat"], #qat [data-act="vcat"]').count()) === 0, 'no ribbon entry shows or hides a category');
+// Each tool button on each tab that shows it (the dimension tool is on Annotate and on Modify), taken
+// up and put down; the tool's own tab is asked while it is up. Each button is found by its tab.
+const ribbonToolButtons = await anna.evaluate(() =>
+  [...document.querySelectorAll('#ribbon .rb-body:not(.ctx) [data-act="dtool"]')].map((button) => [button.closest('[data-rb-body]').dataset.rbBody, button.dataset.a]),
+);
+const ribbonTools = [...new Set(ribbonToolButtons.map(([, a]) => a))];
+check(ribbonTools.includes('architecture:wall') && ribbonTools.includes('architecture:grid') && ribbonTools.length >= 20, `the ribbon shows the tools (${ribbonTools.join(', ')})`);
+const ribbonSwept = await anna.evaluate(async (buttons) => {
+  const out = [];
+  const seen = [];
+  for (const [tab, a] of buttons) {
+    document.querySelector(`#ribbon [data-rb-body="${tab}"] [data-act="dtool"][data-a="${a}"]`).click();
+    await new Promise(requestAnimationFrame);
+    const left = window.spare.ribbonUnbacked();
+    seen.push(window.spare.ribbonEntries());
+    ACT.seltool();
+    await new Promise(requestAnimationFrame);
+    const pressed = [...document.querySelectorAll('#ribbon [data-act="dtool"][aria-pressed="true"]')].map((button) => button.dataset.a);
+    if (left.length || pressed.length) out.push({ tab, a, left, pressed });
+  }
+  return { out, seen };
+}, ribbonToolButtons);
+ribbonSeen.push(...ribbonSwept.seen);
+check(ribbonSwept.out.length === 0, `with each tool taken up, its tab runs only real commands, and put down, no tool button stays pressed (${JSON.stringify(ribbonSwept.out)})`);
+// Each kind's own Modify tab, selected: a wall, a door, a grid, a dimension and a detail line in the
+// auto deck plan (Anna draws the line with the Detail Line tool), then a spot and a section in the
+// spot deck plan.
+const ribbonPicked = async (id, tab, what) => {
+  await anna.evaluate((one) => select(one), id);
+  await anna.waitForFunction(([one, label]) => S.sel === one && RB.cfg.contextual.some((t) => t.id === 'sel' && t.label === label), [id, tab]);
+  await ribbonSays(anna, `with ${what} selected`);
+  await anna.evaluate(() => select(null));
+};
+await ribbonPicked('W-ad', 'Walls', 'a wall');
+await ribbonPicked('D-ad', 'Doors', 'a door');
+const ribbonGrid = await anna.evaluate((own) => document.querySelector(own)?.dataset.datum ?? null, ownGrids);
+check(ribbonGrid !== null, 'the auto deck plan draws a grid of the model');
+await ribbonPicked(ribbonGrid, 'Grids', 'a grid');
+const ribbonDim = await anna.evaluate(() => window.spare.dimensions.list[0]?.id ?? null);
+check(ribbonDim !== null, 'the auto deck plan holds a dimension');
+await ribbonPicked(ribbonDim, 'Dimensions', 'a dimension');
+const ribbonLines = async () => (await dtList(adPlan)).lines;
+const ribbonLinesBefore = (await ribbonLines()).length;
+await dtTool(anna, 'detail-line');
+await clickModel(anna, ...adEmpty[0]);
+await clickModel(anna, ...adEmpty[1]);
+const ribbonLine = (await until(ribbonLines, (lines) => lines.length === ribbonLinesBefore + 1, 'the detail line Anna draws in the auto deck plan is listed')).at(-1).id;
+await dtLeave(anna);
+await anna.waitForFunction((id) => window.spare.detail?.listing?.lines?.some((line) => line.id === id), ribbonLine);
+await ribbonPicked(ribbonLine, 'Detail', 'a detail line');
+await anna.click(slLeaf('Spot deck plan'));
+await anna.waitForFunction((view) => window.spare.openView === view && window.spare.spots?.listing && window.spare.spots.wanted.endsWith(`/${view}`), slPlan);
+const ribbonSpot = (await slListed(slPlan)).spots[0]?.id ?? null;
+check(ribbonSpot !== null, 'the spot deck plan holds a spot');
+await ribbonPicked(ribbonSpot, 'Spot', 'a spot');
+await ribbonPicked(slSection, 'Sections', 'a section');
+await anna.click(`#browser [data-act="stackview"]:has(span:text-is("Auto deck plan"))`);
+await anna.waitForFunction((view) => window.spare.openView === view, adPlan);
+// Grids are shown or hidden by the open view's own Visibility (View > Graphics), the rule every
+// category follows, never by a switch on the ribbon. Anna makes a second plan of the auto deck with
+// the project browser's Make plan and hides the Grids category in the first: its grids go from that
+// plan in both pages, and the second plan still draws them. Shown again, they come back.
+const gridsDrawn = (page) => page.locator('#pv-canvas g.datum[data-kind="grid"]').count();
+const gridsGone = (page, gone) =>
+  page.waitForFunction((none) => (document.querySelectorAll('#pv-canvas g.datum[data-kind="grid"]').length === 0) === none, gone);
+const gridsCategory = async (shown) => {
+  await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
+  await anna.click('#ribbon [data-act="stackviewgraphics"]');
+  await anna.waitForSelector('#stack-manage [data-key="gfx-category"]');
+  await anna.locator('#stack-manage [data-key="gfx-category"]').selectOption('3700');
+  await anna.waitForFunction(() => window.spare.manage?.category === 3700 && Boolean(document.querySelector('#stack-manage [data-key="gfx-drawn"]')));
+  await anna.locator('#stack-manage [data-key="gfx-drawn"]').setChecked(shown);
+  // The list of views leaves `hidden` out when the view hides nothing.
+  await until(() => asAnna('views'), (all) => (all.find((v) => v.id === adPlan)?.hidden ?? []).includes(3700) === !shown, `the auto deck plan ${shown ? 'shows' : 'hides'} grids`);
+  await anna.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await anna.waitForSelector('#dlg', { state: 'hidden' });
+};
+check((await gridsDrawn(anna)) > 0 && (await gridsDrawn(ben)) > 0, 'the auto deck plan draws its grids in both pages');
+await anna.locator('#browser [data-key="new-view-name"]').fill('Auto deck plan 2');
+await anna.locator('#browser [data-key="new-view-level"]').selectOption(adLevel.level);
+await anna.locator('#browser [data-act="stacknewview"]').click();
+const adPlan2 = (await until(() => asAnna('views'), (all) => all.some((v) => v.name === 'Auto deck plan 2'), "the auto deck's second plan is made")).find((v) => v.name === 'Auto deck plan 2');
+check(adPlan2.level === adLevel.level && adPlan2.kind === 'floor_plan', `Make plan makes a plan of the auto deck (${JSON.stringify(adPlan2)})`);
+await gridsCategory(false);
+await gridsGone(anna, true);
+await gridsGone(ben, true);
+pass('the Grids category hidden in the auto deck plan, its grids are drawn in neither page');
+await anna.click('#browser [data-act="stackview"]:has(span:text-is("Auto deck plan 2"))');
+await anna.waitForFunction((view) => window.spare.openView === view, adPlan2.id);
+await gridsGone(anna, false);
+pass('a second plan of the same level, whose Visibility hides nothing, draws them');
+await anna.click('#browser [data-act="stackview"]:has(span:text-is("Auto deck plan"))');
+await anna.waitForFunction((view) => window.spare.openView === view, adPlan);
+await gridsGone(anna, true);
+await gridsCategory(true);
+await gridsGone(anna, false);
+await gridsGone(ben, false);
+pass('shown again in the auto deck plan, its grids come back in both pages');
+// Redo waits for a step undone: Anna undoes her last step and the ribbon is asked with Redo live;
+// her redo puts the step back.
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await anna.waitForFunction(() => Boolean(window.spare.steps?.redo) && RB.cfg.quick.some((item) => item.act === 'stackredo' && !item.disabled));
+await ribbonSays(anna, 'with a step to redo');
+await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
+await anna.waitForFunction(() => !window.spare.steps?.redo);
+await anna.click('#browser [data-act="go"][data-a="3d"]');
+await anna.waitForFunction(() => S.screen === '3d' && Boolean(document.querySelector('#iso-canvas canvas')));
+await ribbonSays(anna, 'in the 3D view');
+await anna.click('#b-disc');
+await anna.click('#disc-menu [data-a="workshop"]');
+await anna.waitForFunction(() => window.spare.workshop?.state().loaded && RB.cfg.tabs.some((tab) => tab.id === 'ws-asm'));
+await ribbonSays(anna, 'on Workshop’s tabs');
+// Workshop's greyed-out entries each wait for a state a person reaches: a feature rolled back (Roll
+// forward), a change made (Undo), a change undone (Redo), a drawing on the sheet (Save as SVG).
+const wsPress = async (tab, label) => {
+  await anna.locator('#ribbon [role="tab"]', { hasText: tab }).click();
+  await anna.locator(`#ribbon [aria-label="${label}"]`).first().click();
+};
+const wsLive = (label) => anna.waitForFunction((name) => window.spare.ribbonEntries().some((entry) => entry.name.endsWith(` > ${name}`) && !entry.disabled), label);
+await wsPress('Part', 'Roll back');
+await wsLive('Roll forward');
+await ribbonSays(anna, 'on Workshop’s tabs with a feature rolled back');
+await wsPress('Part', 'Roll forward');
+await wsLive('Undo');
+await ribbonSays(anna, 'on Workshop’s tabs with a change to undo');
+await anna.locator('#qat [aria-label="Undo"]').click();
+await wsLive('Redo');
+await ribbonSays(anna, 'on Workshop’s tabs with a change to redo');
+await anna.locator('#qat [aria-label="Redo"]').click();
+// Workshop's own state is its frame's (WSF); window.spare.workshop is the model's link to it.
+await anna.waitForFunction(() => WSF()?.state().redo === false);
+await wsPress('Drawing', 'Part drawing');
+await wsLive('Save as SVG');
+await ribbonSays(anna, 'on Workshop’s drawing');
+await wsPress('Part', 'Fit');
+await anna.waitForFunction(() => WSF()?.state().mode === 'part');
+const ribbonGreyed = alwaysDisabled(ribbonSeen);
+check(ribbonGreyed.length === 0, `no entry is greyed out in all ${ribbonSeen.length} states the page was taken through (${ribbonGreyed.join('; ')})`);
+await anna.click('#b-disc');
+await anna.click('#disc-menu [data-a="architecture"]');
+await anna.waitForFunction(() => DISC === 'architecture' && RB.cfg.tabs.some((tab) => tab.id === 'arch'));
 await browser.close();
 console.log('\nThe browser checks passed.');
