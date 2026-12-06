@@ -5,6 +5,7 @@ import { register } from '../../core/registry.js';
 import { C, say } from '../../core/state.js';
 import { edit } from '../../core/channel.js';
 import { recipe } from '../../core/plan.js';
+import { typedMm } from '../../core/placement.js';
 import { canEdit } from '../../core/problems.js';
 import { onWall } from './wall.js';
 
@@ -45,7 +46,7 @@ function placeDoor(at) {
     kind: 'door',
     host: wall.el.id,
     face: face.name,
-    along: `${offset} mm`,
+    along: typedMm(offset),
     up: C.doorTool.up.trim() || '0 mm',
     recipe: recipe('door.single', args),
   });

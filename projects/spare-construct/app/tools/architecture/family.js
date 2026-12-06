@@ -9,6 +9,7 @@ import {
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
 import { queueDraw } from '../../core/plan.js';
+import { typedMm } from '../../core/placement.js';
 import { onWall } from './wall.js';
 
 
@@ -266,7 +267,7 @@ function placeFamily(at) {
     type: chosenFamilyType(family).key,
     host: wall.el.id,
     side: spot.exterior ? 'exterior' : 'interior',
-    along: `${spot.offset} mm`,
+    along: typedMm(spot.offset),
   };
   const up = (C.familyTool.up ?? '').trim();
   if (up !== '') args.up = up;

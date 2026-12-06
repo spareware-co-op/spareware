@@ -368,7 +368,8 @@ function onWall(wall, at, width) {
   const middle = along ? box.y + box.d / 2 : box.x + box.w / 2;
   return {
     exterior: along ? at.y < middle : at.x > middle,
-    offset: (along ? snapped(at)[0] - box.x : snapped(at)[1] - box.y) - width / 2,
+    // On a whole grid step, as the server stores where it sits along the wall.
+    offset: Math.round(((along ? snapped(at)[0] - box.x : snapped(at)[1] - box.y) - width / 2) * STEPS_PER_MM) / STEPS_PER_MM,
     thickness: along ? box.d : box.w,
     axis: along ? 'x' : 'y',
   };

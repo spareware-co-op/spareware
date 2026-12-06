@@ -288,6 +288,7 @@ version = "0.0.0"
 dependencies = [
  "construct-model",
  "construct-regen",
+ "construct-snap",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -319,6 +320,19 @@ dependencies = [
  "construct-types",
  "kit-core",
  "num-bigint",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "construct-snap"
+version = "0.0.0"
+dependencies = [
+ "construct-dimensions",
+ "construct-grids",
+ "construct-params",
+ "num-bigint",
+ "num-integer",
  "serde",
  "serde_json",
 ]

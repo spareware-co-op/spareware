@@ -439,7 +439,7 @@ ACT.railingaddpoint = () => {
   // The new point goes on in the direction of the last segment, as far again.
   const points = pathPoints(piece.el);
   const [[px, py], [lx, ly]] = points.slice(-2).map(([x, y]) => [parseFloat(x), parseFloat(y)]);
-  sendPath([...points, [`${lx + (lx - px)} mm`, `${ly + (ly - py)} mm`]]);
+  sendPath([...points, [typedMm(lx + (lx - px)), typedMm(ly + (ly - py))]]);
 };
 ACT.railingdroppoint = (button) => {
   const piece = C.elements.get(S.sel);
