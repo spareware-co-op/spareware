@@ -419,6 +419,11 @@ impl Drawn {
         self.base
     }
 
+    /// How far the sketch's plane lies along its normal from the family plane it is parallel to.
+    pub(crate) fn offset(&self) -> Length {
+        self.offset
+    }
+
     /// The corners of a loop of the sketch's lines, in loop order, in the sketch's own two
     /// coordinates (an opening's outline: along x and up z on an `xz` plane).
     pub(crate) fn outline(&self, lines: &[Key]) -> Result<Vec<Point2>, Reason> {

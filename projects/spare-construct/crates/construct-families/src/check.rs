@@ -1,7 +1,8 @@
 //! What a recipe means, checked beyond its shape: every definition and value as construct-params
 //! takes them; every formula read by construct-formulas, naming only number parameters, with
 //! units that agree and no loop; every key a sketch, step, symbol or type names present, of the
-//! right sort, and a step's inputs earlier than it; every profile one closed loop of lines; every
+//! right sort, and a step's inputs earlier than it; every profile one closed loop of lines (a
+//! step's, an opening's and a void's alike, and a void's two heights length formulas); every
 //! category, subcategory and material known to the project; every type value one its type holds,
 //! and every type table row one such value per column; and no two things with one key (built-in
 //! types and table rows share one set of keys and one of names). Each problem names its place as a JSON Pointer, and every
@@ -697,7 +698,24 @@ impl<'r> Checker<'r, '_> {
         {
             self.profile(sketch, &opening.profile, "/hosting/opening/profile");
         }
+        self.voids();
         self.types();
+    }
+
+    /// Each void: its key once among the voids, its sketch there, its profile one closed loop of
+    /// the sketch's lines, and its two heights length formulas.
+    fn voids(&mut self) {
+        let recipe = self.recipe;
+        let mut seen = BTreeSet::new();
+        for (n, void) in recipe.voids.iter().enumerate() {
+            let at = format!("/voids/{n}");
+            self.unique(&mut seen, &void.key, format!("{at}/key"));
+            if let Some(found) = self.sketch_on(&void.sketch, None, &format!("{at}/sketch")) {
+                self.profile(found, &void.profile, &format!("{at}/profile"));
+            }
+            self.length_formula(&void.start, format!("{at}/start"));
+            self.length_formula(&void.end, format!("{at}/end"));
+        }
     }
 
     /// Records a duplicate if `key` is already in `seen`.

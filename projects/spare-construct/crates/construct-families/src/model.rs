@@ -71,8 +71,11 @@ pub struct Recipe {
     pub steps: Vec<Step>,
     /// Its 2D symbols.
     pub symbols: Vec<Symbol>,
-    /// What it is placed on, and what it cuts there.
+    /// What it is placed on, and the opening it cuts in a wall.
     pub hosting: Hosting,
+    /// Its voids: what it cuts from the floor, ceiling or face it is hosted on, and from every
+    /// element it is told to cut. Empty for a family that has none.
+    pub voids: Vec<Void>,
     /// Its built-in types.
     pub types: Vec<BuiltInType>,
     /// Its type table, if it has one: more types, as rows of values.
@@ -474,10 +477,30 @@ pub enum Hosting {
         /// The opening.
         opening: Opening,
     },
-    /// A floor.
+    /// A floor: it stands on the top face of a floor or a roof, its origin on that face.
     Floor,
+    /// A ceiling: it hangs from the underside of a ceiling, a floor or a roof, its origin on
+    /// that face and its z up into what it hangs from.
+    Ceiling,
     /// Any face.
     Face,
+}
+
+/// A void: a closed profile of lines in a sketch, swept along its plane's normal from `start` to
+/// `end` as an extrusion is, and never drawn. It is cut from what the family is hosted on and
+/// from every element the family is told to cut.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Void {
+    /// Its key.
+    pub key: Key,
+    /// The sketch.
+    pub sketch: Key,
+    /// The loop, as an extrusion's profile.
+    pub profile: Vec<Key>,
+    /// Where it starts along the normal, a length formula measured from the plane.
+    pub start: String,
+    /// Where it ends along the normal.
+    pub end: String,
 }
 
 /// An opening a hosted family cuts: a closed profile of lines in a sketch on an xz plane,
