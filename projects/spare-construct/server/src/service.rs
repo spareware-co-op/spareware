@@ -466,7 +466,7 @@ pub struct Service<K: Kv, F: FileStore> {
     /// People, sign-in and sessions.
     pub accounts: Accounts<K, DirectoryCommands<K>>,
     orderers: Arc<Orderers<K, ProjectCommands<K, Cedar>>>,
-    clock: Arc<dyn Clock>,
+    pub(crate) clock: Arc<dyn Clock>,
     files: F,
     pub(crate) regen: Arc<Regenerator<K, F>>,
     regenerating: Mutex<HashSet<Id>>,
@@ -600,7 +600,8 @@ impl<K: Kv, F: FileStore> Service<K, F> {
 
     // --- Who and where ---
 
-    /// A person's own row and hubs, home first. Everyone may read their own.
+    /// A person's own row and hubs, home first, and whether they are an administrator (Cedar's
+    /// `directory.edit`). Everyone may read their own.
     ///
     /// # Errors
     ///
@@ -625,9 +626,13 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             }
         }
         hubs.sort_by_key(|hub| hub["id"].as_str() != home.as_deref());
+        let administrator = self
+            .access
+            .allowed(person, "directory.edit", Target::Directory, None)
+            .await?;
         Ok(json!({ "person": {
             "id": row.id.as_str(), "name": row.name, "home_hub": home,
-        }, "hubs": hubs }))
+        }, "hubs": hubs, "administrator": administrator }))
     }
 
     /// A hub's people, and the projects this person is on.

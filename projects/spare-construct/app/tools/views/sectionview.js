@@ -329,10 +329,8 @@ function logged(entry) {
 /** The ribbon: Section and Elevation on the View tab, and what a selected one can do. */
 function ribbon(config) {
   const create = config.tabs?.find((tab) => tab.id === 'view')?.panels.find((panel) => panel.label === 'Create');
-  if (create) {
-    create.items = create.items.map((item) =>
-      item.label === 'Section' ? DT_('architecture', 'section') : item.label === 'Elevation' ? DT_('architecture', 'elevation') : item,
-    );
+  for (const tool of ['section', 'elevation']) {
+    if (create && !create.items.some((item) => item.a === `architecture:${tool}`)) create.items.push(DT_('architecture', tool));
   }
   const id = viewing() ? V.open.view : S.sel;
   const view = lineOf(id);
