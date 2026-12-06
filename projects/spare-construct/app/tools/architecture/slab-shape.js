@@ -203,6 +203,7 @@ export function slabShape(config) {
   );
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && PICK.now) {
+      event.preventDefault(); // this Esc ends the pick alone: the element stays chosen
       PICK.now = null;
       refreshSide();
       queueDraw();
