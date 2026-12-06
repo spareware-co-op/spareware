@@ -15306,7 +15306,9 @@ check((await anna.evaluate(() => localStorage.getItem('sw-windows:construct'))) 
 await anna.click('#ribbon [data-act="vcloseothers"]');
 await anna.waitForFunction(() => OPEN.length === 1 && OPEN[0] === 'plan:l1');
 check((await anna.locator('.views.tiled > .tile-bar').count()) === 1, 'Close inactive views leaves the active view alone, filling the area');
-check((await anna.locator('#ribbon [data-act="vcloseothers"][aria-disabled="true"], #ribbon [data-act="vcloseothers"]:disabled').count()) === 1, 'and Close inactive views is greyed with one view open');
+// A greyed button runs nothing: the ribbon draws it with no command.
+await anna.waitForSelector('#ribbon [data-tl="Close inactive views"][aria-disabled="true"]', { state: 'attached' });
+check((await anna.locator('#ribbon [data-act="vcloseothers"]').count()) === 0, 'and Close inactive views is greyed with one view open');
 
 // TW puts the views back as tabs, as they were found.
 await wvType('tw');
