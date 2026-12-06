@@ -77,6 +77,40 @@ const nvShows = (page, view, name) =>
     [nvSvg, view, name],
   );
 const nvLevel1 = await anna.evaluate(() => VIEWS.l1.name);
+// Diagnostic (A156 only, to come out): where Anna's page spends its time on the default engine.
+await anna.evaluate(() => {
+  const d = (window.nvDiag = { long: [], refreshN: 0, refreshMs: 0, drawn: 0, mutations: 0, since: 0 });
+  try {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) d.long.push([Math.round(e.startTime), Math.round(e.duration)]);
+    }).observe({ type: 'longtask' });
+  } catch {
+    d.long = null;
+  }
+  const was = refresh;
+  refresh = (...args) => {
+    const t = performance.now();
+    try {
+      return was(...args);
+    } finally {
+      d.refreshN += 1;
+      d.refreshMs += performance.now() - t;
+    }
+  };
+  const pane = document.querySelector('#sc-plan');
+  if (pane) new MutationObserver((changes) => { d.mutations += changes.length; for (const c of changes) for (const n of c.addedNodes) if (n.nodeType === 1 && n.matches?.('svg.dw')) d.drawn += 1; }).observe(pane, { childList: true, subtree: true });
+});
+const nvDiagSay = async (label) => {
+  const seen = await anna.evaluate(() => {
+    const d = window.nvDiag;
+    const now = Math.round(performance.now());
+    const long = d.long && d.long.filter(([at]) => at >= d.since);
+    const out = { now, refreshN: d.refreshN, refreshMs: Math.round(d.refreshMs), drawn: d.drawn, mutations: d.mutations, longN: long?.length ?? null, longMs: long ? long.reduce((a, [, ms]) => a + ms, 0) : null, longest: long ? long.slice().sort((a, b) => b[1] - a[1]).slice(0, 5) : null };
+    d.since = now;
+    return out;
+  });
+  console.log(`   diag ${label}: ${JSON.stringify(seen)}`);
+};
 // The view each page has open when this section starts (the section before leaves a model view open,
 // and the one after works in it): put back at the end.
 const nvViews = await asAnna('views');
@@ -444,6 +478,7 @@ const nvZoomedToRegion = async (region) => {
         open: typeof OPEN === 'undefined' ? null : [...OPEN],
       };
     }, nvSvg);
+    await nvDiagSay('ZR timed out');
     console.log(`   ZR diagnostic: wanted ${JSON.stringify(region)}, mag now ${await nvMag()}, page ${JSON.stringify(seen)}`);
     throw error;
   }
@@ -737,6 +772,7 @@ check(
   (await anna.evaluate(() => Boolean(S.pend) && S.tool === 'wall' && window.spare.pending.length === 0)),
   'a middle drag mid-draw pans the plan, and the wall being drawn waits for its end',
 );
+await nvDiagSay('before the wall is finished');
 await nvFrame(anna);
 const nvWallTo = await nvOnPlan(anna, 5500, 2500);
 await anna.mouse.click(nvWallTo.x, nvWallTo.y);
@@ -758,11 +794,15 @@ for (let tries = 0; tries < 40; tries += 1) {
   await anna.waitForTimeout(250);
 }
 check(!nvEnded.pend && nvEnded.problem === '', `the click after the pan ends the wall, and the server takes it (${JSON.stringify(nvEnded)})`);
-const nvWallId = await until(
-  () => anna.evaluate((before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && window.spare.elements.get(id).el.kind === 'wall') ?? null, nvWallsBefore),
-  (id) => id !== null,
-  'the wall finished after the pan is made',
-);
+const nvAcked = Date.now();
+let nvWallId = null;
+for (let tries = 0; tries < 300 && nvWallId === null; tries += 1) {
+  nvWallId = await anna.evaluate((before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && window.spare.elements.get(id).el.kind === 'wall') ?? null, nvWallsBefore);
+  if (nvWallId === null) await anna.waitForTimeout(100);
+}
+console.log(`   diag the wall arrived ${Date.now() - nvAcked} ms after the ack (${nvWallId})`);
+await nvDiagSay('after the wall is finished');
+if (nvWallId === null) throw new Error('FAILED: the wall finished after the pan is made');
 const nvWallEnds = await anna.evaluate(
   (id) => ['start', 'end'].map((end) => window.spare.elements.get(id).el.recipe.args[end].map((v) => Number(String(v).split(':').pop()) / 6400)),
   nvWallId,
@@ -865,3 +905,4 @@ for (const [page, view, name] of nvFound) {
   await page.click(`#browser [data-act="stackview"]:has(span:text-is(${JSON.stringify(name)}))`);
   await page.waitForFunction((v) => window.spare.openView === v, view);
 }
+await nvDiagSay('the end of the section');
