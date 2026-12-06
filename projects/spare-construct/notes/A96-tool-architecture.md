@@ -80,6 +80,7 @@ register.layers({ id: 'floor-sketch', order: 50, over: () => floorSketch() });
 | `selections` | `selection(id)` | the side panel for a selection that is not an element (a dimension, a grid) |
 | `elements` | `owns(el)`, `inPlan`, `unbuilt`, `pickOnly`, `drags(el, hosted)`, `move` | the plan: who draws an element, whether a pick claims and drags it, the command a hosted one moves with |
 | `grips` | `outline(el)` (its loops in grid steps, or why it has none), `send(el, loops)` (the command and its arguments) | a selected element's boundary handles (`tools/modify/boundary-grips.js`): the first answer |
+| `picks` | `busy(el)` (true while the tool waits for a click on `el`) | a tool's own picks on a selected element (a floor's slope arrow or edges, a slab's shape points): while any says busy, the selection's handles stand aside so the click reaches the tool |
 | `drawOrders` | `drawOrder(el)` | how the plan stacks the elements |
 | `layers` | `before()`, `under(scale)`, `over(scale)`, `note()` | the plan's layers around the elements |
 | `models` | `open(model)` (awaited in order), `forget()` | a model opening and closing |

@@ -5,7 +5,9 @@
 // a bar: that edge moves square to itself, its two corners with it. Each is one edit of the kind's own
 // boundary command, so one undo step; the loops are drawn dashed where they would go until the server
 // answers. A dragged corner keeps to the plan's snap, and an edge moves by whole snap steps. Nothing
-// is checked here: a refusal is the server's reason, in the element's properties.
+// is checked here: a refusal is the server's reason, in the element's properties. While a tool waits
+// for a click on the element (a floor's slope arrow or edges, a slab's shape points, registered as
+// `register.picks`), the handles are not drawn, so the click reaches that tool.
 
 import { entries, register } from '../../core/registry.js';
 import { C, say } from '../../core/state.js';
@@ -19,10 +21,13 @@ import { late } from '../../core/late.js';
 // let go of, drawn until the server answers, { id, loops, counter }
 const B = { drag: null, held: null };
 
-/** The selected element's piece, the grips entry that outlines it and its outline; null for none. */
+/**
+ * The selected element's piece, the grips entry that outlines it and its outline; null for none, and
+ * while a tool waits for a click on it (`register.picks`), so the click reaches that tool.
+ */
 function outlined(id) {
   const piece = id ? C.elements.get(id) : null;
-  if (!piece) return null;
+  if (!piece || entries('picks').some((pick) => pick.busy(piece.el))) return null;
   for (const entry of entries('grips')) {
     const outline = entry.outline(piece.el);
     if (outline !== undefined) return { piece, entry, outline };

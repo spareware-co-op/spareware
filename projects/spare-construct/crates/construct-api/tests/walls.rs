@@ -1275,7 +1275,11 @@ async fn a_walls_handles_move_its_ends_and_flip_it() {
         stack.record("W-1").await.unwrap().props[FLIPPED],
         construct_params::Value::YesNo(true).stored()
     );
-    assert_eq!(stack.cuts("W-1").await, [("D-1".to_owned(), [1200, 58, 0])]);
+    // The door goes with its face, now at 57.5 mm: its 100 mm cut runs from there to -42.5 mm, so
+    // the cut's low corner is at -43 (it was at the face, -58, before); and the door's record is
+    // seated on that face, as the page draws it.
+    assert_eq!(stack.cuts("W-1").await, [("D-1".to_owned(), [1200, -43, 0])]);
+    assert_eq!(stack.record("D-1").await.unwrap().placement.y, 58);
     let refused = stack
         .edit_as("ben", "wall.flip", json!({ "element": "W-1" }))
         .await

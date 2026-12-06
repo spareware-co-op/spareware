@@ -383,6 +383,7 @@ C.edgeTool = { kind: 'downturn', width: '300 mm', foot: '150 mm', depth: '400 mm
 // What the plan is waiting for: { floor, what: 'slope', tail: [x, y] | null } for the arrow's two
 // clicks, or { floor, what: 'edge' } for slab edges picked on the floor's sides.
 const PICK = { now: null };
+register.picks({ id: 'floor-slope-and-edges', busy: (el) => PICK.now?.floor === el.id });
 
 const mmPoint = (stored) => [nearestMm(stored[0]), nearestMm(stored[1])];
 

@@ -44,6 +44,10 @@ const KINDS = {
   // that corner where the kind names its edges) or `{ why }` when it has none; `send(el, loops)` the
   // command and its arguments, `[cmd, args]`, that give it `loops`.
   grips: { req: { id: 's', outline: 'f', send: 'f' }, opt: { order: 'n' } },
+  // A tool's own picks in the plan on a selected element (a floor's slope arrow or edges, a slab's
+  // shape points): `busy(el)` is true while the tool waits for a click on `el`, and the selection's
+  // handles stand aside so the click reaches the tool (tools/modify/boundary-grips.js).
+  picks: { req: { id: 's', busy: 'f' }, opt: { order: 'n' } },
   // How the plan stacks the elements: the first answer for an element, else walls over the rest.
   drawOrders: { req: { id: 's', drawOrder: 'f' }, opt: { order: 'n' } },
   // The plan's layers: `before` runs before anything is drawn; `under(scale)` is drawn under the
