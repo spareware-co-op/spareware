@@ -70,7 +70,7 @@ for (const page of [anna, ben]) {
 
 // The Filled Region tool offers the drafting patterns.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:detail-region"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:detail-region"]').click();
 await anna.waitForFunction(() => S.tool === 'detail-region');
 const fpSelect = '#pv-side select[data-key="detail-region-pattern"]';
 await anna.waitForFunction((sel) => document.querySelector(`${sel} option`), fpSelect);

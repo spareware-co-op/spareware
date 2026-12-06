@@ -29,7 +29,7 @@ const dfamMake = async ({ into = '', name = '', mark, width, height }) => {
 };
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
-await ben.locator('#ribbon [data-act="stackfamilies"]').click();
+await ben.locator('#ribbon [data-rb-body="man"] [data-act="stackfamilies"]').click();
 await ben.waitForSelector(`${manager} [data-key="gen-mark"]`);
 await ben.waitForSelector(`${manager} section[data-library-family]`);
 const dfamServer = await asAnna('families');
@@ -66,7 +66,7 @@ check(
   'Ben makes a door type from a spec: a door family of the model, made by the generator, none placed',
 );
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
 await anna.waitForSelector('#pv-side select[data-key="family-choice"] option', { state: 'attached' });
 await anna.waitForFunction(() =>
   [...document.querySelectorAll('#pv-side select[data-key="family-choice"] option')].some((o) => o.textContent === 'Test doors'),
@@ -75,7 +75,7 @@ pass("the new door type is listed in Ben's dialog and in Anna's family tool");
 // The dialog's scrim covers the undo button: close it, undo and redo, and open it again.
 await closeDialog();
 await undoRedo('A generated door type', dfamNames, (names) => !names.includes('Test doors'), (names) => names.includes('Test doors'));
-await ben.locator('#ribbon [data-act="stackfamilies"]').click();
+await ben.locator('#ribbon [data-rb-body="man"] [data-act="stackfamilies"]').click();
 await ben.waitForSelector(`${manager} [data-key="gen-mark"]`);
 await dfamSection('Test doors').waitFor();
 pass('the generated family is listed again once redone, in the dialog');
@@ -182,7 +182,7 @@ await ben.waitForSelector(`#pv-side [data-family-properties="${dfamId}"]`);
 await ben.keyboard.press('Delete');
 await anna.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), dfamId);
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
-await ben.locator('#ribbon [data-act="stackfamilies"]').click();
+await ben.locator('#ribbon [data-rb-body="man"] [data-act="stackfamilies"]').click();
 await ben.waitForFunction(
   (id) => /0 copies placed/.test(document.querySelector(`#stack-manage section[data-family="${id}"]`)?.textContent ?? ''),
   dfam.id,

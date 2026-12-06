@@ -15,11 +15,18 @@ const KINDS = {
   // A discipline: its ribbon and its tools (the shared ribbon's rule, one ribbon per discipline).
   disciplines: { req: { id: 's', label: 's' }, opt: { order: 'n' } },
   // A tool: what it is for the plan's `S.tool`, its discipline, the commands it sends up the log,
-  // the label of its section of the two-browser test, and its click in the plan while it is the tool.
-  tools: { req: { id: 's', discipline: 's' }, opt: { order: 'n', place: 'f', commands: 'a', test: 's' } },
-  // The ribbon host: each adds its buttons to the demo's ribbon config. Under 1000, before the core's
-  // shared buttons (Link, Share, the quick access bar, Manage, a selection's Modify tab); 1000 and over,
-  // after them (a contextual tab of its own selection).
+  // the label of its section of the two-browser test, and what takes its clicks in the plan while it
+  // is the tool: `place(at, event)`, after a press has reached the plan's own handler, or `press(event)`,
+  // before anything else hears the press (core/plan.js), for a tool whose presses would otherwise pick
+  // what is under them (a grid's ends, a sketch's corners, a dimension's references). A tool with
+  // neither takes no click; the ribbon's check (core/ribbon-check.js) names its button.
+  tools: { req: { id: 's', discipline: 's' }, opt: { order: 'n', place: 'f', press: 'f', commands: 'a', test: 's' } },
+  // The live ribbon (core/ribbon.js): each adds its buttons to the ribbon's config. Under 1000, after
+  // the core's places and its first entries (the views, Link, Load family, Share, the open view's
+  // graphics, Warnings, the Modify tab's Modify and Properties, Undo and Redo, the File menu, or
+  // Workshop's own tabs on its view) and before its last (Manage's Exchange and Types
+  // panels, the quick access bar's Default 3D and Close other views, a selected wall's, door's or
+  // window's Modify tab); 1000 and over, after those (a contextual tab of its own selection).
   ribbons: { req: { id: 's', ribbon: 'f' }, opt: { order: 'n' } },
   // The line under the ribbon while a tool is in use: the first answer.
   hints: { req: { id: 's', hint: 'f' }, opt: { order: 'n' } },

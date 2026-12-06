@@ -12,7 +12,7 @@ await toArchitecture(anna);
 await toArchitecture(ben);
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:room"]');
 const roomNameField = '#pv-side input[data-key="room-tool-name"]';
 const roomNumberField = '#pv-side input[data-key="room-tool-number"]';
 await anna.waitForSelector(`${roomNumberField}[value="1"]`);

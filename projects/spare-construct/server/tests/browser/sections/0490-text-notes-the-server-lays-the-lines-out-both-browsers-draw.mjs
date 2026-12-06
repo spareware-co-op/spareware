@@ -88,7 +88,7 @@ for (const page of [anna, ben]) {
 }
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:text"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:text"]').click();
 await anna.waitForSelector('#hint b:text-is("Text:")');
 const txFrom = await onPlan(anna, 6000, 9200);
 const txTo = await onPlan(anna, 7500, 9800);

@@ -370,9 +370,17 @@ function onWall(wall, at, width) {
   };
 }
 
+/** The Architecture tab's Build panel starts with the wall tool. */
+function wallRibbon(config) {
+  const build = config.tabs?.find((tab) => tab.id === 'arch')?.panels.find((panel) => panel.label === 'Build');
+  if (!build || build.items.some((item) => item.a === 'architecture:wall')) return;
+  build.items.unshift(DT_('architecture', 'wall'));
+}
+
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.disciplines({ id: 'architecture', label: 'Architecture', order: 10 });
 register.tools({ id: 'wall', discipline: 'architecture', order: 10, place: (at, event) => placeWall(at, event.shiftKey) });
+register.ribbons({ id: 'wall', order: 1, ribbon: (config) => wallRibbon(config) });
 register.hints({
   id: 'wall',
   order: 70,

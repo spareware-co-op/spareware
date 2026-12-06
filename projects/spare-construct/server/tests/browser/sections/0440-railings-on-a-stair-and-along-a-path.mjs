@@ -26,7 +26,7 @@ const rlTop = (await stairLevels()).find((l) => l.name === 'Rail top');
 check(rlTop.shown === `${stairBase + 3100} mm`, 'Ben makes a level 3100 mm above Level 1');
 
 // Anna's stair, as in the stairs section: two clicks, its top the new level.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:stair"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:stair"]');
 const rlStairField = (key) => `#pv-side [data-key="stair-${key}"]`;
 await anna.waitForSelector(`${rlStairField('top')} option[value="${rlTop.id}"]`, { state: 'attached' });
 await anna.locator(rlStairField('top')).selectOption(rlTop.id);
@@ -49,7 +49,7 @@ const rlStairMiddle = (id) => {
 await anna.waitForFunction(rlStairMiddle, rlStair);
 
 // The railing tool: the stair is picked, and a railing is made on it.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:railing"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:railing"]');
 await anna.waitForSelector('#pv-side [data-railing-rules]');
 const rlRules = await asAnna('railings');
 check(
@@ -117,7 +117,7 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 // Anna sketches a railing: three points and Enter.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:railing"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:railing"]');
 await anna.waitForSelector('#pv-side [data-railing-sketch="empty"]');
 const rlSketchKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const rlPoints = [[10000, 6000], [11500, 6000], [11500, 7200]];

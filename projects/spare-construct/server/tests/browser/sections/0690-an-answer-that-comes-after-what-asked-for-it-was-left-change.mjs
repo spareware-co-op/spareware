@@ -358,7 +358,7 @@ const laTypeListAgain = await la
   .then(() => true, () => false);
 check(laTypeListAgain, "and so are its category's types");
 await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await la.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await la.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 check(await laNamesModel(la, 'wallTypes.key', 'arch-model'), 'and so are the wall types');
 await la.keyboard.press('Escape');
 
@@ -461,7 +461,7 @@ for (const { tool, mode, what, gesture } of laCases) {
     // As the palette's Place list sets it: the list is drawn only once the types are in.
     if (mode) await la.evaluate((m) => { window.spare.curtainTool.mode = m; }, mode);
     await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-    await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+    await la.click(`#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:${tool}"]`);
     await until(async () => hold.asked(), (n) => n >= 1, `the ${tool} tool asks for the Arch model's ${tool} types`);
     await gesture();
     await until(async () => hold.asked(), (n) => n >= 2, `${what} asks for them itself, to draw with`);
@@ -491,7 +491,7 @@ for (const { tool, mode, what, gesture } of laCases) {
 await laOpenModel(la, 'arch-model');
 await la.evaluate(() => { window.spare.curtainTool.mode = 'draw'; });
 for (const tool of ['wall', 'ceiling', 'curtain', 'floor', 'roof']) {
-  await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+  await la.click(`#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:${tool}"]`);
   check(await laNamesModel(la, `${tool}Types.key`, 'arch-model'), `back on the Arch model, the ${tool} tool reads the model's ${tool} types again and has them`);
   await la.keyboard.press('Escape');
 }
@@ -506,7 +506,7 @@ for (const { tool, mode, what, gesture } of laCases) {
     await laOpenModel(la, 'arch-model');
     if (mode) await la.evaluate((m) => { window.spare.curtainTool.mode = m; }, mode);
     await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-    await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+    await la.click(`#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:${tool}"]`);
     await until(async () => hold.asked(), (n) => n >= 1, `the ${tool} tool asks for the Arch model's ${tool} types`);
     await gesture();
     await until(async () => hold.asked(), (n) => n >= 2, `${what} asks for them itself, to draw with`);
@@ -534,7 +534,7 @@ await la.evaluate(() => { window.spare.curtainTool.mode = 'draw'; });
 // (tools/architecture/floor.js, forgotten with the model; the roof tool draws on the same sketch).
 for (const tool of ['floor', 'roof']) {
   await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-  await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+  await la.click(`#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:${tool}"]`);
   check(await laHasOpen(la, `${tool}Types.key`), `the ${tool} tool has the Arch model's ${tool} types`);
   for (const [x, y] of [[6000, 5000], [9000, 5000], [9000, 7000], [6000, 5000]]) await laClick(la, x, y);
   const ready = await la.locator('#hint').textContent();
@@ -588,13 +588,13 @@ for (const [tool, path, kept] of [['wall', 'wall-types', 'wallTypes'], ['family'
   try {
     await laOpenModel(la, 'arch-model');
     await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-    await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+    await la.click(`#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:${tool}"]`);
     await until(async () => fail.asked(), (n) => n >= 1, `the ${tool} tool asks for the Arch model's ${path}`);
     const answers = await laAnswers(la, `arch-model/${path}`);
     fail.release();
     await laAnswered(la, `arch-model/${path}`, answers);
     await la.keyboard.press('Escape');
-    await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+    await la.click(`#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:${tool}"]`);
     await until(async () => fail.asked(), (n) => n >= 2, `the read failed, and the ${tool} tool chosen again asks again`);
     check(await laHasOpen(la, `${kept}.key`), `and has them: it is not left loading (${fail.asked()} asks)`);
   } finally {
@@ -608,12 +608,12 @@ for (const [tool, path, kept] of [['wall', 'wall-types', 'wallTypes'], ['family'
 const laLibrary = await laHoldFirst(la, '**/models/arch-model/families', { json: () => [] });
 try {
   await laOpenModel(la, 'arch-model');
-  await la.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+  await la.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
   await until(async () => laLibrary.asked(), (n) => n >= 1, 'the family tool asks for the library');
   await la.keyboard.press('Escape');
   await laOpenPackage(la);
   await laOpenModel(la, 'arch-model');
-  await la.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+  await la.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
   await until(async () => laLibrary.asked(), (n) => n >= 2, 'opened again, the Arch model reads the library itself');
   check(await laHasOpen(la, 'library.key'), 'and has it');
   const answers = await laAnswers(la, 'arch-model/families');
@@ -639,7 +639,7 @@ const laOffered = () =>
     };
   });
 await laOpenModel(la, 'arch-model');
-await la.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+await la.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:room"]');
 const laFirstOffered = await until(laOffered, (now) => now.number && now.schemes, 'the room tool offers the next number, and the browser lists the area schemes');
 check(Boolean(laFirstOffered), `in this opening the room tool offers ${laFirstOffered?.number}`);
 await la.keyboard.press('Escape');
@@ -648,7 +648,7 @@ const laRooms = await laHold(la, '**/models/arch-model/rooms');
 const laAreas = await laHold(la, '**/models/arch-model/areas');
 try {
   await laOpenModel(la, 'arch-model');
-  await la.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+  await la.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:room"]');
   await until(async () => laRooms.asked(), (n) => n >= 1, 'the room tool asks for the next number again');
   await until(async () => laAreas.asked(), (n) => n >= 1, 'the browser asks for the area schemes again');
   const shown = await laOffered();

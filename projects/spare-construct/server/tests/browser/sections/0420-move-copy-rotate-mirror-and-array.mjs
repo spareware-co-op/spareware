@@ -46,7 +46,7 @@ const mdEdge = await onPlan(anna, 14000, 2000);
 check(mdEdge.x < mdCanvas.x + mdCanvas.width - 20 && mdEdge.x > mdCanvas.x, "the ground the section draws on is on Anna's plan");
 const mdKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const mdFrom = await onPlan(anna, 12600, 2000);
 const mdTo = await onPlan(anna, 14400, 2000);
@@ -133,10 +133,15 @@ const mdPick = async (page, id, along = 0.85) => {
   await page.waitForFunction((i) => S.sel === i, id);
 };
 // Starts a Modify tool from the ribbon, wherever its button is shown.
+// The button is on the Modify tab, on a selected element's own tab and on a tool's tab: the one on
+// the tab shown is pressed, else the Modify tab is brought up; each locator names its tab.
 const mdTool = async (page, tool) => {
-  const button = () => page.locator(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`).filter({ visible: true }).first();
-  if (!(await button().count())) await page.locator('#ribbon [role="tab"]', { hasText: /^Modify$/ }).first().click();
-  await button().click();
+  const shown = await page.evaluate((a) => {
+    const body = document.querySelector('#ribbon [data-rb-body]:not([hidden])');
+    return body?.querySelector(`[data-act="dtool"][data-a="${a}"]`) ? body.dataset.rbBody : null;
+  }, `architecture:${tool}`);
+  if (!shown) await page.locator('#ribbon [data-rb-tab="mod"]').click();
+  await page.locator(`#ribbon [data-rb-body="${shown ?? 'mod'}"] [data-act="dtool"][data-a="architecture:${tool}"]`).click();
   await page.waitForSelector(`#pv-side [data-modify-tool="${tool}"]`);
 };
 const mdClick = async (page, x, y) => {
@@ -153,7 +158,7 @@ const mdThere = (id) => window.spare.elements.has(id);
 
 // The door: the door tool, a click a quarter of the way along the wall.
 await mdLineIs(mdWall, [12600, 2000, 14400, 2000], 'the wall');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 await anna.waitForFunction(() => S.tool === 'door');
 await mdClick(anna, 13400, 2000);
 let mdDoor;

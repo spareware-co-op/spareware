@@ -22,7 +22,7 @@ await roofHome(ben);
 const angKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const angFromAt = await onPlan(anna, -2400, 8500);
 const angToAt = await onPlan(anna, 500, 10150);
@@ -122,7 +122,7 @@ await anna.evaluate(() => {
     },
   };
 });
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 const angDoorClick = await onPlan(anna, ...angPoint(angLength * 0.15));
 // What is under the click, as her page has it when the click comes.
 const angUnder = await anna.evaluate(([x, y]) => {
@@ -175,7 +175,7 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 // The family tool: a window of the library, clicked toward the wall's far end.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
 await anna.waitForSelector('#pv-side select[data-key="family-choice"] option', { state: 'attached' });
 await anna.locator('#pv-side select[data-key="family-choice"]').selectOption({ label: 'Fixed window' });
 await anna.waitForSelector('#pv-side select[data-key="family-type"]');
