@@ -394,10 +394,12 @@ impl Tracker {
     async fn open(&self, stored: &Stored, parts: &[(&str, String)]) -> Result<Tracked, String> {
         let mut issue = tracker_issue(stored);
         if !parts.is_empty() {
+            let list: String = parts
+                .iter()
+                .map(|(what, at)| format!("- {what}: <{at}>\n"))
+                .collect();
             issue.body.push_str("\nAttached beside it:\n");
-            for (what, at) in parts {
-                issue.body.push_str(&format!("- {what}: <{at}>\n"));
-            }
+            issue.body.push_str(&list);
         }
         let body = json!({ "title": issue.title, "body": issue.body, "labels": labels(stored) });
         match self
@@ -540,21 +542,20 @@ impl<K: Kv> Reports<K> {
             Some(_) => tracker.find(row.number).await.map_err(Fault::Tracker)?,
             None => None,
         };
-        let tracked = match found {
-            Some(tracked) => tracked,
-            None => {
-                row.asked_ms = Some(now_ms);
-                self.put_waiting(row).await?;
-                tracker
-                    .open(&stored, &parts)
-                    .await
-                    .map_err(Fault::Tracker)?
-            }
+        let issue = if let Some(issue) = found {
+            issue
+        } else {
+            row.asked_ms = Some(now_ms);
+            self.put_waiting(row).await?;
+            tracker
+                .open(&stored, &parts)
+                .await
+                .map_err(Fault::Tracker)?
         };
-        self.opened(row.number, &tracked).await?;
+        self.opened(row.number, &issue).await?;
         tracing::info!(
             number = row.number,
-            issue = tracked.number,
+            issue = issue.number,
             "a report was opened in the tracker"
         );
         Ok(())
