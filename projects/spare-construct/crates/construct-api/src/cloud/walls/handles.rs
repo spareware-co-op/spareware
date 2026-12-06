@@ -5,7 +5,7 @@
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
 //! | `wall.ends` | `element`; `start`, `end` or both (left out, kept) | The wall (layered or stacked) with its ends where they are sent; every straight wall that ends on a moved end, that end moved with it, so a corner or a chain stays joined; and each element hosted on a face of a wall whose start moved, kept the same distance from the end that stayed (construct-modify's `ends`) |
-//! | `wall.flip` | `element` | The layered wall flipped about its location line: its `wall.flipped` turned over, so its exterior is on the other side (construct-modify's `flip`) |
+//! | `wall.flip` | `element` | The layered wall flipped about its location line: its `wall.flipped` turned over, so its exterior is on the other side; and each element hosted on one of its faces, seated on that face where it now is (construct-modify's `flip`) |
 //!
 //! `start` and `end` are points of the model's plan, `[x, y]` as typed text (`["6 m", "0"]`), as
 //! `wall.draw` takes them. Both commands write as the modify commands write

@@ -70,7 +70,7 @@ fn an_end_dragged_takes_the_walls_that_end_there_and_keeps_what_they_host() {
     ]);
     let plan = moved_ends(&model, &i("W-1"), [None, Some(at(5000, 0))]).unwrap();
     assert_eq!(rewritten(&plan), ["D-2", "S-1", "W-1", "W-2", "W-3"]);
-    assert!(plan.made.is_empty());
+    assert_eq!(plan.made, Vec::<Element>::new());
     assert!(hosts(&plan, &["S-1", "W-1", "W-2", "W-3"]));
     let ends = |id: &str| {
         let record = written(&plan, id);
@@ -227,23 +227,27 @@ impl Sense for Unread {
     }
 }
 
-/// A flip turns the wall's side over, whichever it was, and writes nothing else; it is asked of
-/// the wall as a host. Anything but a layered wall, and a wall whose side does not read, are
-/// refused by name.
+/// A flip turns the wall's side over, whichever it was; what it hosts on a face is written again
+/// as it was, so the server seats it on that face where it now is, and nothing else is written; it
+/// is asked of the wall as a host. Anything but a layered wall, and a wall whose side does not
+/// read, are refused by name.
 #[test]
 fn a_flip_turns_the_walls_side_over() {
     let model = document(vec![
         wall("W-1", [0, 0], [4000, 0]),
+        wall("W-2", [0, 2000], [4000, 2000]),
         stacked_wall("S-1", [0, 0], [0, 4000]),
         door("D-1", "W-1", 1200),
+        door("D-2", "W-2", 1200),
     ]);
-    let side = |plan: &Plan| plan.changed[0].props[construct_walls::FLIPPED].clone();
+    let side = |plan: &Plan| written(plan, "W-1").props[construct_walls::FLIPPED].clone();
     let plan = flipped(&model, &i("W-1"), &Fixed { flipped: false }).unwrap();
-    assert_eq!(rewritten(&plan), ["W-1"]);
-    assert!(plan.made.is_empty());
+    assert_eq!(rewritten(&plan), ["D-1", "W-1"]);
+    assert_eq!(plan.made, Vec::<Element>::new());
     assert!(hosts(&plan, &["W-1"]));
     assert_eq!(side(&plan), Value::YesNo(true).stored());
-    let mut kept = plan.changed[0].clone();
+    assert_eq!(written(&plan, "D-1"), &model[&i("D-1")]);
+    let mut kept = written(&plan, "W-1").clone();
     kept.props.remove(construct_walls::FLIPPED);
     assert_eq!(kept, model[&i("W-1")]);
     let plan = flipped(&model, &i("W-1"), &Fixed { flipped: true }).unwrap();

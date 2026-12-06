@@ -608,6 +608,7 @@ The interface is HTML; the 3D and 2D views come from a GPU renderer fed straight
 - Precision: positions relative to the camera, so city coordinates never jitter.
 - 2D views: lines at true weights at any zoom, with patterns as GPU fills, all from the drawing engine's output.
 - Picking and snapping: a GPU ID buffer for picking; snapping against exact kernel geometry, not triangles.
+  Built so far, handles on a selected element (piece A153, plan job 25.5, in part): a handle is drawn by the page and sends one command when it is let go, so a drag is one edit and one undo step and nothing is decided in the browser. A wall's end dots send `wall.ends` and its flip arrows `wall.flip`; what they write is a pure function in construct-modify, written through the same path as a move (claims, the builders' reads, every host's fit), so the rules are the server's. Boundary handles (corner dots and edge bars) are one tool for every kind that registers its outline with the page's `grips` kind (floors, ceilings, roofs, floor openings and shafts), so a new kind adds its own small file and touches no other tool. Shape arrows, handles in 3D, a curved wall's ends and temporary dimensions while dragging are not built.
 - Styles: shaded, hidden line, realistic, sun and shadows. Real-time photo rendering and VR are built in (see Third-party features built in).
 
 **Discuss**

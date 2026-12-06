@@ -1225,10 +1225,12 @@ async fn a_walls_handles_move_its_ends_and_flip_it() {
         [("D-1".to_owned(), [1200, -58, 0])]
     );
 
+    // The door, 900 mm wide at 1200 mm in the model, left wholly off the wall's new start (one left
+    // only partly past an end is cut clean through there, by the builder's rules).
     for (cmd, args, words) in [
         (
             "wall.ends",
-            json!({ "element": "W-1", "start": ["1.5 m", "0"] }),
+            json!({ "element": "W-1", "start": ["3 m", "0"] }),
             "door D-1: it lies outside its wall: an opening is cut inside the wall that hosts it",
         ),
         (
@@ -1254,9 +1256,9 @@ async fn a_walls_handles_move_its_ends_and_flip_it() {
         ),
     ] {
         assert_eq!(
-            stack.edit(cmd, args.clone()).await.unwrap_err(),
-            words,
-            "{args}"
+            stack.edit(cmd, args.clone()).await,
+            Err(words.to_owned()),
+            "{cmd} {args}"
         );
     }
     assert_eq!(

@@ -38,6 +38,9 @@ pub const ENDS: [&str; 2] = ["start", "end"];
 /// Bits after the point a length is worked out with.
 const BITS: u32 = 20;
 
+/// Each wall rewritten, by ID, with its ends before and after, points of the model.
+type Moves = BTreeMap<Id, ([Steps; 2], [Steps; 2])>;
+
 /// `wall`'s ends moved to the points of the model given (`[start, end]`, each left as it is where
 /// none is given), with every straight wall that ends on a moved end, and what they host (this
 /// module's header).
@@ -92,40 +95,7 @@ pub fn moved_ends(
     if now == was {
         return Err(refused(record, "it already ends there"));
     }
-    // Each wall rewritten, by ID: the one dragged, and each that ended where a moved end was.
-    let mut walls: BTreeMap<Id, ([Steps; 2], [Steps; 2])> = BTreeMap::new();
-    walls.insert(wall.clone(), (was, now));
-    for (id, other) in document {
-        if id == wall {
-            continue;
-        }
-        // A wall whose ends do not read meets nothing (its builder refuses it).
-        let Ok(Some((straight, its))) = wall_ends(other) else {
-            continue;
-        };
-        // Each of its ends on an end of the wall goes where that end goes (an end that stays,
-        // stays).
-        let moved = its.map(|point| {
-            was.iter()
-                .zip(&now)
-                .find(|(from, _)| **from == point)
-                .map_or(point, |(_, onto)| *onto)
-        });
-        if moved == its {
-            continue;
-        }
-        if !straight {
-            return Err(ModifyError::Refused {
-                element: record.name.clone(),
-                why: format!(
-                    "the curved wall {} ends on the end moved, and handles do not move a curved \
-                     wall's ends yet",
-                    other.name
-                ),
-            });
-        }
-        walls.insert(id.clone(), (its, moved));
-    }
+    let walls = walls_moved(document, record, [was, now])?;
     let mut changed: BTreeMap<Id, Element> = BTreeMap::new();
     for (id, (before, after)) in &walls {
         let record = document
@@ -162,6 +132,52 @@ pub fn moved_ends(
         changed: changed.into_values().collect(),
         made: Vec::new(),
     })
+}
+
+/// Each wall rewritten when `record`'s ends go from `was` to `now`, by ID, each with its ends
+/// before and after: `record` itself, and every other wall with an end where a moved end was, that
+/// end moved with it (an end that stays, stays).
+///
+/// # Errors
+///
+/// [`ModifyError::Refused`], naming `record`, for a curved wall that ends on a moved end.
+fn walls_moved(
+    document: &BTreeMap<Id, Element>,
+    record: &Element,
+    [was, now]: [[Steps; 2]; 2],
+) -> Result<Moves, ModifyError> {
+    let mut walls = BTreeMap::new();
+    walls.insert(record.id.clone(), (was, now));
+    for (id, other) in document {
+        if *id == record.id {
+            continue;
+        }
+        // A wall whose ends do not read meets nothing (its builder refuses it).
+        let Ok(Some((straight, its))) = wall_ends(other) else {
+            continue;
+        };
+        let moved = its.map(|point| {
+            was.iter()
+                .zip(&now)
+                .find(|(from, _)| **from == point)
+                .map_or(point, |(_, onto)| *onto)
+        });
+        if moved == its {
+            continue;
+        }
+        if !straight {
+            return Err(ModifyError::Refused {
+                element: record.name.clone(),
+                why: format!(
+                    "the curved wall {} ends on the end moved, and handles do not move a curved \
+                     wall's ends yet",
+                    other.name
+                ),
+            });
+        }
+        walls.insert(id.clone(), (its, moved));
+    }
+    Ok(walls)
 }
 
 /// A wall's ends in the model, in grid steps, and whether it is straight: a layered or a stacked
