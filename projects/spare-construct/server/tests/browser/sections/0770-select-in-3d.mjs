@@ -64,8 +64,9 @@ const s3Look = (ids, area = null, probe = null) =>
         const hit = raycaster.intersectObjects(store.group.children, false).find((one) => one.object.visible);
         return hit ? (owners.get(`${hit.object.uuid} ${hit.batchId}`) ?? '?') : null;
       };
-      // Clear of the view's edges, its "Fit the model" button (top left) and its notice (along its foot).
-      const clear = (x, y) => x > rect.left + 120 && x < rect.right - 8 && y > rect.top + 48 && y < rect.bottom - 48;
+      // Clear of the view's edges, its "Fit the model" button (top left) and its notice (along its foot),
+      // 4 pixels further in than the part s3Box keeps to, so the small boxes round these points stay in it.
+      const clear = (x, y) => x > rect.left + 124 && x < rect.right - 12 && y > rect.top + 52 && y < rect.bottom - 52;
       const found = {};
       for (const id of wanted) {
         const r = boundsOf(id);
@@ -179,8 +180,8 @@ await anna.mouse.wheel(0, -100);
 // so she looks up at it from under it: from 18 m to 3 m below its walls, straight under their middle
 // or up to 12 m to a side, each place looking at their middle. Each place is first judged by the
 // elements' boxes alone (no other box reaches into the picture, and none is partly behind her); the
-// first that passes, once she has turned there so her walls sit in the view's clear part, and from
-// which they all lie inside that part and a ray reaches each of them first is the one she keeps. If
+// first that passes, from which a ray reaches each of her walls first, and where two of the deck's
+// walls have a window round them in the view's clear part, is the one she keeps. If
 // none serves, the check names the places tried and the tallest things that stood in the way.
 const s3Candidates = await anna.evaluate(
   async ([deck, mine]) => {
@@ -270,68 +271,45 @@ const s3Parts = await anna.evaluate(() => {
   const r = document.querySelector('#iso-canvas canvas').getBoundingClientRect();
   return { canvas: { left: r.left, right: r.right, top: r.top, bottom: r.bottom }, clear: { left: r.left + 120, right: r.right - 8, top: r.top + 48, bottom: r.bottom - 48 } };
 });
-// The rectangle the boxes of all her walls make on the screen, with the 8 pixels round them the
-// section's boxes reach past them, and whether it lies inside the clear part.
-const s3Union = (look) =>
-  s3Grow(
-    {
-      left: Math.min(...s3Mine.map((id) => look.found[id].left)),
-      right: Math.max(...s3Mine.map((id) => look.found[id].right)),
-      top: Math.min(...s3Mine.map((id) => look.found[id].top)),
-      bottom: Math.max(...s3Mine.map((id) => look.found[id].bottom)),
-    },
-    8,
-  );
 const s3Fits = (r) => r.left >= s3Parts.clear.left && r.right <= s3Parts.clear.right && r.top >= s3Parts.clear.top && r.bottom <= s3Parts.clear.bottom;
-const s3Mid = (r) => [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
-// From where she stands, the point to look at so that what is at `q` on the screen comes to the
-// view's middle: on the ray through `q`, as far from her as the point she looks at now.
-const s3AimThrough = (at, aim, q) =>
-  anna.evaluate(
-    async ([at, aim, q]) => {
-      const THREE = await import('three');
-      const { camera } = window.spare.three;
-      const rect = document.querySelector('#iso-canvas canvas').getBoundingClientRect();
-      camera.updateMatrixWorld();
-      const ray = new THREE.Raycaster();
-      ray.setFromCamera(new THREE.Vector2(((q[0] - rect.left) / rect.width) * 2 - 1, 1 - ((q[1] - rect.top) / rect.height) * 2), camera);
-      return ray.ray.at(new THREE.Vector3(...at).distanceTo(new THREE.Vector3(...aim)), new THREE.Vector3()).toArray();
-    },
-    [at, aim, q],
-  );
-// At each place she turns, without moving, until her walls sit in the middle of the clear part
-// (the clear part is not the canvas's middle: the controls take more of its left), and keeps the
-// place only if they then lie inside it.
+// The two of the deck's walls (not the slanted one, whose boxes the section's corner check uses)
+// that the section's window goes round, as the view `found` them: the first pair, in the deck's
+// order, whose window (6 pixels round their boxes) and the box over half of the first of them both
+// lie in the clear part and meet no other wall's boxes. Null if no pair does.
+const s3PairIn = (found) => {
+  const meetsElse = (area, own) => s3Mine.some((id) => !own.includes(id) && s3Meets(area, found[id]));
+  const ids = s3Deck.filter((id) => id !== 'W-sd');
+  for (const p of ids) {
+    for (const q of ids) {
+      if (p === q) continue;
+      const [a, b] = [found[p], found[q]];
+      const window = s3Grow({ left: Math.min(a.left, b.left), right: Math.max(a.right, b.right), top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom) }, 6);
+      const half = { left: a.left - 6, right: (a.left + a.right) / 2, top: a.top - 6, bottom: a.bottom + 6 };
+      if (s3Fits(window) && s3Fits(half) && !meetsElse(window, [p, q]) && !meetsElse(half, [p])) return { pair: [p, q], window, half };
+    }
+  }
+  return null;
+};
 let s3View = null;
+let s3Pair = null;
 const s3Tried = [];
 for (const at of s3Candidates.clean) {
-  let aim = s3Candidates.middle;
-  await s3Put(at, aim);
+  await s3Put(at, s3Candidates.middle);
   await aFrame();
-  let look = await s3Look(s3Mine);
-  for (let turn = 0; turn < 4 && !s3Fits(s3Union(look)); turn += 1) {
-    const [ux, uy] = s3Mid(s3Union(look));
-    const [cx, cy] = s3Mid(s3Parts.clear);
-    const [mx, my] = s3Mid(s3Parts.canvas);
-    aim = await s3AimThrough(at, aim, [mx + ux - cx, my + uy - cy]);
-    await s3Put(at, aim);
-    await aFrame();
-    look = await s3Look(s3Mine);
-  }
+  const look = await s3Look(s3Mine);
   const reached = s3Mine.every((id) => look.found[id].front && look.found[id].at);
-  const fits = s3Fits(s3Union(look));
-  s3Tried.push(
-    `${at.map(Math.round).join(',')}: others ${look.others.join(' ') || 'none'}${reached ? '' : ', not every wall reached'}${fits ? '' : `, the walls reach past the clear part (${JSON.stringify(s3Union(look))})`}`,
-  );
-  if (look.others.length === 0 && reached && fits) {
+  const pair = s3PairIn(look.found);
+  s3Tried.push(`${at.map(Math.round).join(',')}: others ${look.others.join(' ') || 'none'}${reached ? '' : ', not every wall reached'}${pair ? '' : ', no two walls a window round them fits in the clear part'}`);
+  if (look.others.length === 0 && reached && pair) {
     s3View = look;
-    console.log(`      she looks up from ${at.map(Math.round).join(', ')} at ${aim.map(Math.round).join(', ')} (the walls' middle at ${s3Candidates.middle.map(Math.round).join(', ')})`);
+    s3Pair = pair;
+    console.log(`      she looks up from ${at.map(Math.round).join(', ')} (the walls' middle at ${s3Candidates.middle.map(Math.round).join(', ')}); the window goes round ${pair.pair.join(' and ')}`);
     break;
   }
 }
 check(
   s3View !== null,
-  `from one of the places under the deck, nothing else of the model is in the picture and her walls lie in its clear part (clean by boxes: ${s3Candidates.clean.length}; tried: ${s3Tried.join('; ') || 'none'}; in the way, tallest first: ${s3Candidates.tallest.join('; ')})`,
+  `from one of the places under the deck, nothing else of the model is in the picture and a window round two walls fits its clear part (clean by boxes: ${s3Candidates.clean.length}; tried: ${s3Tried.join('; ') || 'none'}; in the way, tallest first: ${s3Candidates.tallest.join('; ')})`,
 );
 check(
   s3Mine.every((id) => s3View.found[id].front && s3View.found[id].at),
@@ -380,27 +358,20 @@ await smWaitChosen(anna, [], 'a click on nothing lets go of everything');
 
 // Boxes. A window round two walls chooses both.
 const s3Of = (id) => s3View.found[id];
-const s3Window = s3Grow(
-  {
-    left: Math.min(s3Of('W-sa').left, s3Of('W-sb').left),
-    right: Math.max(s3Of('W-sa').right, s3Of('W-sb').right),
-    top: Math.min(s3Of('W-sa').top, s3Of('W-sb').top),
-    bottom: Math.max(s3Of('W-sa').bottom, s3Of('W-sb').bottom),
-  },
-  6,
-);
+const [s3P, s3Q] = s3Pair.pair;
+const s3Window = s3Pair.window;
 const s3Else = (area, own) => s3Mine.filter((id) => !own.includes(id) && s3Meets(area, s3Of(id)));
-check(s3Else(s3Window, ['W-sa', 'W-sb']).length === 0, `no other wall's boxes reach where the window goes (${s3Else(s3Window, ['W-sa', 'W-sb']).join(', ') || 'none'})`);
+check(s3Else(s3Window, [s3P, s3Q]).length === 0, `no other wall's boxes reach where the window goes (${s3Else(s3Window, [s3P, s3Q]).join(', ') || 'none'})`);
 await s3Box(s3Window, false);
-await smWaitChosen(anna, ['W-sa', 'W-sb'], 'a box left to right (a window) round two walls chooses both');
+await smWaitChosen(anna, [s3P, s3Q], 'a box left to right (a window) round two walls chooses both');
 await shot(anna, 'anna-select-3d');
 // Over half of one wall: a window has nothing wholly inside it; a crossing touches the wall.
-const s3Half = { left: s3Of('W-sa').left - 6, right: (s3Of('W-sa').left + s3Of('W-sa').right) / 2, top: s3Of('W-sa').top - 6, bottom: s3Of('W-sa').bottom + 6 };
-check(s3Else(s3Half, ['W-sa']).length === 0, `no other wall's boxes reach over half of W-sa (${s3Else(s3Half, ['W-sa']).join(', ') || 'none'})`);
+const s3Half = s3Pair.half;
+check(s3Else(s3Half, [s3P]).length === 0, `no other wall's boxes reach over half of ${s3P} (${s3Else(s3Half, [s3P]).join(', ') || 'none'})`);
 await s3Box(s3Half, false);
 await smWaitChosen(anna, [], 'a window over half a wall chooses nothing: only what is wholly inside it');
 await s3Box(s3Half, true);
-await smWaitChosen(anna, ['W-sa'], 'the same box right to left (a crossing) chooses the wall it touches');
+await smWaitChosen(anna, [s3P], 'the same box right to left (a crossing) chooses the wall it touches');
 // The slanted wall's boxes cover more of the screen than the wall: a corner of them where no ray meets
 // anything, 4 pixels round included, no other wall's boxes reach, and clear of the view's own
 // controls along its edges (as the points the section clicks are), so a press there is the view's.
@@ -450,22 +421,22 @@ await smWaitChosen(anna, [], 'Esc lets go of them');
 
 // Chosen in 3D, chosen in the plan; Delete in 3D deletes both in one entry, and one undo brings them back.
 await s3Box(s3Window, false);
-await smWaitChosen(anna, ['W-sa', 'W-sb'], 'the window chooses the two walls again');
+await smWaitChosen(anna, [s3P, s3Q], 'the window chooses the two walls again');
 await anna.click(`#browser [data-act="stackview"]:has(span:text-is("Select deck plan"))`);
 await anna.waitForFunction(() => S.screen === 'plan');
-await anna.waitForFunction(() => ['W-sa', 'W-sb'].every((id) => document.querySelector(`#pv-canvas g.element[data-id="${id}"].sel-many`)));
+await anna.waitForFunction((ids) => ids.every((id) => document.querySelector(`#pv-canvas g.element[data-id="${id}"].sel-many`)), [s3P, s3Q]);
 pass('what was chosen in 3D is marked in her plan');
 await anna.click('#browser [data-act="go"][data-a="3d"]');
 await anna.waitForFunction(() => S.screen === '3d');
-await smWaitChosen(anna, ['W-sa', 'W-sb'], 'and is still chosen back in 3D');
+await smWaitChosen(anna, [s3P, s3Q], 'and is still chosen back in 3D');
 await anna.keyboard.press('Delete');
-await anna.waitForFunction(() => ['W-sa', 'W-sb'].every((id) => !window.spare.three.store.has(id) && !window.spare.elements.has(id)));
+await anna.waitForFunction((ids) => ids.every((id) => !window.spare.three.store.has(id) && !window.spare.elements.has(id)), [s3P, s3Q]);
 pass('Delete in the 3D view deletes both walls, from the plan and from the view');
 await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'modify.delete');
 pass('her next undo is the delete of both: one entry of the log');
 await smWaitChosen(anna, [], 'what was deleted is no longer chosen');
 await anna.evaluate(() => ACT.stackundo());
-await anna.waitForFunction(() => ['W-sa', 'W-sb'].every((id) => window.spare.three.store.has(id) && window.spare.elements.has(id)), null, { timeout: 30000 });
+await anna.waitForFunction((ids) => ids.every((id) => window.spare.three.store.has(id) && window.spare.elements.has(id)), [s3P, s3Q], { timeout: 30000 });
 pass('one undo brings both back, in the plan and in the view');
 
 // The wall over the deck: her plan does not draw it, and the palette shows what the server reads of it.
@@ -498,7 +469,7 @@ check(Object.keys((await asAnna('kind/wall')).pieces).includes(smAway), 'one und
 const s3Camera = () => anna.evaluate(() => window.spare.three.camera.position.toArray().map((v) => Math.round(v)).join());
 const s3Still = await s3Camera();
 await s3Box(s3Window, false);
-await smWaitChosen(anna, ['W-sa', 'W-sb'], 'a drag with the left button draws a box');
+await smWaitChosen(anna, [s3P, s3Q], 'a drag with the left button draws a box');
 check((await s3Camera()) === s3Still, 'and leaves the view where it was');
 await s3Click(s3View.empty);
 await smWaitChosen(anna, [], 'a click on nothing lets go');
