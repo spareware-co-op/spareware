@@ -45,12 +45,19 @@ const wtTaken = await anna.evaluate((points) => {
 }, wtPoints);
 check(wtTaken.length === 0, `every place Anna picks on the tool deck is empty and in view (${JSON.stringify(wtTaken)})`);
 const wtWalls = () => anna.evaluate(() => [...window.spare.elements.values()].filter((p) => ['wall.layered', 'wall.arc'].includes(p.el.recipe.op)).map((p) => p.el.id));
+// The walls made since `known`, once there are `count`: a shape's walls come as one edit each, and
+// those that meet are joined, so this waits up to 30 s and says how many came if they did not all.
 const wtNew = async (known, count, what) => {
-  const ids = await until(
-    async () => (await wtWalls()).filter((id) => !known.includes(id)),
-    (fresh) => fresh.length === count,
-    `${what}: ${count} new walls`,
-  );
+  const fresh = () => anna.evaluate((before) => [...window.spare.elements.values()].filter((p) => ['wall.layered', 'wall.arc'].includes(p.el.recipe.op) && !before.includes(p.el.id)).map((p) => p.el.id), known);
+  const came = await anna
+    .waitForFunction(
+      ([before, n]) => [...window.spare.elements.values()].filter((p) => ['wall.layered', 'wall.arc'].includes(p.el.recipe.op) && !before.includes(p.el.id)).length === n,
+      [known, count],
+      { timeout: 30000 },
+    )
+    .then(() => true, () => false);
+  const ids = await fresh();
+  if (!came) throw new Error(`FAILED: ${what}: ${count} new walls (${ids.length} came: ${ids.join(', ')}; the page says ${await anna.evaluate(() => document.querySelector('#pv-side .note.bad, #toast-m')?.textContent ?? 'nothing')})`);
   return anna.evaluate((list) => list.map((id) => {
     const piece = window.spare.elements.get(id);
     return { id, op: piece.el.recipe.op, args: piece.el.recipe.args, props: piece.el.props, bounds: piece.shape?.bounds ?? null };
