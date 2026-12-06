@@ -552,7 +552,7 @@ fn a_sites_record_holds_its_recipe() {
     let record = site_record(&id("s1"), &id("doc"), "Site 1", &one).unwrap();
     assert_eq!(record.kind, "site");
     assert_eq!(record.level, 0);
-    assert_eq!(record.placement, Placement { x: 0, y: 0, z: 0 });
+    assert_eq!(record.placement, Placement::ORIGIN);
     assert!(record.props.is_empty());
     assert_eq!(record.references, []);
     assert!(is_site(&record));
@@ -707,7 +707,7 @@ fn a_tiles_record() {
     assert_eq!(record.kind, "site.tile");
     assert_eq!(record.name, "Site 1");
     assert_eq!(record.level, 0);
-    assert_eq!(record.placement, Placement { x: 0, y: 0, z: 0 });
+    assert_eq!(record.placement, Placement::ORIGIN);
     assert_eq!(
         record.props.get(CATEGORY_KEY),
         Some(&TOPOGRAPHY.0.to_string())

@@ -890,6 +890,35 @@ async fn walls_doors_and_box_walls_move_as_their_own_commands_move_them() {
         ),
         "{refused}"
     );
+    // A share of whole millimetres moves the box wall's placement by just that: 400 mm along x.
+    for (id, x) in [("B-4", 0), ("B-5", 100), ("B-6", 1000)] {
+        stack
+            .edit("element.create", box_wall(id, x, 18_000, "y"))
+            .await
+            .unwrap();
+    }
+    stack
+        .edit(
+            "dimension.create",
+            horizontal("D-B2", "17000", &[line("B-4"), line("B-5"), line("B-6")]),
+        )
+        .await
+        .unwrap();
+    let before = stack.record("B-5").await.placement;
+    stack
+        .edit(
+            "dimension.equalize",
+            json!({ "dimension": "D-B2", "groups": [[0, 1]] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        values(&shown(&stack, "D-B2").await),
+        vec![stored(mm(500)); 2]
+    );
+    let after = stack.record("B-5").await.placement;
+    assert_eq!(after.x(), before.x().map(|x| x + 400 * 6400));
+    assert_eq!((after.y(), after.z()), (before.y(), before.z()));
 }
 
 #[tokio::test]
