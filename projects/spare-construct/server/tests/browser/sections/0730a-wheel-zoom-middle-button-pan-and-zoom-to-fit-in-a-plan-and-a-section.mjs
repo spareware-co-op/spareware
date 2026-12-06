@@ -687,6 +687,24 @@ check(
 await nvFrame(anna);
 const nvWallTo = await nvOnPlan(anna, 5500, 2500);
 await anna.mouse.click(nvWallTo.x, nvWallTo.y);
+// What the wall tool holds once the click is heard: the wall is sent, or why not.
+let nvEnded = null;
+for (let tries = 0; tries < 40; tries += 1) {
+  nvEnded = await anna.evaluate(([x, y]) => {
+    const under = document.elementFromPoint(x, y);
+    return {
+      pend: S.pend,
+      points: window.spare.wallTool?.points ?? null,
+      tool: S.tool,
+      pending: window.spare.pending.length,
+      problem: document.querySelector('[data-problem="wall-draw"]')?.textContent ?? '',
+      under: under ? `${under.localName}#${under.id}.${String(under.className?.baseVal ?? under.className)}` : null,
+    };
+  }, [nvWallTo.x, nvWallTo.y]);
+  if (!nvEnded.pend && nvEnded.pending === 0) break;
+  await anna.waitForTimeout(250);
+}
+check(!nvEnded.pend && nvEnded.problem === '', `the click after the pan ends the wall, and the server takes it (${JSON.stringify(nvEnded)})`);
 const nvWallId = await until(
   () => anna.evaluate((before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && window.spare.elements.get(id).el.kind === 'wall') ?? null, nvWallsBefore),
   (id) => id !== null,
