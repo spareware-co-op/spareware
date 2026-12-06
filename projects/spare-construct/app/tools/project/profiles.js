@@ -346,17 +346,31 @@ register.logs({
     if (entry.claims.some((change) => m.data.profiles.some((profile) => profile.id === change.piece))) renderManage();
   },
 });
+/**
+ * The Manage tab's Profiles panel, found by its ID and made by whichever tool asks for it first:
+ * the Profiles button stands first in it, and a tool that works on what is made of profiles (the
+ * Mullions dialog) puts its own button after, whatever order the tools register their ribbons in.
+ * None where the ribbon has no Manage tab.
+ */
+function profilesPanel(config) {
+  const manageTab = config.tabs.find((t) => t.id === 'man');
+  if (!manageTab) return null;
+  let panel = manageTab.panels.find((p) => p.id === 'profiles');
+  if (!panel) {
+    panel = { id: 'profiles', label: 'Profiles', items: [] };
+    manageTab.panels.push(panel);
+  }
+  return panel;
+}
+
 register.ribbons({
   id: 'profiles',
   order: 87,
   ribbon: (config) => {
-    config.tabs.find((t) => t.id === 'man')?.panels.push({
-      label: 'Profiles',
-      items: [
-        { label: 'Profiles', icon: 'props', act: 'stackprofiles', tip: 'The profiles of this model: the cross-sections its mullions and other swept members are made from, each a kind set by its sizes.', disabled: !C.model },
-      ],
-    });
+    profilesPanel(config)?.items.unshift(
+      { label: 'Profiles', icon: 'props', act: 'stackprofiles', tip: 'The profiles of this model: the cross-sections its mullions and other swept members are made from, each a kind set by its sizes.', disabled: !C.model },
+    );
   },
 });
 
-export { listed, sizeEditors };
+export { drawing, listed, profilesPanel, sizeEditors };

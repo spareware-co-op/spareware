@@ -6,7 +6,7 @@
 use crate::error::CurtainError;
 use crate::grid::{Justify, Layout};
 use crate::length;
-use crate::spec::{Crossing, CurtainSpec, DoorPanel, Infill, Mullions, Panel, Profile};
+use crate::spec::{Crossing, CurtainSpec, DoorPanel, Infill, Mullions, Panel, Profile, Slot};
 use construct_materials::MaterialId;
 use construct_params::Value;
 use kit_core::Id;
@@ -29,6 +29,13 @@ pub const TURNED_VERSION: u32 = 2;
 /// mullion may name a profile. A type whose mullions are all rectangles is written as version 1 or
 /// 2, so every type written before is the same bytes.
 pub const PROFILES_VERSION: u32 = 3;
+
+/// The version of the text this crate writes for a type whose two ends' mullions differ, or whose
+/// foot's and head's do (job 14.1d): version 3's fields, with `mullions` naming each of the four
+/// borders on its own in place of the two pairs; its grid may be turned and its mullions made from
+/// profiles. A type whose borders are alike each way is written as version 1, 2 or 3, so every type
+/// written before is the same bytes.
+pub const BORDERS_VERSION: u32 = 4;
 
 /// The text, field for field, in the order it is written.
 #[derive(Serialize, Deserialize)]
@@ -75,9 +82,18 @@ pub(crate) enum StoredPanel {
     },
 }
 
+/// A type's mullions as they are stored: each pair of borders once (versions 1 to 3), or each
+/// border on its own (version 4).
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum StoredMullions {
+    Paired(PairedMullions),
+    Own(OwnMullions),
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct StoredMullions {
+struct PairedMullions {
     #[serde(rename = "interior-vertical")]
     interior_vertical: Option<StoredProfile>,
     #[serde(rename = "interior-horizontal")]
@@ -86,6 +102,23 @@ struct StoredMullions {
     border_vertical: Option<StoredProfile>,
     #[serde(rename = "border-horizontal")]
     border_horizontal: Option<StoredProfile>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnMullions {
+    #[serde(rename = "interior-vertical")]
+    interior_vertical: Option<StoredProfile>,
+    #[serde(rename = "interior-horizontal")]
+    interior_horizontal: Option<StoredProfile>,
+    #[serde(rename = "border-start")]
+    border_start: Option<StoredProfile>,
+    #[serde(rename = "border-end")]
+    border_end: Option<StoredProfile>,
+    #[serde(rename = "border-foot")]
+    border_foot: Option<StoredProfile>,
+    #[serde(rename = "border-head")]
+    border_head: Option<StoredProfile>,
 }
 
 /// A mullion profile as it is stored: a rectangle, or (version 3) made from one of the document's
@@ -204,6 +237,49 @@ fn profile_to_stored(profile: Option<&Profile>) -> Option<StoredProfile> {
     })
 }
 
+/// A type's mullions as they are stored: each pair once where its borders are alike each way.
+fn mullions_to_stored(mullions: &Mullions) -> StoredMullions {
+    let to = |slot| profile_to_stored(mullions.get(slot));
+    if mullions.is_paired() {
+        StoredMullions::Paired(PairedMullions {
+            interior_vertical: to(Slot::InteriorVertical),
+            interior_horizontal: to(Slot::InteriorHorizontal),
+            border_vertical: to(Slot::BorderStart),
+            border_horizontal: to(Slot::BorderFoot),
+        })
+    } else {
+        StoredMullions::Own(OwnMullions {
+            interior_vertical: to(Slot::InteriorVertical),
+            interior_horizontal: to(Slot::InteriorHorizontal),
+            border_start: to(Slot::BorderStart),
+            border_end: to(Slot::BorderEnd),
+            border_foot: to(Slot::BorderFoot),
+            border_head: to(Slot::BorderHead),
+        })
+    }
+}
+
+/// A type's mullions read from their stored form, checked; a pair's one profile at both of its
+/// borders.
+fn mullions_from_stored(stored: &StoredMullions) -> Result<Mullions, CurtainError> {
+    match stored {
+        StoredMullions::Paired(m) => Ok(Mullions::paired(
+            profile_from_stored(m.interior_vertical.as_ref())?,
+            profile_from_stored(m.interior_horizontal.as_ref())?,
+            profile_from_stored(m.border_vertical.as_ref())?,
+            profile_from_stored(m.border_horizontal.as_ref())?,
+        )),
+        StoredMullions::Own(m) => Ok(Mullions {
+            interior_vertical: profile_from_stored(m.interior_vertical.as_ref())?,
+            interior_horizontal: profile_from_stored(m.interior_horizontal.as_ref())?,
+            border_start: profile_from_stored(m.border_start.as_ref())?,
+            border_end: profile_from_stored(m.border_end.as_ref())?,
+            border_foot: profile_from_stored(m.border_foot.as_ref())?,
+            border_head: profile_from_stored(m.border_head.as_ref())?,
+        }),
+    }
+}
+
 fn profile_from_stored(stored: Option<&StoredProfile>) -> Result<Option<Profile>, CurtainError> {
     stored
         .map(|p| match p {
@@ -254,18 +330,12 @@ impl CurtainSpec {
     /// # Errors
     /// [`CurtainError::Malformed`] only if the JSON writer fails, which it does not for this data.
     pub fn to_text(&self) -> Result<String, CurtainError> {
-        let mullions = self.mullions();
         let stored = Stored {
             version: FORMAT_VERSION,
             vertical: layout_to_stored(self.layout(crate::Direction::Vertical)),
             horizontal: layout_to_stored(self.layout(crate::Direction::Horizontal)),
             panel: panel_to_stored(self.panel()),
-            mullions: StoredMullions {
-                interior_vertical: profile_to_stored(mullions.interior_vertical.as_ref()),
-                interior_horizontal: profile_to_stored(mullions.interior_horizontal.as_ref()),
-                border_vertical: profile_to_stored(mullions.border_vertical.as_ref()),
-                border_horizontal: profile_to_stored(mullions.border_horizontal.as_ref()),
-            },
+            mullions: mullions_to_stored(self.mullions()),
             crossing: self.crossing(),
             angle: None,
         };
@@ -286,12 +356,21 @@ impl CurtainSpec {
                 ..stored
             }
         };
+        let stored = if self.mullions().is_paired() {
+            stored
+        } else {
+            Stored {
+                version: BORDERS_VERSION,
+                ..stored
+            }
+        };
         serde_json::to_string(&stored).map_err(|e| CurtainError::Malformed(e.to_string()))
     }
 
     /// Reads the text [`CurtainSpec::to_text`] writes. Anything else is refused, never repaired:
     /// other spacing, field order, a field missing or added, a version this crate does not know,
-    /// or a grid or part the checks refuse.
+    /// borders named on their own in a version before 4 or in pairs in version 4, or a grid or
+    /// part the checks refuse.
     ///
     /// # Errors
     /// [`CurtainError::Malformed`] for text not in its one spelling; any refusal of the checks
@@ -300,15 +379,17 @@ impl CurtainSpec {
         let stored: Stored =
             serde_json::from_str(text).map_err(|e| CurtainError::Malformed(e.to_string()))?;
         let turn = match (stored.version, stored.angle.as_deref()) {
-            (FORMAT_VERSION | PROFILES_VERSION, None) => None,
-            (TURNED_VERSION | PROFILES_VERSION, Some(text)) => match Value::from_stored(text) {
-                Some(Value::Angle(turn)) => Some(turn),
-                _ => {
-                    return Err(CurtainError::Malformed(format!(
-                        "the turn {text:?} is not a stored angle"
-                    )));
+            (FORMAT_VERSION | PROFILES_VERSION | BORDERS_VERSION, None) => None,
+            (TURNED_VERSION | PROFILES_VERSION | BORDERS_VERSION, Some(text)) => {
+                match Value::from_stored(text) {
+                    Some(Value::Angle(turn)) => Some(turn),
+                    _ => {
+                        return Err(CurtainError::Malformed(format!(
+                            "the turn {text:?} is not a stored angle"
+                        )));
+                    }
                 }
-            },
+            }
             (FORMAT_VERSION | TURNED_VERSION, _) => {
                 return Err(CurtainError::Malformed(format!(
                     "version {} holds {} turn",
@@ -326,12 +407,15 @@ impl CurtainSpec {
                 )));
             }
         };
-        let mullions = Mullions {
-            interior_vertical: profile_from_stored(stored.mullions.interior_vertical.as_ref())?,
-            interior_horizontal: profile_from_stored(stored.mullions.interior_horizontal.as_ref())?,
-            border_vertical: profile_from_stored(stored.mullions.border_vertical.as_ref())?,
-            border_horizontal: profile_from_stored(stored.mullions.border_horizontal.as_ref())?,
-        };
+        let own = matches!(stored.mullions, StoredMullions::Own(_));
+        if own != (stored.version == BORDERS_VERSION) {
+            return Err(CurtainError::Malformed(format!(
+                "version {} names a type's borders {}",
+                stored.version,
+                if own { "each on its own" } else { "in pairs" }
+            )));
+        }
+        let mullions = mullions_from_stored(&stored.mullions)?;
         let spec = CurtainSpec::new(
             layout_from_stored(&stored.vertical)?,
             layout_from_stored(&stored.horizontal)?,

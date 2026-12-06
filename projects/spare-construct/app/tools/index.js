@@ -27,6 +27,7 @@ import './architecture/grid.js';
 import './architecture/dimension.js';
 import './annotate/text.js';
 import './architecture/curtain.js';
+import './architecture/curtain-mullions.js';
 import './architecture/door.js';
 import './architecture/family.js';
 import './architecture/component.js';

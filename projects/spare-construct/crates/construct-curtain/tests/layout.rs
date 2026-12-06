@@ -345,3 +345,56 @@ fn the_quantities_are_read_only_parameters() {
         construct_params::Value::Length(mm(38_000)).stored()
     );
 }
+
+/// Each border is its own: a type with a 50 mm mullion at its start, an 80 mm one at its end, a
+/// 60 mm one at its foot and none at its head stands each where it says, and the panels beside
+/// each stop at its face (1450 and 1420 mm wide at the two ends, 940 mm high at the foot and the
+/// whole 1 m at the head).
+#[test]
+fn each_border_takes_its_own_mullion() {
+    let grid = six_by_three(Mullions {
+        border_start: Some(mullion(50, 150)),
+        border_end: Some(mullion(80, 150)),
+        border_foot: Some(mullion(60, 150)),
+        ..Mullions::default()
+    })
+    .grid()
+    .unwrap();
+    let ends = |lines: &[construct_curtain::GridLine]| {
+        let (first, last) = (&lines[0], &lines[lines.len() - 1]);
+        (
+            (first.profile.clone(), first.band),
+            (last.profile.clone(), last.band),
+        )
+    };
+    assert_eq!(
+        ends(&grid.vertical),
+        (
+            (Some(mullion(50, 150)), [mm(0), mm(50)]),
+            (Some(mullion(80, 150)), [mm(5920), mm(6000)])
+        )
+    );
+    assert_eq!(
+        ends(&grid.horizontal),
+        (
+            (Some(mullion(60, 150)), [mm(0), mm(60)]),
+            (None, [mm(3000), mm(3000)])
+        )
+    );
+    let widths: Vec<i64> = sizes(&grid)
+        .iter()
+        .filter(|(at, _)| at[1] == 0)
+        .map(|(_, size)| size[0])
+        .collect();
+    assert_eq!(widths, [1450, 1500, 1500, 1420]);
+    let heights: Vec<i64> = sizes(&grid)
+        .iter()
+        .filter(|(at, _)| at[0] == 0)
+        .map(|(_, size)| size[1])
+        .collect();
+    assert_eq!(heights, [940, 1000, 1000]);
+    let q = quantities(&grid).unwrap();
+    // The two ends' mullions run 3 m each; the foot's four 1.5 m bays less the ends' widths.
+    assert_eq!(q.mullions, 2 * 3 + 4);
+    assert_eq!(q.mullion_length, mm(6000 + 6000 - 50 - 80));
+}

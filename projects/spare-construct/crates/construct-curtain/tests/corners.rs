@@ -74,12 +74,7 @@ fn corner_spec(border: Option<Profile>) -> CurtainSpec {
     spec(
         every(1500),
         Layout::None,
-        Mullions {
-            interior_vertical: Some(mullion(50, 150)),
-            interior_horizontal: None,
-            border_vertical: border,
-            border_horizontal: Some(mullion(50, 150)),
-        },
+        Mullions::paired(Some(mullion(50, 150)), None, border, Some(mullion(50, 150))),
         Crossing::Vertical,
     )
 }
@@ -553,7 +548,7 @@ fn a_corner_not_square_or_of_three_walls_is_refused_by_name() {
     assert_eq!(read, BTreeSet::from(["CW-B".to_owned()]));
 }
 
-/// The owner: a wall whose type has a border-vertical mullion owns the corner even at its start
+/// The owner: a wall whose type has a border mullion at that end owns the corner even at its start
 /// when the other's type has none, the other then handed the member's profile; where neither has
 /// one there is no member, and the overlap of the two walls' glass there is listed in words; where
 /// both start there the lower ID owns.
@@ -597,7 +592,7 @@ fn the_owner_is_the_wall_the_fixed_rule_names() {
         assert_eq!((&corners.start, &corners.end), (&None, &None));
         assert_eq!(corners.refused.len(), 1);
         assert!(corners.refused[0].contains(&format!(
-            "it meets {other} at its {}, and neither has a border-vertical mullion",
+            "it meets {other} at its {}, and neither has a border mullion at that end",
             if other == "CW-C" { "end" } else { "start" }
         )));
     }
@@ -742,12 +737,12 @@ fn a_corner_member_overlapping_the_mullion_beside_it_is_refused() {
     let spec = spec(
         every(1500),
         Layout::None,
-        Mullions {
-            interior_vertical: Some(made_from("tee-60x100")),
-            interior_horizontal: None,
-            border_vertical: Some(made_from("rect-100")),
-            border_horizontal: None,
-        },
+        Mullions::paired(
+            Some(made_from("tee-60x100")),
+            None,
+            Some(made_from("rect-100")),
+            None,
+        ),
         Crossing::Vertical,
     );
     let a = recipe_with([0, 0], [6000, 0], 3000, &spec, &line_at(5940));
@@ -911,8 +906,8 @@ fn walls_with_no_border_meeting_at_an_angle_list_their_overlap() {
         assert_eq!(
             corners.refused,
             vec![format!(
-                "it meets {other} at its {end}, and neither has a border-vertical mullion to \
-                 stand there as a corner member: each runs to its own end, so the two overlap \
+                "it meets {other} at its {end}, and neither has a border mullion at that end \
+                 to stand there as a corner member: each runs to its own end, so the two overlap \
                  there"
             )]
         );
@@ -983,11 +978,13 @@ fn no_room_beside_a_corner_is_refused_naming_the_corner_and_the_line() {
 /// second, on to (6000, 4000), has a 50 mm sill and head and a fin 400 mm deep on a line `line`
 /// mm from the corner.
 fn deep_sill_walls(line: i64) -> Vec<Recipe> {
-    let parts = |sill: i64, interior: i64| Mullions {
-        interior_vertical: Some(mullion(50, interior)),
-        interior_horizontal: None,
-        border_vertical: Some(mullion(150, 150)),
-        border_horizontal: Some(mullion(50, sill)),
+    let parts = |sill: i64, interior: i64| {
+        Mullions::paired(
+            Some(mullion(50, interior)),
+            None,
+            Some(mullion(150, 150)),
+            Some(mullion(50, sill)),
+        )
     };
     let first = spec(
         every(1500),
@@ -1110,4 +1107,58 @@ fn a_corners_overlap_is_derived_and_read_strictly() {
             Err(CurtainError::Malformed(_))
         ));
     }
+}
+
+/// Each end of a wall is its own: a wall whose type has a corner profile at its end alone owns the
+/// corner there, and where another meets it at its start, with no border mullion at that end on
+/// either, there is no member, in words; its start has no border mullion of its own.
+#[test]
+fn each_end_of_a_wall_has_its_own_border() {
+    let end_only = spec(
+        every(1500),
+        Layout::None,
+        Mullions {
+            border_end: Some(made_from("corner-100")),
+            ..Mullions::paired(Some(mullion(50, 150)), None, None, Some(mullion(50, 150)))
+        },
+        Crossing::Vertical,
+    );
+    let without = corner_spec(None);
+    // A runs east; B runs north from A's end; C runs south into A's start.
+    let a = recipe([0, 0], [6000, 0], 3000, &end_only);
+    let b = recipe([6000, 0], [6000, 4000], 3000, &without);
+    let c = recipe([0, 4000], [0, 0], 3000, &without);
+    let walls = cornered(&[("CW-A", &a), ("CW-B", &b), ("CW-C", &c)]);
+    let filled: Vec<Filled> = walls.iter().map(|r| Filled::of(r).unwrap()).collect();
+    let mine = filled[0].curtain.corners();
+    let owned = mine.end.as_ref().unwrap();
+    assert!(owned.owner);
+    assert_eq!(owned.member.profile_id(), Some(&id("corner-100")));
+    assert_eq!(mine.start, None);
+    assert_eq!(
+        mine.refused,
+        vec![
+            "it meets CW-C at its start, and neither has a border mullion at that end to stand \
+             there as a corner member: each runs to its own end, so the two overlap there"
+                .to_owned()
+        ]
+    );
+    assert!(!filled[1].curtain.corners().start.as_ref().unwrap().owner);
+    let grid = filled[0].curtain.grid().unwrap();
+    assert_eq!(grid.vertical[0].profile, None);
+    // The same wall with the corner profile at its start alone: the corner at its end has none.
+    let start_only = spec(
+        every(1500),
+        Layout::None,
+        Mullions {
+            border_start: Some(made_from("corner-100")),
+            ..Mullions::paired(Some(mullion(50, 150)), None, None, Some(mullion(50, 150)))
+        },
+        Crossing::Vertical,
+    );
+    let a = recipe([0, 0], [6000, 0], 3000, &start_only);
+    let walls = cornered(&[("CW-A", &a), ("CW-B", &b)]);
+    let laid = Filled::of(&walls[0]).unwrap();
+    assert_eq!(laid.curtain.corners().end, None);
+    assert_eq!(laid.curtain.corners().refused.len(), 1);
 }

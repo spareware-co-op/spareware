@@ -34,9 +34,13 @@
 //!   face's low end along it and from its eaves up it. Each interior line is drawn where it
 //!   crosses the face.
 //! - **Borders.** A face's borders are its own edges, not the box's. A **verge**, an edge that
-//!   runs straight up the face in plan (square to its eaves), takes the type's vertical border
-//!   mullion; any other edge (an eaves, a ridge, a hip, at whatever angle) the horizontal one,
-//!   whichever way the grid is turned. Each border mullion stands inside the face on its edge, its
+//!   runs straight up the face in plan (square to its eaves), takes the type's border mullion at
+//!   its start where it stands at the face's low end along its eaves (the outline, anticlockwise
+//!   seen from outside, runs down it) and at its end where it stands at the high end (the outline
+//!   runs up it); an edge the outline runs the positive way along (an eaves) takes its foot's,
+//!   and any other edge (a ridge, a hip, at whatever angle) its head's, whichever way the grid is
+//!   turned. A type whose borders are alike each way puts one profile on every verge and one on
+//!   every other edge. Each border mullion stands inside the face on its edge, its
 //!   width square to the edge, and two meet at a corner on its mitre: the line from the face's
 //!   corner to where their inner faces meet. So at a **hip** or a **ridge** (and a valley) each
 //!   face's border mullion stands inside its own face, and the two meet over the fold; one mullion
@@ -69,7 +73,7 @@ use crate::exact::{self, big, frac, nearest, over_root, root, times_root};
 use crate::grid::Direction;
 use crate::layout::{Curtain, Part};
 use crate::length::{self, TOLERANCE, ZERO};
-use crate::spec::{CurtainSpec, Mullions, Panel, PanelKind, Profile};
+use crate::spec::{CurtainSpec, Mullions, Panel, PanelKind, Profile, Slot};
 use construct_materials::MaterialId;
 use construct_params::{Angle, Area, Length, Slope};
 use num_bigint::BigInt;
@@ -681,9 +685,11 @@ fn edge_of(outline: &[[i64; 2]], k: usize) -> [[i64; 2]; 2] {
     [from, to]
 }
 
-/// Whether each edge of a face is a verge: its corners in the model at the same place along the
-/// face's eaves, so that in plan it runs straight up the face.
-fn verges(corners: &[Corner], frame: &FaceFrame) -> Result<Vec<bool>, CurtainError> {
+/// The border each edge of a face takes, as the module header says: a verge (its corners in the
+/// model at the same place along the face's eaves, so that in plan it runs straight up the face)
+/// its start's or its end's, by the way the outline runs up or down it in plan; another edge its
+/// foot's where the outline runs the positive way along the eaves, else its head's.
+fn edge_slots(corners: &[Corner], frame: &FaceFrame) -> Result<Vec<Slot>, CurtainError> {
     let count = corners.len();
     let mut out = Vec::with_capacity(count);
     for k in 0..count {
@@ -700,17 +706,30 @@ fn verges(corners: &[Corner], frame: &FaceFrame) -> Result<Vec<bool>, CurtainErr
                     .and_then(|y| x.checked_add(y))
             })
             .ok_or(CurtainError::OutOfRange)?;
-        out.push(along == 0);
+        let up = i128::from(run[0])
+            .checked_mul(i128::from(frame.up[0]))
+            .and_then(|x| {
+                i128::from(run[1])
+                    .checked_mul(i128::from(frame.up[1]))
+                    .and_then(|y| x.checked_add(y))
+            })
+            .ok_or(CurtainError::OutOfRange)?;
+        out.push(match (along.signum(), up.is_positive()) {
+            (0, true) => Slot::BorderEnd,
+            (0, false) => Slot::BorderStart,
+            (1, _) => Slot::BorderFoot,
+            _ => Slot::BorderHead,
+        });
     }
     Ok(out)
 }
 
-/// Each edge's border profile, as the module header says (`verge` for each edge whether it is
-/// one), and the edge moved inside by its width, square to it, as a whole vector (each coordinate
-/// the nearest step).
+/// Each edge's border profile, as the module header says (`slots`, the border each edge takes),
+/// and the edge moved inside by its width, square to it, as a whole vector (each coordinate the
+/// nearest step).
 fn moved_edges(
     outline: &[[i64; 2]],
-    verge: &[bool],
+    slots: &[Slot],
     mullions: &Mullions,
 ) -> Result<(Vec<Option<Profile>>, Vec<Edge>), CurtainError> {
     let count = outline.len();
@@ -719,11 +738,7 @@ fn moved_edges(
     for k in 0..count {
         let [from, to] = edge_of(outline, k);
         let run = [minus(to[0], from[0])?, minus(to[1], from[1])?];
-        let profile = if verge.get(k).copied().unwrap_or(false) {
-            mullions.border_vertical.clone()
-        } else {
-            mullions.border_horizontal.clone()
-        };
+        let profile = slots.get(k).and_then(|slot| mullions.get(*slot)).cloned();
         let width = big(profile.as_ref().map_or(ZERO, Profile::width).steps());
         #[allow(
             clippy::arithmetic_side_effects,
@@ -866,18 +881,19 @@ pub fn lay(face: &Face, spec: &CurtainSpec) -> Result<FaceGrid, CurtainError> {
     ];
     let size = [minus(high[0], low[0])?, minus(high[1], low[1])?].map(Length::from_steps);
     let mullions = spec.mullions().clone();
-    let inner = Mullions {
-        border_vertical: None,
-        border_horizontal: None,
-        ..mullions.clone()
-    };
+    let inner = Mullions::paired(
+        mullions.interior_vertical.clone(),
+        mullions.interior_horizontal.clone(),
+        None,
+        None,
+    );
     let boxed = spec
         .clone()
         .with_turn(Angle::from_units(0))?
         .with_mullions(inner);
     let grid = Curtain::new(size[0], size[1], boxed, Edits::new())?.grid()?;
     // The border mullions: each edge's profile, its width moved inside square to it.
-    let (borders, moved) = moved_edges(&outline, &verges(&corners, &face.frame)?, &mullions)?;
+    let (borders, moved) = moved_edges(&outline, &edge_slots(&corners, &face.frame)?, &mullions)?;
     let (inner_corners, inside) = inside_of(&face.name, &outline, &moved)?;
     // Panels: each cell cut to the inside.
     let mut panels = Vec::with_capacity(grid.panels.len());
@@ -1432,7 +1448,12 @@ mod tests {
         assert_eq!(meeting(a, [[0, 20], [100, 20]]), Ok(None));
         let (borders, moved) = moved_edges(
             &[[0, 0], [100, 0], [100, 50], [0, 50]],
-            &[false, true, false, true],
+            &[
+                Slot::BorderFoot,
+                Slot::BorderEnd,
+                Slot::BorderHead,
+                Slot::BorderStart,
+            ],
             &Mullions::default(),
         )
         .unwrap();
