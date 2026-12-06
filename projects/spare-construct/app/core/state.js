@@ -176,6 +176,6 @@ function readInBackground(path, mark, key, keep) {
 }
 
 export {
-  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, WORKS, api, fileUrl, inThisPlan, initials, levelIdOf, levelOf, modelUrl,
+  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, api, fileUrl, inThisPlan, initials, levelIdOf, levelOf, modelUrl,
   named, ofOpen, openKey, planName, post, readInBackground, say, spent,
 };
