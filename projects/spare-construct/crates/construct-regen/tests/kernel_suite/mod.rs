@@ -5998,3 +5998,123 @@ pub fn sloped_glazing_on_a_hip_is_its_four_faces<E: Engine + Send + 'static>(mak
         "the same recipe, the same bytes"
     );
 }
+
+/// A beam's filled recipe (construct-beams' `finish`), as the regenerator writes it: its line from
+/// `start` to `end` in millimetres (z above its base), its type's `section` as the type holds it,
+/// of concrete, having met nothing.
+pub fn beam_of(start: [i64; 3], end: [i64; 3], section: &Value) -> Recipe {
+    let at = |p: [i64; 3]| json!(p.map(|c| c * 6400));
+    recipe(
+        "beam",
+        json!({
+            "line": [at(start), at(end)],
+            "section": section,
+            "material": "concrete-regular",
+            "grids": [],
+            "meets": [],
+        }),
+    )
+}
+
+/// A beam type's solid rectangle `width` by `depth` millimetres, as the type holds it.
+pub fn beam_rectangle(width: i64, depth: i64) -> Value {
+    json!({ "shape": "rectangle", "width": q0(width * 6400), "depth": q0(depth * 6400) })
+}
+
+/// A beam is its section stood at its line's start, square to it in plan and plumb, its top on the
+/// line, swept along the line: one closed solid. Level along x, 300 by 600 mm by 6 m is
+/// 1,080,000,000 mm3 from (0, -150, -600) to (6000, 150, 0) mm, its outline its footprint (its
+/// right side first), its faces `base`, `top` and a side per edge of the section, the body what
+/// the engine was asked (the section's corners in the plane x = 0 and the run along x). Rising
+/// 4 m over 3 m in plan, the section stands plumb 1000 mm deep (600 mm square to the line times
+/// 5/3), lofted along the run rather than extruded, and the solid holds 300 by 600 mm by 5 m,
+/// 900,000,000 mm3, from z = -1000 to 4000 mm. A
+/// hollow box of 200 by 400 mm with 10 mm walls, from the document's profiles, is its outline
+/// less its hollow: 11,600 mm2 by 6 m, 69,600,000 mm3, with a side per edge of the hollow too.
+/// Each as the stand-in bounds and outlines it, its faces in the stand-in's roles.
+pub fn a_beam_is_its_section_swept<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let level = beam_of([0, 0, 0], [6000, 0, 0], &beam_rectangle(300, 600));
+    let b = built(&k, &level);
+    assert_eq!(b.bounds.min, [0, -150, -600]);
+    assert_eq!(b.bounds.max, [6000, 150, 0]);
+    assert_eq!(
+        b.displays[0].outline,
+        [[0, -150], [6000, -150], [6000, 150], [0, 150]]
+    );
+    assert_eq!(signed_six_volume(&b.displays[0].mesh), 6 * 300 * 600 * 6000);
+    assert_eq!(b.displays.len(), 2);
+    assert_eq!(b.displays[1].mesh, b.displays[0].mesh);
+    assert_eq!(b.displays[0].deviation, 0);
+    assert_eq!(b.displays[0].parts.len(), 1);
+    assert_eq!(b.displays[0].parts[0].material, "concrete-regular");
+    assert_eq!(b.displays[0].parts[0].function, "structure");
+    assert_eq!(b.displays[0].parts[0].outline, b.displays[0].outline);
+    let names = by_role(&b);
+    assert_eq!(
+        names.keys().cloned().collect::<Vec<_>>(),
+        ["base", "side.0", "side.1", "side.2", "side.3", "top"]
+    );
+    assert_eq!(construct_regen::kernel::names(&level).unwrap(), b.names);
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    assert_eq!(body["by"], json!([6000 * 6400, 0, 0]));
+    let asked: BTreeSet<[i64; 3]> = serde_json::from_value(body["extrude"].clone()).unwrap();
+    let corner = |y: i64, z: i64| [0, y * 6400, z * 6400];
+    assert_eq!(
+        asked,
+        BTreeSet::from([
+            corner(-150, 0),
+            corner(150, 0),
+            corner(-150, -600),
+            corner(150, -600)
+        ])
+    );
+    assert!(body.get("holes").is_none(), "{body}");
+    assert!(body.get("lofted").is_none(), "{body}");
+    let stand_in = construct_regen::geometry().build(&level).unwrap();
+    assert_eq!(stand_in.bounds, b.bounds);
+    assert_eq!(stand_in.displays[0].outline, b.displays[0].outline);
+    let roles = |names: &[construct_model::geometry::FaceName]| -> BTreeSet<String> {
+        names.iter().map(|n| n.role.clone()).collect()
+    };
+    assert_eq!(roles(&stand_in.names), roles(&b.names));
+
+    let sloped = beam_of([0, 0, 0], [3000, 0, 4000], &beam_rectangle(300, 600));
+    let b = built(&k, &sloped);
+    assert_eq!(b.bounds.min, [0, -150, -1000]);
+    assert_eq!(b.bounds.max, [3000, 150, 4000]);
+    assert_eq!(signed_six_volume(&b.displays[0].mesh), 6 * 300 * 600 * 5000);
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    assert_eq!(body["lofted"], json!(true));
+    assert_eq!(body["by"], json!([3000 * 6400, 0, 4000 * 6400]));
+    assert_eq!(
+        construct_regen::geometry().build(&sloped).unwrap().bounds,
+        b.bounds
+    );
+
+    let hollow = profile_text(&format!(
+        r#"{{"shape":"box","width":"{}","depth":"{}","wall":"{}"}}"#,
+        q0(200 * 6400),
+        q0(400 * 6400),
+        q0(10 * 6400)
+    ));
+    let mut boxed = beam_of(
+        [0, 0, 0],
+        [6000, 0, 0],
+        &json!({ "shape": "profile", "profile": "box-200" }),
+    );
+    boxed
+        .args
+        .insert("profiles".to_owned(), json!({ "box-200": hollow }));
+    let b = built(&k, &boxed);
+    assert_eq!(b.bounds.min, [0, -100, -400]);
+    assert_eq!(b.bounds.max, [6000, 100, 0]);
+    assert_eq!(signed_six_volume(&b.displays[0].mesh), 6 * 11_600 * 6000);
+    assert_eq!(by_role(&b).len(), 2 + 4 + 4);
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    assert_eq!(body["holes"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        construct_regen::geometry().build(&boxed).unwrap().bounds,
+        b.bounds
+    );
+}

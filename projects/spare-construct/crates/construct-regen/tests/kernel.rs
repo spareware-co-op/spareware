@@ -1307,6 +1307,256 @@ fn a_door_panel_is_its_familys_solids() {
     kernel_suite::a_door_panel_is_its_familys_solids(|| Pieces);
 }
 
+#[test]
+fn a_beam_is_its_section_swept() {
+    kernel_suite::a_beam_is_its_section_swept(|| Pieces);
+}
+
+/// The lofts a [`Lofting`] engine was asked for: each the corners of its two sections.
+type LoftsAsked = Arc<Mutex<Vec<[Vec<[i64; 3]>; 2]>>>;
+
+/// A test engine that answers as [`Pieces`] does, records every loft it is asked for (the corners
+/// of its two sections, in the engine's steps) and counts its subtractions, answering each with
+/// the target unchanged: it judges what a builder asks, not the shape a cut gives.
+#[derive(Clone, Default)]
+struct Lofting {
+    lofts: LoftsAsked,
+    cuts: Arc<Mutex<usize>>,
+}
+
+impl Engine for Lofting {
+    type Solid = Signed;
+
+    fn edition(&self) -> Edition {
+        Pieces.edition()
+    }
+
+    fn extrude(&mut self, profile: &Profile, by: [i64; 3]) -> Result<Signed, EngineError> {
+        Pieces.extrude(profile, by)
+    }
+
+    fn subtract(&mut self, target: &Signed, _: &Signed) -> Result<Signed, EngineError> {
+        *self.cuts.lock().unwrap() += 1;
+        Ok(target.clone())
+    }
+
+    fn subtract_pieces(
+        &mut self,
+        target: &Signed,
+        tool: &Signed,
+    ) -> Result<Vec<Signed>, EngineError> {
+        Ok(vec![self.subtract(target, tool)?])
+    }
+
+    fn loft(&mut self, sections: &[Section]) -> Result<Signed, EngineError> {
+        let corners = |s: &Section| -> Vec<[i64; 3]> {
+            s.corners
+                .iter()
+                .map(|p| [p.x.get(), p.y.get(), p.z.get()])
+                .collect()
+        };
+        if let [a, b] = sections {
+            self.lofts.lock().unwrap().push([corners(a), corners(b)]);
+        }
+        Pieces.loft(sections)
+    }
+
+    fn unite(&mut self, a: &Signed, b: &Signed) -> Result<Signed, EngineError> {
+        Pieces.unite(a, b)
+    }
+
+    fn volume(&mut self, s: &Signed) -> Result<Volume, EngineError> {
+        Pieces.volume(s)
+    }
+
+    fn mesh(&mut self, s: &Signed) -> Result<DisplayMesh, EngineError> {
+        Pieces.mesh(s)
+    }
+
+    fn section(&mut self, s: &Signed, plane: &GridPlane) -> Result<Cut, EngineError> {
+        Pieces.section(s, plane)
+    }
+}
+
+/// A beam of a hollow box (200 by 400 mm, 8 mm walls) on the engine (job 18.1): rising 3 m over
+/// 4 m in plan it is its section lofted along the run, less its hole lofted from a whole run before
+/// the start to a whole run past the end, one subtraction; the hole stands plumb at the start
+/// 92 mm either side of the line, from 10 to 490 mm below it (8 and 392 mm times 5/4). Level, it
+/// is extruded, with no loft and no subtraction.
+#[test]
+fn a_rising_beam_is_lofted_less_its_hole_lofted_past_both_ends() {
+    use construct_model::geometry::Geometry;
+    let hollow = kernel_suite::profile_text(&format!(
+        r#"{{"shape":"box","width":"{}","depth":"{}","wall":"{}"}}"#,
+        kernel_suite::q0(200 * 6400),
+        kernel_suite::q0(400 * 6400),
+        kernel_suite::q0(8 * 6400)
+    ));
+    let beam = |end: [i64; 3]| {
+        let mut beam = kernel_suite::beam_of(
+            [0, 0, 0],
+            end,
+            &serde_json::json!({ "shape": "profile", "profile": "box-200" }),
+        );
+        beam.args.insert(
+            "profiles".to_owned(),
+            serde_json::json!({ "box-200": hollow.clone() }),
+        );
+        beam
+    };
+    let engine = Lofting::default();
+    let (lofts, cuts) = (engine.lofts.clone(), engine.cuts.clone());
+    let k = construct_regen::kernel::Kernel::new(engine).unwrap();
+    k.build(&beam([4000, 0, 0])).unwrap();
+    assert!(lofts.lock().unwrap().is_empty());
+    assert_eq!(*cuts.lock().unwrap(), 0);
+    k.build(&beam([4000, 0, 3000])).unwrap();
+    let asked = lofts.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2, "the section and its hole");
+    assert_eq!(*cuts.lock().unwrap(), 1);
+    let mm = 6400;
+    let run = [4000 * mm, 0, 3000 * mm];
+    let moved = |ring: &[[i64; 3]], k: i64| -> Vec<[i64; 3]> {
+        ring.iter()
+            .map(|p| [p[0] + k * run[0], p[1] + k * run[1], p[2] + k * run[2]])
+            .collect()
+    };
+    let sorted = |mut ring: Vec<[i64; 3]>| {
+        ring.sort_unstable();
+        ring
+    };
+    let [outer, outer_end] = &asked[0];
+    assert_eq!(*outer_end, moved(outer, 1));
+    assert_eq!(
+        sorted(outer.clone()),
+        sorted(vec![
+            [0, -100 * mm, 0],
+            [0, 100 * mm, 0],
+            [0, -100 * mm, -500 * mm],
+            [0, 100 * mm, -500 * mm],
+        ])
+    );
+    let [before, after] = &asked[1];
+    let hole = vec![
+        [0, -92 * mm, -10 * mm],
+        [0, 92 * mm, -10 * mm],
+        [0, -92 * mm, -490 * mm],
+        [0, 92 * mm, -490 * mm],
+    ];
+    assert_eq!(sorted(before.clone()), sorted(moved(&hole, -1)));
+    assert_eq!(*after, moved(before, 3));
+}
+
+/// A beam is one solid for a drawing to cut (job 18.1): of its material and the function
+/// `structure`, its six faces named as its build names them, its base on the plane x = 0 facing
+/// back along its run and its top on x = 6000 mm facing along it.
+#[test]
+fn a_beam_is_one_solid_with_its_faces_named() {
+    let k = construct_regen::kernel::Kernel::new(Pieces).unwrap();
+    let beam = kernel_suite::beam_of(
+        [0, 0, 0],
+        [6000, 0, 0],
+        &kernel_suite::beam_rectangle(300, 600),
+    );
+    let layers = k.layers(&beam).unwrap();
+    assert_eq!(layers.len(), 1);
+    let layer = &layers[0];
+    assert_eq!(layer.function, "structure");
+    assert_eq!(layer.material.as_deref(), Some("concrete-regular"));
+    let mut names: Vec<_> = layer.solid.faces.iter().map(|f| f.name.clone()).collect();
+    names.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(names, construct_regen::kernel::names(&beam).unwrap());
+    let plane = |role: &str| {
+        let face = layer.solid.faces.iter().find(|f| f.name.role == role);
+        let plane = &face.unwrap().plane;
+        (plane.normal, plane.offset)
+    };
+    assert_eq!(plane("base"), ([-1, 0, 0], 0));
+    assert_eq!(plane("top"), ([1, 0, 0], 6000 * 6400));
+}
+
+/// Both builders read a beam only from a beam's recipe of the version they know (job 18.1): one of
+/// another version, or another operation's of the same version, is `NotABeam`. A beam whose farthest
+/// corner is on the kernel's last grid step (2^40 - 1 steps from the origin) is read; one a step
+/// past it, on either side of the origin, is `TooBig`.
+#[test]
+fn a_beam_is_read_only_from_its_own_recipe_and_within_the_kernels_grid() {
+    use construct_regen::beam_plan::BeamPlan;
+    let code = |recipe: &construct_model::geometry::Recipe| {
+        BeamPlan::of(recipe).map(|_| ()).unwrap_err().code
+    };
+    let six_metres = || {
+        kernel_suite::beam_of(
+            [0, 0, 0],
+            [6000, 0, 0],
+            &kernel_suite::beam_rectangle(300, 600),
+        )
+    };
+    assert!(BeamPlan::of(&six_metres()).is_ok());
+    let mut later = six_metres();
+    later.op_version = 2;
+    assert_eq!(code(&later), "NotABeam");
+    let mut other = six_metres();
+    other.op = "column".to_owned();
+    assert_eq!(code(&other), "NotABeam");
+
+    let last: i64 = (1 << 40) - 1;
+    let run = 6000 * 6400;
+    let along = |x0: i64| {
+        let mut beam = six_metres();
+        beam.args.insert(
+            "line".to_owned(),
+            serde_json::json!([[x0, 0, 0], [x0 + run, 0, 0]]),
+        );
+        beam
+    };
+    let (lo, hi) = BeamPlan::of(&along(last - run)).unwrap().extent();
+    assert_eq!((lo[0], hi[0]), (last - run, last));
+    assert_eq!(code(&along(last - run + 1)), "TooBig");
+    let (lo, _) = BeamPlan::of(&along(-last)).unwrap().extent();
+    assert_eq!(lo[0], -last);
+    assert_eq!(code(&along(-last - 1)), "TooBig");
+}
+
+/// Nothing is hosted on a beam (job 18.1): built with a door on it, it is refused as `NotAHost`.
+#[test]
+fn a_beam_hosts_nothing() {
+    let k = construct_regen::kernel::Kernel::new(Pieces).unwrap();
+    let beam = kernel_suite::beam_of(
+        [0, 0, 0],
+        [6000, 0, 0],
+        &kernel_suite::beam_rectangle(300, 600),
+    );
+    assert!(k.build_hosting(&beam, &[]).is_ok());
+    let door = kernel_suite::door();
+    let on = [construct_regen::kernel::Hosted {
+        key: "D-1",
+        recipe: &door,
+        at: k.units().point([1000, 0, 0]).unwrap(),
+    }];
+    assert_eq!(k.build_hosting(&beam, &on).unwrap_err().code, "NotAHost");
+}
+
+/// The stand-in says a beam was rounded only when it was (job 18.1): along x, 300 by 600 mm in
+/// whole millimetres, its deviation is 0; at 45 degrees in plan its corners stand 106.07 mm either
+/// side of the line along each axis, each the nearest millimetre, and its deviation is 1 mm.
+#[test]
+fn the_stand_in_says_a_beam_was_rounded_only_when_it_was() {
+    let section = kernel_suite::beam_rectangle(300, 600);
+    let deviation = |end: [i64; 3]| {
+        let built = construct_regen::geometry()
+            .build(&kernel_suite::beam_of([0, 0, 0], end, &section))
+            .unwrap();
+        built
+            .displays
+            .iter()
+            .map(|d| d.deviation)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(deviation([6000, 0, 0]), [0, 0]);
+    assert_eq!(deviation([3000, 3000, 0]), [1, 1]);
+}
+
 /// What one built shape is, for a pin: its body's content id, its bounds, its names and every
 /// display.
 fn shape_of(built: &construct_model::geometry::Built) -> serde_json::Value {

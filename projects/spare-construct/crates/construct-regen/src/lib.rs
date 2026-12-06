@@ -37,6 +37,12 @@
 //!   and material in grid steps (job 14.7). The kernel builds one solid, the stand-in one box.
 //! - [`columns`]: how a column's recipe reads its section from its type and its position from the
 //!   grid lines it stands on (construct-columns), filled with the levels' height before it is built.
+//! - [`beam_plan`]: a beam (`beam`, job 18.1) as both builders read it: its filled recipe's line,
+//!   its section stood at the line's start and the run it is swept along (construct-beams). The
+//!   kernel builds one swept solid, the stand-in its convex pieces swept.
+//! - [`beams`]: how a beam's recipe reads its section from its type and its ends from the grid
+//!   lines they stand on, its ends cut back where they meet the columns and beams of the
+//!   document's plan (construct-beams), before it is built.
 //!
 //! - [`room_plan`]: a room (`room`) as both builders read it: its filled recipe's loops and
 //!   height in grid steps (job 5.4). The kernel builds its volume as one solid, the stand-in one
@@ -123,6 +129,9 @@
 //! as the builder of an edition names them, without building it.
 
 pub mod arc;
+pub mod beam_plan;
+#[cfg(feature = "server")]
+pub mod beams;
 #[cfg(feature = "server")]
 pub mod catalog;
 pub mod column_plan;

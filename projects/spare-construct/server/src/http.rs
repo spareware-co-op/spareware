@@ -189,6 +189,7 @@ fn type_routes() -> Router<Shared> {
             "/api/projects/{project}/models/{model}/columns",
             get(columns),
         )
+        .route("/api/projects/{project}/models/{model}/beams", get(beams))
         .route(
             "/api/projects/{project}/models/{model}/curtain-types",
             get(curtain_types),
@@ -1106,6 +1107,18 @@ async fn floor_types(
     Ok(Json(
         app.service
             .floor_types(&person, &id(&project)?, &id(&model)?)
+            .await?,
+    ))
+}
+
+async fn beams(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .beams(&person, &id(&project)?, &id(&model)?)
             .await?,
     ))
 }

@@ -881,8 +881,9 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     /// check against and the regenerator builds from (`construct_regen::parameters`). A floor's
     /// area, volume and mass are those after the openings and shafts that cut it
     /// ([`cloud::openings::floor_cuts`]); a stair's quantities are its layout's as its levels
-    /// stand ([`construct_regen::stairs::read_only_at`]), and a railing's as its path or its stair
-    /// lays it out ([`construct_regen::railings::read_only_at`]).
+    /// stand ([`construct_regen::stairs::read_only_at`]), a railing's as its path or its stair
+    /// lays it out ([`construct_regen::railings::read_only_at`]), and a beam's as its line is cut
+    /// back ([`construct_regen::beams::view_rows_at`]).
     ///
     /// # Errors
     ///
@@ -890,7 +891,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     /// element; [`Refusal::Bad`] when its stored values cannot be read, saying why.
     #[allow(
         clippy::too_many_lines,
-        reason = "each kind's read-only rows one after another: walls, curtain walls, rooms, areas, columns, stairs, railings"
+        reason = "each kind's read-only rows one after another: walls, curtain walls, rooms, areas, columns, beams, stairs, railings"
     )]
     pub async fn parameters(
         &self,
@@ -1002,6 +1003,19 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                 model,
                 &record,
                 ty.as_ref(),
+                &context.units,
+                records::At::Now,
+            )
+            .await?,
+        );
+        // A beam's cut length, section area, volume and mass, from its line cut back among the
+        // columns and beams it meets (job 18.1).
+        view.parameters.extend(
+            construct_regen::beams::view_rows_at(
+                &mut snapshot,
+                project,
+                model,
+                &record,
                 &context.units,
                 records::At::Now,
             )
@@ -1218,6 +1232,29 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             .await?;
         let mut snapshot = self.kv.snapshot().await?;
         cloud::floors::read_floor_types(&mut snapshot, project, model)
+            .await?
+            .map_err(Refusal::Bad)
+    }
+
+    /// A model's beam types and beams, for the page's beam tool and the read-only view: each type
+    /// with its section and material, each beam with its ends, its level, offset and rise, whether
+    /// it built and what it reads back, the grid's crossings and the model's profiles
+    /// ([`cloud::beams::read_beams`]); where it has no type, the page sends `beam.defaults`.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when this person may not read the model or the store fails;
+    /// [`Refusal::Bad`] when a type or the parameter table cannot be read, saying why.
+    pub async fn beams(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+    ) -> Result<cloud::beams::BeamsView, Refusal> {
+        self.require(person, "model.read", Target::Model(project, model))
+            .await?;
+        let mut snapshot = self.kv.snapshot().await?;
+        cloud::beams::read_beams(&mut snapshot, project, model)
             .await?
             .map_err(Refusal::Bad)
     }
@@ -1453,8 +1490,9 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                 Err(failed) => FilledView::of(head, Err(failed), None, None, None),
             });
         }
-        // A column's ring is worked out from its section and the grid lines it stands on, as the
-        // regenerator works it out, so the page builds what the server builds.
+        // A column's ring is worked out from its section and the grid lines it stands on, and a
+        // beam's line from its ends, cut back where they meet columns and beams (job 18.1), as the
+        // regenerator works them out, so the page builds what the server builds.
         let filled =
             match construct_regen::joins::recipe_at(&mut snapshot, project, model, &record, at)
                 .await?
@@ -1465,6 +1503,20 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                 }
                 Err(failed) => Err(failed),
             };
+        let filled = match filled {
+            Ok(recipe) => {
+                construct_regen::beams::finished_at(
+                    &mut snapshot,
+                    project,
+                    model,
+                    &record,
+                    recipe,
+                    at,
+                )
+                .await?
+            }
+            Err(failed) => Err(failed),
+        };
         Ok(match filled {
             Ok(recipe) => {
                 let cut_by = if construct_regen::floor_plan::is_floor(&record.recipe) {

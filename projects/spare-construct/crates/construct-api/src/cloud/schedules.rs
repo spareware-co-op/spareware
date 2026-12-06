@@ -54,7 +54,9 @@ use construct_model::element::Element;
 use construct_model::geometry::Recipe;
 use construct_params::{Kind, Length, Units, Value};
 use construct_phases::ElementStaging;
-use construct_regen::parameters::{self as records, Context};
+use construct_regen::parameters::{self as records, At, Context, ParameterView};
+use construct_regen::pass_plan::Plan;
+use construct_rooms::Bounds;
 use construct_schedules::{
     Basis, Calculated, Comparison, Field, Filter, Item, PLACEMENT_KIND, Placements, Quantity,
     Reading, SCHEDULE_KIND, Schedule, SchedulePlacement, Schedules, Sort, Subject, Table,
@@ -678,12 +680,43 @@ pub fn listable(world: &World) -> Vec<ListableView> {
         .collect()
 }
 
+/// The read-only rows worked out of `record` besides its parameters' own, as the document stands
+/// now: a wall's length, area and volume, and a beam's cut length, section area, volume and mass
+/// among `beams`, the document's plan (read once for every beam; none when it has no beam).
+async fn worked_rows<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    record: &Element,
+    units: &Units,
+    beams: Option<&Plan>,
+) -> Result<Vec<ParameterView>, StoreError> {
+    let mut rows =
+        construct_regen::wall_measure::read_only_view(reader, project, document, record, units)
+            .await?;
+    if let Some(plan) = beams {
+        rows.extend(
+            construct_regen::beams::view_rows_among(
+                reader,
+                project,
+                document,
+                record,
+                units,
+                plan,
+                At::Now,
+            )
+            .await?,
+        );
+    }
+    Ok(rows)
+}
+
 /// The facts a schedule reads of every element with a category: its name, its type's name, its
 /// parameter values and the read-only quantities the product works out of it (a floor's and a
 /// roof's from their types and outlines, a wall's from its line, layers, openings and joints, a
-/// room's from its loop), each exact and shown in the
-/// document's units. Worked out from the records as they are, so the same call after an edit
-/// gives the new facts.
+/// room's from its loop, a beam's from its line cut back among the document's columns and beams,
+/// whose plan is read once), each exact and shown in the document's units. Worked out from the
+/// records as they are, so the same call after an edit gives the new facts.
 ///
 /// An element whose stored values cannot be read gives a subject with only its name and type: a
 /// schedule is not stopped by one bad record.
@@ -699,6 +732,11 @@ pub async fn subjects<R: Reader>(
     let context = &world.context;
     let mut types: BTreeMap<Id, Option<ElementType>> = BTreeMap::new();
     let mut found = Vec::new();
+    let beams = if world.records.iter().any(construct_beams::is_beam) {
+        Some(Plan::read(reader, project, document, At::Now, Bounds::NONE).await?)
+    } else {
+        None
+    };
     for record in world.records.iter().filter(|r| records::has_shape(r)) {
         // A line bounds rooms or areas and is no row of their schedules.
         if construct_rooms::is_room_line(record) || construct_rooms::is_area_line(record) {
@@ -724,20 +762,20 @@ pub async fn subjects<R: Reader>(
             Vec::new()
         };
         let mut readings = BTreeMap::new();
-        // A wall's length, area and volume, worked out of the document as it stands now.
-        let wall_rows = construct_regen::wall_measure::read_only_view(
+        let worked = worked_rows(
             reader,
             project,
             document,
             record,
             &context.units,
+            beams.as_ref(),
         )
         .await?;
         let rows = context
             .view_cut(record, ty.as_ref(), &cuts)
             .map(|view| view.parameters)
             .unwrap_or_default();
-        for row in rows.into_iter().chain(wall_rows) {
+        for row in rows.into_iter().chain(worked) {
             let Some(value) = row.value.as_deref().and_then(Value::from_stored) else {
                 continue;
             };

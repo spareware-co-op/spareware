@@ -8,7 +8,7 @@
 //! here, so a new kind cannot be drawn without it.
 
 use crate::{
-    AREAS, CEILINGS, COLUMNS, CURTAIN_WALLS, CategoryError, CategoryId, DETAIL_COMPONENTS,
+    AREAS, BEAMS, CEILINGS, COLUMNS, CURTAIN_WALLS, CategoryError, CategoryId, DETAIL_COMPONENTS,
     DETAIL_LINES, DIMENSIONS, DOORS, FILLED_REGIONS, FLOORS, GENERIC_MODELS, GRIDS, LEVELS,
     MASKING_REGIONS, OPENINGS, RAILINGS, REFERENCE_PLANES, ROOFS, ROOMS, SCHEDULES, SHEETS,
     SPOT_DIMENSIONS, STAIRS, TEXT_NOTES, VIEWPORTS, VIEWS, WALLS,
@@ -23,6 +23,8 @@ const KINDS: &[(&str, CategoryId)] = &[
     ("area", AREAS),
     ("area.line", AREAS),
     ("area.scheme", AREAS),
+    // A structural beam (job 18.1).
+    ("beam", BEAMS),
     ("block", GENERIC_MODELS),
     ("ceiling", CEILINGS),
     ("column", COLUMNS),

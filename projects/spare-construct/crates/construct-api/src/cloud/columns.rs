@@ -1193,7 +1193,7 @@ pub struct SpanView {
     pub top: LengthView,
 }
 
-/// A place where two grid lines cross, as `column.place.grids` takes it.
+/// A place where two grid lines cross, as `column.place.grids` takes it (and a beam's end).
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct CrossingView {
     /// The first grid's ID (the one that sorts first by ID).
@@ -1288,7 +1288,7 @@ fn type_view(ty: &ElementType, spec: &ColumnSpec) -> ColumnTypeView {
     }
 }
 
-fn tie_view(tie: &Tie) -> TieView {
+pub(crate) fn tie_view(tie: &Tie) -> TieView {
     TieView {
         level: tie.level.to_string(),
         offset: tie.offset.to_string(),
@@ -1360,7 +1360,9 @@ pub async fn read_columns<R: Reader>(
 
 /// Where the document's grid lines cross each other, by the pair's IDs, from the lines as they are
 /// now; the points are construct-grids' (the nearest step to the true crossing).
-fn crossings_of_grids(all: &std::collections::BTreeMap<Id, (Id, Element)>) -> Vec<CrossingView> {
+pub(crate) fn crossings_of_grids(
+    all: &std::collections::BTreeMap<Id, (Id, Element)>,
+) -> Vec<CrossingView> {
     let grids: Vec<&Element> = all
         .values()
         .map(|(_, record)| record)

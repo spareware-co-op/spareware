@@ -647,7 +647,7 @@ async fn a_wall_is_picked_as_a_support() {
             .edit("ceiling.shape.support", not_a_wall)
             .await
             .unwrap_err(),
-        "C-1's shape: C-1 is not a layered wall: only a wall is picked as a support (beams are not in the model yet)"
+        "C-1's shape: C-1 is neither a layered wall nor a beam: only a wall or a beam is picked as a support"
     );
 }
 

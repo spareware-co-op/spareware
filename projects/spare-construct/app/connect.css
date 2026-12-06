@@ -87,6 +87,13 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .column-cross { fill: var(--app-strong); stroke: none; pointer-events: none; }
 .dw .column-picked { fill: none; stroke: var(--app-strong); stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .column-box { fill: var(--app-strong); fill-opacity: .08; stroke: var(--app-strong); stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+/* A beam: the outline of its shape, filled where the view's cut plane crosses it, a thin outline where it is all below the plane, dashed where it is all above (as beams over a floor plan are), picked anywhere inside its outline; and the tool's line from the start to the pointer. */
+.dw .beam { fill: var(--sink); fill-opacity: .2; stroke: var(--ink); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: all; }
+.dw .beam-cut { fill: var(--ink); fill-opacity: .7; stroke-width: 1.5px; }
+.dw .beam-below { fill: none; stroke: var(--ink-2); }
+.dw .beam-above { fill: none; stroke: var(--ink-2); stroke-dasharray: 6 4; }
+.dw .beam.sel { stroke: var(--app-strong); stroke-width: 2px; }
+.dw .beam-rubber { fill: none; stroke: var(--app-strong); stroke-width: 2px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .floor-refused { fill: var(--danger-tint); fill-rule: evenodd; stroke: var(--danger); stroke-width: 1.5px; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; pointer-events: none; }
 
 /* Grids and reference planes: a linked model's are seen, never picked; the open model's are picked by a band along the line. */
