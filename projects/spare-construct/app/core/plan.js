@@ -51,6 +51,16 @@ function whereRow(e) {
   return prow('Position', `<span class="mono">${placementOf(e).x}, ${placementOf(e).y}</span>`);
 }
 
+/** The rows of a selected element's handles (register.handleRows): every answer, under whichever palette shows it. */
+function handleRows(piece) {
+  let html = '';
+  for (const entry of entries('handleRows')) {
+    const rows = entry.rows(piece);
+    if (rows !== undefined) html += rows;
+  }
+  return html;
+}
+
 function propertiesPalette() {
   const piece = C.elements.get(S.sel);
   let html = '<div class="sec">';
@@ -65,6 +75,7 @@ function propertiesPalette() {
   let chosen;
   if (part !== undefined) {
     html += part;
+    if (piece) html += handleRows(piece);
   } else if (piece) {
     const { el: e, shape, failed } = piece;
     const claim = heldClaim(e.id);
@@ -93,6 +104,7 @@ function propertiesPalette() {
       const rows = entry.properties(piece);
       if (rows !== undefined) html += rows;
     }
+    html += handleRows(piece);
     if (view?.parameters.length) html += parametersTable(view);
     if (view) html += '<div class="pad"><button class="btn sm" data-act="stacktypes">Types…</button> <button class="btn sm" data-act="stackparams">Project parameters…</button></div>';
   } else if ((chosen = firstAnswer('selections', (entry) => entry.selection(S.sel))) !== undefined) {

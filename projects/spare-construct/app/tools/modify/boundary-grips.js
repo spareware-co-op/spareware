@@ -147,7 +147,7 @@ window.addEventListener('pointercancel', letGo);
 
 /** What a selected element's properties say of its handles, or why it has none, and a refusal. */
 function gripsRow(piece) {
-  if (piece.el.id !== S.sel || !canEdit()) return undefined;
+  if (piece.el.id !== S.sel || S.tool !== 'select' || !canEdit()) return undefined;
   const found = outlined(piece.el.id);
   if (!found) return undefined;
   const words = found.outline.loops
@@ -158,4 +158,4 @@ function gripsRow(piece) {
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.layers({ id: 'boundary-grips', order: 91, over: (scale) => gripsSvg(scale) });
-register.properties({ id: 'boundary-grips', order: 71, properties: (piece) => gripsRow(piece) });
+register.handleRows({ id: 'boundary-grips', order: 10, rows: (piece) => gripsRow(piece) });

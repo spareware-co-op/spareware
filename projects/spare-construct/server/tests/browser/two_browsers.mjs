@@ -14437,7 +14437,8 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 
 console.log('\n   Boundary handles');
 // Covers: app/tools/modify/boundary-grips.js app/tools/modify/grips-slabs.js
-//   app/tools/modify/grips-voids.js app/core/registry.js app/tools/index.js
+//   app/tools/modify/grips-voids.js app/core/registry.js app/core/plan.js app/tools/index.js
+//   app/tools/architecture/floor.js app/tools/architecture/slab-shape.js
 // A floor made in the middle of the plan, and an opening in it. Anna picks the floor: a dot at each
 // corner and a bar on each edge. She drags a corner a metre on: the corner moves in both browsers,
 // each edge keeping its ID, and her undo takes it back. She drags an edge half a metre square to
