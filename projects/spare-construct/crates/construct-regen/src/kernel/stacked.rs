@@ -47,7 +47,7 @@ use crate::wall_plan::{self, Layered, Strip};
 use construct_families::Seat;
 use construct_model::geometry::{Bounds, Built, Display, FaceName, GeometryError, Recipe};
 use engine_geometry::value::engine::{
-    Cut as EngineCut, DisplayMesh, Edition as EngineEdition, Engine, EngineError, GridPlane,
+    Cut as EngineCut, DisplayMesh, Edition as EngineEdition, Engine, EngineError, Facet, GridPlane,
     Profile, Section, Volume,
 };
 use engine_geometry::value::grid::P3;
@@ -122,6 +122,18 @@ impl<E: Engine> Engine for Lifted<'_, E> {
             })
             .collect::<Result<Vec<_>, EngineError>>()?;
         self.engine.loft(&raised)
+    }
+
+    fn polyhedron(&mut self, facets: &[Facet]) -> Result<Self::Solid, EngineError> {
+        let raised = facets
+            .iter()
+            .map(|facet| {
+                Ok(Facet {
+                    corners: self.points(&facet.corners, "polyhedron")?,
+                })
+            })
+            .collect::<Result<Vec<_>, EngineError>>()?;
+        self.engine.polyhedron(&raised)
     }
 
     fn unite(&mut self, a: &Self::Solid, b: &Self::Solid) -> Result<Self::Solid, EngineError> {

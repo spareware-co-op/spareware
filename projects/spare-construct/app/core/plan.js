@@ -3,7 +3,7 @@
 import { late } from './late.js';
 import { entries, firstAnswer, register } from './registry.js';
 import {
-  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, levelIdOf, levelOf, named, say, spent,
+  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, inThisPlan, named, say, spent,
 } from './state.js';
 import { packaged } from './open.js';
 import {
@@ -176,7 +176,7 @@ function drawPlanNow() {
   // A layer that shows something in place of the plan (register.layers, `replaces`) leaves the elements out.
   const replaced = entries('layers').some((layer) => layer.replaces?.());
   const ghost = (piece) => {
-    if (!replaced && piece.shape && levelIdOf(piece.el) === levelOf()) shapes += outlineOf(piece, 'ln fn dsh stack-ghost');
+    if (!replaced && piece.shape && inThisPlan(piece.el)) shapes += outlineOf(piece, 'ln fn dsh stack-ghost');
   };
   for (const pieces of C.linked.values()) for (const piece of pieces.values()) ghost(piece);
   for (const pieces of C.fixed.values()) for (const piece of pieces) ghost(packaged(piece));

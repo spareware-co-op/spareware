@@ -132,6 +132,20 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .room-tag .room-name { font-weight: 650; fill: var(--ink); }
 .dw .room-tag .room-state { fill: var(--danger); }
 
+/* A site (job 14.16): each tile's ground edge and contours as the server filled them, under
+   everything, picked by its ground, so what stands on it is drawn over it and picked first; a
+   major contour thicker and labelled with its elevation; selected, its cell's points with theirs. */
+.dw .site-hit { fill: transparent; stroke: transparent; stroke-width: 10px; vector-effect: non-scaling-stroke; pointer-events: all; cursor: pointer; }
+.dw .site-outline { fill: none; stroke: var(--ink-2); stroke-width: 1.5px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .site-outline.sel { stroke: var(--app-strong); stroke-width: 2px; }
+.dw .site-contour { fill: none; stroke: var(--ink-3); stroke-width: .6px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .site-contour.major { stroke: var(--ink-2); stroke-width: 1.2px; }
+.dw .site-contour-label, .dw .site-point-elevation, .dw .site-words, .dw .site-pick-elevation { pointer-events: none; fill: var(--ink-2); }
+.dw .site-words { fill: var(--danger); }
+.dw .site-point { fill: var(--page); stroke: var(--ink-2); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .site-point.sel { stroke: var(--app-strong); }
+.dw .site-sketch { pointer-events: none; }
+
 /* Dimensions: the open view's own are picked by a band along the offset line, arc or leader; the text is never picked. */
 .dw .dim.own { cursor: pointer; }
 .dw .dim-hit { fill: none; stroke: transparent; stroke-width: 10px; vector-effect: non-scaling-stroke; }
@@ -192,10 +206,12 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 
 /* More than one chosen in the plan (core/selection.js): each marked, and the box being drawn, solid
    for a window (what lies wholly inside), dashed for a crossing (what it touches). */
+.dw .sel-hover { filter: drop-shadow(0 0 2px var(--app)) drop-shadow(0 0 1px var(--app)); }
 .dw .sel-many { filter: drop-shadow(0 0 1.5px var(--app-strong)) drop-shadow(0 0 1.5px var(--app-strong)); }
 /* Over the server's drawing a layered wall draws no outline of its own (`.dw.drawn` above), and a glow
-   round a shape that draws nothing shows nothing: one chosen with others shows its outline in the
-   selection's colour. */
+   round a shape that draws nothing shows nothing: one under the pointer, or chosen with others, shows
+   its outline in the selection's colours. */
+.dw.drawn .sel-hover .layered { stroke: var(--app) !important; stroke-width: 1.5px; }
 .dw.drawn .sel-many .layered { stroke: var(--app-strong) !important; stroke-width: 1.5px; }
 .dw .sel-box { fill: var(--app); fill-opacity: 0.08; stroke: var(--app-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .sel-box.crossing { stroke-dasharray: 6 4; }
