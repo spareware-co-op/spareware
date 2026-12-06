@@ -197,10 +197,14 @@ await wtClicks([[7000, 6000], [8500, 6000]]);
 const [wtDown] = await wtNew(wtKnown, 1, 'the wall down from the deck');
 await anna.waitForFunction((id) => Boolean(window.spare.elements.get(id)?.shape?.bounds), wtDown.id);
 const wtDownBounds = await anna.evaluate((id) => window.spare.elements.get(id).shape.bounds, wtDown.id);
+// Its ties (construct-levels' props): base and top both on the deck, the base 3000 mm below it.
+const wtTies = ['@level', '@level.offset', '@top.level', '@top.offset'].map((key) => wtDown.props[key] ?? null);
+const wtMm = (stored) => Number(String(stored).split(':').pop()) / 6400;
 check(
-  Math.abs(wtDownBounds.min[2] - 47000) < 1 && Math.abs(wtDownBounds.max[2] - 50000) < 1 && JSON.stringify(wtDown.args.joining?.disallow) === '["start","end"]',
-  `Depth draws it 3000 mm down from the deck, to its level, and its joins are disallowed at both ends (${JSON.stringify(wtDownBounds)}, ${JSON.stringify(wtDown.args.joining)})`,
+  wtTies[0] === wtLevel.level && wtTies[2] === wtLevel.level && wtMm(wtTies[1]) === -3000 && Math.abs(wtDownBounds.max[2] - wtDownBounds.min[2] - 3000) < 1,
+  `Depth draws it 3000 mm down from the deck: its top on the deck, its base on the deck 3000 mm below, 3000 mm tall (${JSON.stringify(wtTies)}, ${JSON.stringify(wtDownBounds)})`,
 );
+check(JSON.stringify(wtDown.args.joining?.disallow) === '["start","end"]', `its joins are disallowed at both ends (${JSON.stringify(wtDown.args.joining)})`);
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => S.tool === 'select');
 
