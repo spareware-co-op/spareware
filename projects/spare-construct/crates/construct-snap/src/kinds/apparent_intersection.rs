@@ -10,7 +10,7 @@ use crate::{Class, Found, Kind, Look, Stroke};
 pub(crate) const KIND: Kind = Kind {
     id: "apparent-intersection",
     name: "Apparent intersection",
-    keys: "sa",
+    keys: None,
     rank: 70,
     glyph: &[
         Stroke::Loop(&[[-7, -7], [7, -7], [7, 7], [-7, 7]]),

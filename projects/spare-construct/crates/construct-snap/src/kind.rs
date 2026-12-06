@@ -53,9 +53,11 @@ pub enum Stroke {
     },
 }
 
-/// The keys no kind may take: `so` switches every snap off for the next pick and `ss` turns an
-/// override off, as architects type them in other programs.
-pub const RESERVED_KEYS: &[&str] = &["so", "ss"];
+/// The keys no kind may take, each kept for what an architect's hands already type it for: `so`
+/// switches every snap off for the next pick, `ss` turns an override off, `s2` snaps midway
+/// between two points picked, `sr` switches snapping to far-off elements, and `sg` snaps to the
+/// points and lines of an element being edited.
+pub const RESERVED_KEYS: &[&str] = &["so", "ss", "s2", "sr", "sg"];
 
 /// A kind of snap.
 #[derive(Clone, Copy, Debug)]
@@ -65,8 +67,9 @@ pub struct Kind {
     /// Its name as a person reads it beside the glyph.
     pub name: &'static str,
     /// The two letters that, typed while drawing, make it the only snap for the next pick: `s`
-    /// and a letter, unique, none of [`RESERVED_KEYS`].
-    pub keys: &'static str,
+    /// and a letter, unique, none of [`RESERVED_KEYS`]; `None` for a kind with no keys of its
+    /// own, which is switched on and off only in the settings.
+    pub keys: Option<&'static str>,
     /// Where it comes among kinds when two snaps of one class are as near the pointer, and which
     /// names a place several kinds find: the lower first. Unique.
     pub rank: u16,
@@ -90,15 +93,16 @@ fn usable(kind: &Kind) -> Result<(), SnapError> {
             "{id:?} is not lower case letters, digits and single dashes"
         )));
     }
-    let mut keys = kind.keys.chars();
-    let keys_ok = keys.next() == Some('s')
-        && keys.next().is_some_and(|c| c.is_ascii_lowercase())
-        && keys.next().is_none();
-    if !keys_ok || RESERVED_KEYS.contains(&kind.keys) {
-        return Err(SnapError::BadKind(format!(
-            "{id}'s keys {:?} are not s and a letter, or are kept for another use",
-            kind.keys
-        )));
+    if let Some(given) = kind.keys {
+        let mut keys = given.chars();
+        let keys_ok = keys.next() == Some('s')
+            && keys.next().is_some_and(|c| c.is_ascii_lowercase())
+            && keys.next().is_none();
+        if !keys_ok || RESERVED_KEYS.contains(&given) {
+            return Err(SnapError::BadKind(format!(
+                "{id}'s keys {given:?} are not s and a letter, or are kept for another use"
+            )));
+        }
     }
     if kind.name.trim().is_empty() || kind.glyph.is_empty() {
         return Err(SnapError::BadKind(format!("{id} has no name or no glyph")));
@@ -144,7 +148,9 @@ impl Kinds {
         if let Some(other) = self
             .list
             .iter()
-            .find(|other| other.id == kind.id || other.keys == kind.keys || other.rank == kind.rank)
+            .find(|other| other.id == kind.id
+                    || (kind.keys.is_some() && other.keys == kind.keys)
+                    || other.rank == kind.rank)
         {
             return Err(SnapError::BadKind(format!(
                 "{} has the id, keys or rank of {}",
@@ -302,9 +308,11 @@ impl<'a> Look<'a> {
     /// A point found along `shape`, stepped by the length increment from the last point: the
     /// point of the shape at the nearest whole number of increments from the last point (a half
     /// rounding up) to the point found, the one nearest it, measured to its grid step (of two as
-    /// near, the lower: x, then y). The point
-    /// as found when there is no last point or increment, when it is within half an increment of
-    /// the last point, or when no point of the shape is at that distance.
+    /// near, the lower: x, then y). The point as found when there is no last point or increment,
+    /// when it is within half an increment of the last point, when no point of the shape is at
+    /// that distance, or when the nearest such point is further than half an increment and one
+    /// grid step from the point found: a step moves a point along its shape by less than an
+    /// increment, never to another part of it.
     #[must_use]
     pub fn stepped(&self, shape: &dyn Shape, point: Exact) -> Exact {
         let (Some(from), Some(inc)) = (self.from, self.increment) else {
@@ -328,10 +336,13 @@ impl<'a> Look<'a> {
         else {
             return point;
         };
+        // Within half an increment and a step of the point found: 2 d <= inc + 2, squared.
+        let bound = (&step + big(2)) * (&step + big(2));
         crossings(shape, &ring)
             .into_iter()
             .filter_map(|on| on.round().map(|there| ((distance2(there, at), there), on)))
             .min_by(|(a, _), (b, _)| a.cmp(b))
+            .filter(|((d2, _), _)| big(4) * d2 <= bound)
             .map_or(point, |(_, on)| on)
     }
 

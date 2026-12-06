@@ -236,16 +236,60 @@ fn along_a_wall_the_point_steps_by_the_increment_from_the_last_point() {
 
 #[test]
 fn of_two_steps_as_near_the_lower_is_taken() {
-    // From (0, 300) mm off the wall, 200 mm increments: the pointer's foot (0, 0) is 300 mm away,
-    // two increments round it, and the 400 mm ring crosses the wall at x = +-sqrt(70,000) mm,
-    // each as near the foot: the lower is taken.
+    // From (0, 300) mm off the wall, 310 mm increments: the pointer's foot (0, 0) is 300 mm away,
+    // one increment round it, and the 310 mm ring crosses the wall at x = +-sqrt(6,100) mm, each
+    // as near the foot and within half an increment of it: the lower is taken.
     let items = vec![wall(mm(-1000, 0), mm(1000, 0))];
     let mut ask = common::with_from(common::ask(mm(0, 10), 300 * MM, &["nearest"]), mm(0, 300));
-    ask.increment = Some(construct_params::Length::from_mm(200));
+    ask.increment = Some(construct_params::Length::from_mm(310));
     let snaps = find(items, &ask);
     assert_eq!(snaps.len(), 1);
-    let x = -(70_000.0f64).sqrt() * MM as f64;
+    let x = -(6_100.0f64).sqrt() * MM as f64;
     assert!(rounds_to(xy(snaps[0].point), [x, 0.0]), "{snaps:?}");
+}
+
+#[test]
+fn a_step_further_than_half_an_increment_from_the_point_found_is_not_taken() {
+    // From (0, 300) mm, 200 mm increments: the foot (0, 0) is 300 mm away, two increments round
+    // it, and the 400 mm ring crosses the wall 264.6 mm either side of the foot, past half an
+    // increment: the point found is kept.
+    let items = vec![wall(mm(-1000, 0), mm(1000, 0))];
+    let mut ask = common::with_from(common::ask(mm(0, 5), 20 * MM, &["nearest"]), mm(0, 300));
+    ask.increment = Some(construct_params::Length::from_mm(200));
+    assert_eq!(found(&find(items, &ask)), vec![("nearest", [0, 0])]);
+    // A circle of 1 m about the origin, from (1,500, 0) mm, 1 m increments: the point nearest
+    // the pointer, (1,000, 0) mm, is 500 mm away, a half, so one increment; the 1 m ring crosses
+    // the circle at (750, +-661.4) mm, 707 mm from it: the point found is kept.
+    let items = vec![circle(Of::ELEMENT, mm(0, 0), 1000 * MM)];
+    let mut ask = common::with_from(common::ask(mm(1000, 0), 20 * MM, &["nearest"]), mm(1500, 0));
+    ask.increment = Some(construct_params::Length::from_mm(1000));
+    assert_eq!(found(&find(items, &ask)), vec![("nearest", [1000 * MM, 0])]);
+}
+
+#[test]
+fn a_step_half_an_increment_and_one_grid_step_from_the_point_found_is_taken() {
+    // In grid steps: from (0, 8) above a wall along x, 10-step increments: the foot (0, 0) is 8
+    // away, one increment round it, and the 10-step ring crosses the wall at x = -6 and 6, each 6
+    // from the foot: half an increment and one step, the most a step may move it, so the lower
+    // is taken.
+    let items = vec![wall(st(-100, 0), st(100, 0))];
+    let mut ask = common::with_from(common::ask(st(0, 1), 20, &["nearest"]), st(0, 8));
+    ask.increment = Some(construct_params::Length::from_steps(10));
+    assert_eq!(found(&find(items, &ask)), vec![("nearest", [-6, 0])]);
+}
+
+#[test]
+fn on_a_grid_line_a_level_and_a_reference_plane_a_step_past_half_an_increment_is_not_taken() {
+    for (of, kind) in [
+        (Of::GRID, "grid"),
+        (Of::LEVEL, "level"),
+        (Of::REFERENCE_PLANE, "reference-plane"),
+    ] {
+        let items = vec![segment(of, mm(-1000, 0), mm(1000, 0))];
+        let mut ask = common::with_from(common::ask(mm(0, 5), 20 * MM, &[kind]), mm(0, 300));
+        ask.increment = Some(construct_params::Length::from_mm(200));
+        assert_eq!(found(&find(items, &ask)), vec![(kind, [0, 0])], "{kind}");
+    }
 }
 
 #[test]
@@ -295,7 +339,7 @@ fn grid_is_named_typed_and_drawn() {
     ];
     assert_eq!(
         common::kind_json("grid"),
-        serde_json::json!({ "id": "grid", "name": "Grid", "keys": "sg", "rank": 150,
+        serde_json::json!({ "id": "grid", "name": "Grid", "keys": "sj", "rank": 150,
                 "glyph": glyph })
     );
 }
@@ -309,7 +353,7 @@ fn level_is_named_typed_and_drawn() {
     ];
     assert_eq!(
         common::kind_json("level"),
-        serde_json::json!({ "id": "level", "name": "Level", "keys": "sl", "rank": 160,
+        serde_json::json!({ "id": "level", "name": "Level", "keys": "sv", "rank": 160,
                 "glyph": glyph })
     );
 }
@@ -325,7 +369,7 @@ fn the_reference_plane_is_named_typed_and_drawn() {
     ];
     assert_eq!(
         common::kind_json("reference-plane"),
-        serde_json::json!({ "id": "reference-plane", "name": "Reference plane", "keys": "sf", "rank": 170,
+        serde_json::json!({ "id": "reference-plane", "name": "Reference plane", "keys": "sy", "rank": 170,
                 "glyph": glyph })
     );
 }

@@ -7,7 +7,7 @@ use crate::{Found, Kind, Look, Of, Stroke};
 pub(crate) const KIND: Kind = Kind {
     id: "grid",
     name: "Grid",
-    keys: "sg",
+    keys: Some("sj"),
     rank: 150,
     glyph: &[
         Stroke::Ring {

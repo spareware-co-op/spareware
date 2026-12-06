@@ -146,7 +146,21 @@ fn the_extension_is_named_typed_and_drawn() {
     ];
     assert_eq!(
         common::kind_json("extension"),
-        serde_json::json!({ "id": "extension", "name": "Extension", "keys": "sr", "rank": 130,
+        serde_json::json!({ "id": "extension", "name": "Extension", "keys": "sh", "rank": 130,
                 "glyph": glyph })
+    );
+}
+
+#[test]
+fn an_extension_step_past_half_an_increment_from_the_point_found_is_not_taken() {
+    // Past the end of a wall along x, from (3,000, 300) mm, 200 mm increments: the foot (3,000, 0)
+    // is 300 mm away, two increments round it, and the 400 mm ring crosses the line 264.6 mm
+    // either side of the foot, past half an increment: the point found is kept.
+    let items = vec![wall(mm(0, 0), mm(1000, 0))];
+    let mut ask = with_from(common::ask(mm(3000, 5), 20 * MM, &["extension"]), mm(3000, 300));
+    ask.increment = Some(Length::from_mm(200));
+    assert_eq!(
+        found(&find(items, &ask)),
+        vec![("extension", [3000 * MM, 0])]
     );
 }

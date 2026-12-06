@@ -4,9 +4,10 @@
 //! refused, not passed over.
 //!
 //! - [`kinds_json`]: `{"kinds": [{"id", "name", "keys", "rank", "glyph"}], "reserved_keys": [..],
-//!   "increments": {"lengths": [..], "angles": [..]}, "min_pixels": n}`: what the settings dialog
-//!   lists and the glyphs drawn, in the order of the kinds' ranks; the keys no kind may take; the
-//!   default ladders.
+//!   "increments": {"lengths": [..], "angles": [..]}, "screen_mm": n, "pixels_per_inch": n}`:
+//!   what the settings dialog lists and the glyphs drawn, in the order of the kinds' ranks (a
+//!   kind's keys `null` when it has none); the keys no kind may take; the default ladders; and how
+//!   long on screen an increment may be.
 //! - [`find_json`]: `{"items": [item], "pointer": [x, y], "reach": n, "from": [x, y], "first":
 //!   [x, y], "tracks": [track], "paused": [..], "hovered": "element", "turn": n, "increment": n,
 //!   "links_off": [..], "kinds": [ids]}` (all but the items, the pointer, the reach and the kinds
@@ -22,8 +23,9 @@
 //!   once and asked many times.
 //! - [`increment_json`]: `{"from": [x, y], "before": [x, y], "turn": n, "pointer": [x, y],
 //!   "pixel": n, "increments": {"lengths", "angles"}}` (the point drawn from, the one before it,
-//!   the view's turn and the ladders optional) gives `{"point": [x, y] | null, "length": n,
-//!   "angle": n}`: the increments chosen at this zoom and where the pointer goes by them, angles
+//!   the view's turn and the ladders optional; a ladder may be empty, that increment off) gives
+//!   `{"point": [x, y] | null, "length": n | null, "angle": n | null}`: the increments chosen at
+//!   this zoom (`null` when off) and where the pointer goes by them, angles
 //!   stepped from the view's x axis and from the last segment (`before` to `from`); the pointer
 //!   itself when there is no point to draw from.
 //!
@@ -31,7 +33,7 @@
 //! [`SnapError`] (`BadQuestion` for JSON that is not a question).
 
 use crate::find::{Ask, Scene};
-use crate::increments::{Increments, MIN_PIXELS, direction};
+use crate::increments::{Increments, PIXELS_PER_INCH, SCREEN_MM, direction};
 use crate::item::{Item, Link, Of, Track};
 use crate::kind::{Kinds, RESERVED_KEYS, Stroke};
 use crate::shape::point;
@@ -302,7 +304,7 @@ impl LaddersJson {
 struct KindJson {
     id: &'static str,
     name: &'static str,
-    keys: &'static str,
+    keys: Option<&'static str>,
     rank: u16,
     glyph: &'static [Stroke],
 }
@@ -326,7 +328,8 @@ pub fn kinds_json() -> String {
         "kinds": kinds,
         "reserved_keys": RESERVED_KEYS,
         "increments": LaddersJson::of(&Increments::default()),
-        "min_pixels": MIN_PIXELS,
+        "screen_mm": SCREEN_MM,
+        "pixels_per_inch": PIXELS_PER_INCH,
     })
     .to_string()
 }
@@ -365,8 +368,8 @@ fn increment(read: IncrementJson) -> Result<String, SnapError> {
     )?;
     Ok(json!({
         "point": stepped.point.map(steps),
-        "length": stepped.length.steps(),
-        "angle": stepped.angle.units(),
+        "length": stepped.length.map(|length| length.steps()),
+        "angle": stepped.angle.map(|angle| angle.units()),
     })
     .to_string())
 }

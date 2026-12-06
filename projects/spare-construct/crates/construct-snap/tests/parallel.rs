@@ -95,7 +95,20 @@ fn parallel_is_named_typed_and_drawn() {
     let glyph = [stroke(-7), stroke(-3)];
     assert_eq!(
         common::kind_json("parallel"),
-        serde_json::json!({ "id": "parallel", "name": "Parallel", "keys": "sd", "rank": 120,
+        serde_json::json!({ "id": "parallel", "name": "Parallel", "keys": null, "rank": 120,
                 "glyph": glyph })
+    );
+}
+
+#[test]
+fn a_parallel_step_is_always_within_half_an_increment_and_is_taken() {
+    // The parallel line runs through the last point, so its step moves the point found by half
+    // an increment at most: 1,250 mm along by 100 mm is a half, up to 1,300 mm, and is taken.
+    let items = vec![wall(mm(0, 0), mm(1000, 0))];
+    let mut ask = paused(mm(1250, 305), mm(0, 300), vec![0]);
+    ask.increment = Some(Length::from_mm(100));
+    assert_eq!(
+        found(&find(items, &ask)),
+        vec![("parallel", [1300 * MM, 300 * MM])]
     );
 }

@@ -206,7 +206,25 @@ fn tracking_is_named_typed_and_drawn() {
     ];
     assert_eq!(
         common::kind_json("tracking"),
-        serde_json::json!({ "id": "tracking", "name": "Tracking", "keys": "sk", "rank": 110,
+        serde_json::json!({ "id": "tracking", "name": "Tracking", "keys": null, "rank": 110,
                 "glyph": glyph })
+    );
+}
+
+#[test]
+fn a_tracking_step_past_half_an_increment_from_the_point_found_is_not_taken() {
+    // A tracking line up through the origin, from (300, 0) mm, 200 mm increments: the pointer's
+    // foot (0, 10) mm is 300.2 mm away, two increments round it, and the 400 mm ring crosses the
+    // line at y = +-264.6 mm, 254.6 mm from the foot, past half an increment: the point found is
+    // kept.
+    let tracks = vec![Track::up(mm(0, 0)).unwrap()];
+    let mut ask = common::with_from(
+        with_tracks(common::ask(mm(5, 10), 20 * MM, &["tracking"]), tracks),
+        mm(300, 0),
+    );
+    ask.increment = Some(construct_params::Length::from_mm(200));
+    assert_eq!(
+        found(&find(Vec::new(), &ask)),
+        vec![("tracking", [0, 10 * MM])]
     );
 }

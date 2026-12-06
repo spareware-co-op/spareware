@@ -5,10 +5,12 @@
 //! measured from each of the directions angles step from (the view's x axis, and the last
 //! segment drawn): the one nearest the pointer's own direction ([`incremented`]). The first point
 //! of a drawing is free: it goes where the pointer is. The increments come from ladders
-//! ([`Increments`]) by zoom: the finest length whose size on screen is at least [`MIN_PIXELS`]
-//! pixels, and the finest angle whose arc at the pointer's distance is; zoomed in, the steps are
-//! finer. Points along walls and tracking lines step by the same length increment from the last
-//! point (`crate::Look::stepped`).
+//! ([`Increments`]) by zoom: the coarsest length whose size on screen is under [`SCREEN_MM`]
+//! millimetres, a screen pixel being a [`PIXELS_PER_INCH`]th of an inch, and the coarsest angle
+//! whose arc at the pointer's distance is; the finest when none is. Zoomed in, the steps are
+//! finer. Either ladder may be empty: that increment is off, and the pointer keeps its own
+//! distance, or its own direction, to the nearest grid step. Points along walls and tracking
+//! lines step by the same length increment from the last point (`crate::Look::stepped`).
 //!
 //! **Exact.** A length increment is a whole number of grid steps, and the distance from the point
 //! to the pointer is a square root: its nearest whole number of increments is found exactly
@@ -20,8 +22,9 @@
 //! screen is a comparison of whole numbers in `trig`'s fixed point. No float, nothing that differs
 //! between machines.
 //!
-//! The ladders are this program's own: lengths of 1, 5, 10, 50, 100, 500, 1,000 and 5,000 mm;
-//! angles of 1, 5, 15, 45 and 90 degrees. A person may set others (the page's settings).
+//! The ladders by default are those an architect's eyes already know: lengths of 5, 20, 100 and
+//! 1,000 mm; angles of 1, 5, 15, 45 and 90 degrees. A person may set others, or none (the page's
+//! settings).
 
 #![allow(
     clippy::arithmetic_side_effects,
@@ -36,9 +39,19 @@ use construct_grids::{LIMIT, Point};
 use construct_params::{Angle, Length};
 use num_bigint::BigInt;
 
-/// How many screen pixels an increment must span to be used: the finest one at least this long on
-/// screen is chosen.
-pub const MIN_PIXELS: i64 = 10;
+/// How long on screen, in millimetres, an increment may be and still be used: the coarsest one
+/// under this is chosen.
+pub const SCREEN_MM: i64 = 2;
+
+/// Screen pixels in an inch: the size a screen pixel is taken to be.
+pub const PIXELS_PER_INCH: i64 = 96;
+
+/// An increment `size` long in the model is under [`SCREEN_MM`] on screen, a pixel being `pixel`
+/// long, when `size * 254 < pixel * LIMIT_PER_PIXEL` (254 tenths of a millimetre to the inch).
+const LIMIT_PER_PIXEL: i64 = SCREEN_MM * 10 * PIXELS_PER_INCH;
+
+/// Tenths of a millimetre in an inch.
+const INCH_TENTHS: i64 = 254;
 
 /// The ladders of length and angle increments, each rising.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,7 +73,7 @@ impl Default for Increments {
                 .collect()
         };
         Self {
-            lengths: mm(&[1, 5, 10, 50, 100, 500, 1_000, 5_000]),
+            lengths: mm(&[5, 20, 100, 1_000]),
             angles: degrees(&[1, 5, 15, 45, 90]),
         }
     }
@@ -84,13 +97,10 @@ impl Increments {
     ///
     /// # Errors
     ///
-    /// [`SnapError::Increments`] for an empty ladder, a ladder not rising, a length not above zero
-    /// or past the kernel's limit, or an angle not above zero, past a half turn or not a whole
-    /// part of a turn.
+    /// [`SnapError::Increments`] for a ladder not rising, a length not above zero or past the
+    /// kernel's limit, or an angle not above zero, past a half turn or not a whole part of a
+    /// turn. An empty ladder is that increment off.
     pub fn new(lengths: Vec<Length>, angles: Vec<Angle>) -> Result<Self, SnapError> {
-        if lengths.is_empty() || angles.is_empty() {
-            return Err(SnapError::Increments("a ladder is empty"));
-        }
         if !lengths.iter().copied().all(usable_length) {
             return Err(SnapError::Increments(
                 "a length is not above zero or is past 171.8 km",
@@ -121,61 +131,56 @@ impl Increments {
         &self.angles
     }
 
-    /// The finest length increment at least [`MIN_PIXELS`] screen pixels long, a pixel being
-    /// `pixel` long in the model at the view's zoom; the coarsest when none is.
+    /// The coarsest length increment under [`SCREEN_MM`] long on screen, a pixel being `pixel`
+    /// long in the model at the view's zoom; the finest when none is; `None` when the length
+    /// increments are off.
     ///
     /// # Errors
     ///
     /// [`SnapError::NoReach`] for a pixel not above zero.
-    pub fn length(&self, pixel: Length) -> Result<Length, SnapError> {
+    pub fn length(&self, pixel: Length) -> Result<Option<Length>, SnapError> {
         if pixel.steps() <= 0 {
             return Err(SnapError::NoReach);
         }
-        // Under 2^63 times 10: it fits, and cannot saturate.
-        let need = i128::from(pixel.steps()).saturating_mul(i128::from(MIN_PIXELS));
-        let last = self
-            .lengths
-            .last()
-            .copied()
-            .ok_or(SnapError::Increments("a ladder is empty"))?;
+        // Each under 2^63 times 2^11: it fits in 128 bits.
+        let limit = i128::from(pixel.steps()) * i128::from(LIMIT_PER_PIXEL);
         Ok(self
             .lengths
             .iter()
+            .rev()
             .copied()
-            .find(|length| i128::from(length.steps()) >= need)
-            .unwrap_or(last))
+            .find(|length| i128::from(length.steps()) * i128::from(INCH_TENTHS) < limit)
+            .or_else(|| self.lengths.first().copied()))
     }
 
-    /// The finest angle increment whose arc at `distance` from the point drawn from is at least
-    /// [`MIN_PIXELS`] screen pixels long; the coarsest when none is, or at no distance.
+    /// The coarsest angle increment whose arc at `distance` from the point drawn from is under
+    /// [`SCREEN_MM`] long on screen; the finest when none is; the coarsest at no distance; `None`
+    /// when the angle increments are off.
     ///
     /// # Errors
     ///
     /// [`SnapError::NoReach`] for a pixel not above zero.
-    pub fn angle(&self, pixel: Length, distance: Length) -> Result<Angle, SnapError> {
+    pub fn angle(&self, pixel: Length, distance: Length) -> Result<Option<Angle>, SnapError> {
         if pixel.steps() <= 0 {
             return Err(SnapError::NoReach);
         }
-        let last = self
-            .angles
-            .last()
-            .copied()
-            .ok_or(SnapError::Increments("a ladder is empty"))?;
         if distance.steps() <= 0 {
-            return Ok(last);
+            return Ok(self.angles.last().copied());
         }
         // The arc, in trig's fixed point: radians (rounded down) times the distance, against the
-        // pixels needed shifted to the same point.
-        let need = (big(pixel.steps()) * big(MIN_PIXELS)) << trig::WORK;
+        // limit shifted to the same point.
+        let limit = (big(pixel.steps()) * big(LIMIT_PER_PIXEL)) << trig::WORK;
         Ok(self
             .angles
             .iter()
+            .rev()
             .copied()
             .find(|angle| {
-                trig::radians_of(angle.units())
-                    .is_some_and(|radians| radians * big(distance.steps()) >= need)
+                trig::radians_of(angle.units()).is_some_and(|radians| {
+                    radians * big(distance.steps()) * big(INCH_TENTHS) < limit
+                })
             })
-            .unwrap_or(last))
+            .or_else(|| self.angles.first().copied()))
     }
 }
 
@@ -185,19 +190,20 @@ pub struct Stepped {
     /// The pointer moved by the increments; `None` when it is within half a length increment of
     /// the point drawn from.
     pub point: Option<Point>,
-    /// The length increment chosen at this zoom.
-    pub length: Length,
+    /// The length increment chosen at this zoom; `None` when the length increments are off.
+    pub length: Option<Length>,
     /// The angle increment chosen at this zoom and distance: the coarsest when there is no point
-    /// drawn from.
-    pub angle: Angle,
+    /// drawn from; `None` when the angle increments are off.
+    pub angle: Option<Angle>,
 }
 
 impl Increments {
     /// Where the pointer goes by the increments at a zoom where a screen pixel is `pixel` long in
     /// the model: with a point drawn from, [`incremented`] by the length and angle increments
     /// chosen for the pointer's distance from it ([`Increments::length`], [`Increments::angle`]),
-    /// the angle stepped from each of `bases` (none is the view's x axis); without one, the
-    /// pointer itself, free.
+    /// the angle stepped from each of `bases` (none is the view's x axis), either kept as the
+    /// pointer has it when its increments are off; without one, or with both off, the pointer
+    /// itself, free.
     ///
     /// # Errors
     ///
@@ -226,8 +232,13 @@ impl Increments {
         let floor = (&dx * &dx + &dy * &dy).magnitude().sqrt();
         let distance = i64::try_from(&floor).map_err(|_| SnapError::OutOfRange)?;
         let angle = self.angle(pixel, Length::from_steps(distance))?;
+        let point = if length.is_none() && angle.is_none() {
+            Some(pointer)
+        } else {
+            moved(from, pointer, length, angle, bases)?
+        };
         Ok(Stepped {
-            point: incremented(from, pointer, length, angle, bases)?,
+            point,
             length,
             angle,
         })
@@ -281,12 +292,25 @@ pub fn incremented(
     angle: Angle,
     bases: &[Angle],
 ) -> Result<Option<Point>, SnapError> {
-    if !usable_length(length) {
+    moved(from, pointer, Some(length), Some(angle), bases)
+}
+
+/// [`incremented`], either increment off (`None`): the pointer's own distance from the point
+/// drawn from, to the nearest grid step, at the stepped angle; or its own direction at the
+/// stepped distance, each coordinate the nearest grid step.
+fn moved(
+    from: Point,
+    pointer: Point,
+    length: Option<Length>,
+    angle: Option<Angle>,
+    bases: &[Angle],
+) -> Result<Option<Point>, SnapError> {
+    if length.is_some_and(|length| !usable_length(length)) {
         return Err(SnapError::Increments(
             "a length is not above zero or is past 171.8 km",
         ));
     }
-    if !usable_angle(angle) {
+    if angle.is_some_and(|angle| !usable_angle(angle)) {
         return Err(SnapError::Increments(
             "an angle is not above zero, is past a half turn or is not a whole part of a turn",
         ));
@@ -300,17 +324,38 @@ pub fn incremented(
     if d == [0, 0] {
         return Ok(None);
     }
-    // The nearest whole number of increments to sqrt(q): the floor of (inc + 2 sqrt(q)) / 2 inc.
-    let inc = big(length.steps());
     let q = big(dx) * big(dx) + big(dy) * big(dy);
-    // `inc` is above zero (checked above), so the floor is found.
-    let count = exact::floor(&inc, &big(2), &q, &(&inc * big(2))).ok_or(SnapError::Increments(
-        "a length is not above zero or is past 171.8 km",
-    ))?;
-    if count == BigInt::ZERO {
-        return Ok(None);
-    }
-    let distance = i64::try_from(count * inc).map_err(|_| SnapError::OutOfRange)?;
+    let distance = match length {
+        Some(length) => {
+            // The nearest whole number of increments to sqrt(q): the floor of
+            // (inc + 2 sqrt(q)) / 2 inc. `inc` is above zero (checked above), so it is found.
+            let inc = big(length.steps());
+            let count = exact::floor(&inc, &big(2), &q, &(&inc * big(2))).ok_or(
+                SnapError::Increments("a length is not above zero or is past 171.8 km"),
+            )?;
+            if count == BigInt::ZERO {
+                return Ok(None);
+            }
+            i64::try_from(count * inc).map_err(|_| SnapError::OutOfRange)?
+        }
+        // The pointer's own distance, to the nearest step: q is above zero, so it is at least 1.
+        None => exact::nearest(&BigInt::ZERO, &big(1), &q, &big(1)).ok_or(SnapError::OutOfRange)?,
+    };
+    let Some(angle) = angle else {
+        // The pointer's own direction at that distance: each coordinate of from + d distance /
+        // sqrt(q), which is (d distance sqrt(q)) / q, the nearest step.
+        let along = |part: i64, at: i64| {
+            exact::nearest(&BigInt::ZERO, &(big(part) * big(distance)), &q, &q)
+                .and_then(|moved| at.checked_add(moved))
+                .ok_or(SnapError::OutOfRange)
+        };
+        let point = Point::new(
+            Length::from_steps(along(dx, fx)?),
+            Length::from_steps(along(dy, fy)?),
+        );
+        steps(point)?;
+        return Ok(Some(point));
+    };
     let direction = trig::direction_of(d).and_then(|theta| trig::units_of(&theta));
     let units = direction.ok_or(SnapError::OutOfRange)?;
     let x_axis = [Angle::from_units(0)];
