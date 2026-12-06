@@ -429,7 +429,25 @@ const nvRegionOf = async ([first, second]) => {
   return { mag: (mag * zoom) / now.zoom, middle: [(a.x + b.x) / 2, (a.y + b.y) / 2] };
 };
 // Waits until the plan is shown as near as `region` says.
-const nvZoomedToRegion = (region) => until(nvMag, (mag) => nvNear(mag, region.mag), `the plan is zoomed to the box (${region.mag} px a mm)`);
+const nvZoomedToRegion = async (region) => {
+  try {
+    return await until(nvMag, (mag) => nvNear(mag, region.mag), `the plan is zoomed to the box (${region.mag} px a mm)`);
+  } catch (error) {
+    // Diagnostic (A156 only, while the default engine fails here): what the page shows instead.
+    const seen = await anna.evaluate((sel) => {
+      const drawing = document.querySelector(sel)?.getBoundingClientRect();
+      return {
+        zoom: S.zoom, zc: S.zc, view: S.view, screen: S.screen, sel: S.sel, tool: S.tool,
+        hint: document.querySelector('#hint')?.textContent ?? null,
+        drawing: drawing && [drawing.x, drawing.y, drawing.width, drawing.height],
+        tiled: document.querySelector('#main')?.classList.contains('tiled'),
+        open: typeof OPEN === 'undefined' ? null : [...OPEN],
+      };
+    }, nvSvg);
+    console.log(`   ZR diagnostic: wanted ${JSON.stringify(region)}, mag now ${await nvMag()}, page ${JSON.stringify(seen)}`);
+    throw error;
+  }
+};
 // Whether the plan shows a region: how near, and its viewBox's middle at the region's.
 const nvShowsRegion = async (region) => {
   const [x, y, w, h] = await nvBox(anna);
