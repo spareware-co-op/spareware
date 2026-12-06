@@ -108,6 +108,13 @@ const s3Click = async ([x, y], key) => {
 // A box dragged over the view round `area`: left to right (a window), or right to left (a crossing).
 const s3Box = async (area, crossing, key) => {
   const [from, to] = crossing ? [[area.right, area.top], [area.left, area.bottom]] : [[area.left, area.top], [area.right, area.bottom]];
+  const clear = await anna.evaluate(() => {
+    const r = document.querySelector('#iso-canvas canvas').getBoundingClientRect();
+    return { left: r.left + 120, right: r.right - 8, top: r.top + 48, bottom: r.bottom - 48 };
+  });
+  if (!(area.left >= clear.left && area.right <= clear.right && area.top >= clear.top && area.bottom <= clear.bottom)) {
+    throw new Error(`FAILED: a box ${JSON.stringify(area)} reaches past the clear part of the view ${JSON.stringify(clear)}`);
+  }
   if (key) await anna.keyboard.down(key);
   await anna.mouse.move(...from);
   await anna.mouse.down();
@@ -343,12 +350,18 @@ await smWaitChosen(anna, [], 'a window over half a wall chooses nothing: only wh
 await s3Box(s3Half, true);
 await smWaitChosen(anna, ['W-sa'], 'the same box right to left (a crossing) chooses the wall it touches');
 // The slanted wall's boxes cover more of the screen than the wall: a corner of them where no ray meets
-// anything, 4 pixels round included, and no other wall's boxes reach.
+// anything, 4 pixels round included, no other wall's boxes reach, and clear of the view's own
+// controls along its edges (as the points the section clicks are), so a press there is the view's.
 const s3Sd = s3Of('W-sd');
+const s3Canvas = await anna.evaluate(() => {
+  const r = document.querySelector('#iso-canvas canvas').getBoundingClientRect();
+  return { left: r.left + 120, right: r.right - 8, top: r.top + 48, bottom: r.bottom - 48 };
+});
+const s3Inside = (area) => area.left >= s3Canvas.left && area.right <= s3Canvas.right && area.top >= s3Canvas.top && area.bottom <= s3Canvas.bottom;
 let s3Corner = null;
 for (const [x, y, dx, dy] of [[s3Sd.left, s3Sd.top, 1, 1], [s3Sd.right, s3Sd.top, -1, 1], [s3Sd.left, s3Sd.bottom, 1, -1], [s3Sd.right, s3Sd.bottom, -1, -1]]) {
   const area = { left: Math.min(x + 2 * dx, x + 10 * dx), right: Math.max(x + 2 * dx, x + 10 * dx), top: Math.min(y + 2 * dy, y + 10 * dy), bottom: Math.max(y + 2 * dy, y + 10 * dy) };
-  if (s3Else(area, ['W-sd']).length) continue;
+  if (!s3Inside(area) || s3Else(area, ['W-sd']).length) continue;
   if ((await s3Look([], null, s3Grow(area, 4))).hits.length === 0) {
     s3Corner = area;
     break;
