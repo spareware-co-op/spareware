@@ -218,7 +218,8 @@ const eqFirst = [eqAt[1] - eqAt[0], eqAt[2] - eqAt[1], eqAt[3] - eqAt[2]];
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
 await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:dim"]').click();
 await anna.waitForSelector(kindSelect);
-const eqRun = await makeDimension('horizontal', [[11000, 9100], [11600, 9100], [13500, 9100], [14000, 9100]], [12500, 10000]);
+// Each wall picked where it stands.
+const eqRun = await makeDimension('horizontal', eqAt.map((x) => [x, 9100]), [12500, 10000]);
 const runTexts = (page) => page.locator(`#pv-canvas g.dim[data-dim="${eqRun.id}"] text.dimt[data-segment]`).allTextContents();
 for (const page of [anna, ben]) {
   await page.waitForFunction((at) => document.querySelectorAll(at).length === 3, `#pv-canvas g.dim[data-dim="${eqRun.id}"] text.dimt[data-segment]`);
@@ -229,12 +230,12 @@ check(shownNear(eqTexts, eqFirst) && JSON.stringify(await runTexts(anna)) === JS
 // Anna lets go of the third wall; Ben takes it.
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => !document.querySelector('#pv-side select[data-key="dim-layout"]'));
-await clickPlan(anna, 13500, 9100);
+await clickPlan(anna, eqAt[2], 9100);
 await anna.waitForFunction((id) => document.querySelector(`g.element[data-id="${id}"]`) && window.spare.claims?.get?.(id)?.person, eqWalls[2]);
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await anna.waitForFunction((id) => !window.spare.claims?.get?.(id), eqWalls[2]);
 await ben.waitForFunction((id) => !window.spare.claims?.get?.(id), eqWalls[2]);
-await clickPlan(ben, 13500, 9100);
+await clickPlan(ben, eqAt[2], 9100);
 await anna.waitForSelector(`g.element[data-id="${eqWalls[2]}"] text.claimt`);
 pass('Anna lets go of the third wall and Ben takes it: Anna sees him working on it');
 
