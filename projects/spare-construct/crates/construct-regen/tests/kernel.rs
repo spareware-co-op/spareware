@@ -2049,7 +2049,7 @@ fn nothing_is_hosted_on_a_site() {
     let on = Hosted {
         key: "D-1",
         recipe: &site,
-        at: construct_model::element::Placement { x: 0, y: 0, z: 0 },
+        at: construct_model::element::Placement::ORIGIN,
     };
     let refused = Geometry::build_hosting(&k, &site, &[on]).unwrap_err();
     assert_eq!(

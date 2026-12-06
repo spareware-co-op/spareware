@@ -348,7 +348,7 @@ fn door_on(context: &Context, id: &str, host: &Element) -> Element {
         kind: "door".to_owned(),
         name: id.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: Recipe::construct(
             "door.single",
             serde_json::from_value(json!({ "width": 900, "thickness": 100, "height": 2100 }))
