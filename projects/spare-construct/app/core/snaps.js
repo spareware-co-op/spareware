@@ -63,6 +63,8 @@ const S_ = {
   settings: null,
   refused: null, // the last refusal said, so it is said once
   cycle: 0, // how many times Tab was pressed since the pointer last moved: which snap offered is taken
+  asked: null, // the last ask: { from: [x, y] mm or null, point: [x, y] mm where it landed }
+  exact: null, // a point, in steps, the next ask answers as it is (a typed length's)
 };
 
 // --- Settings ---
@@ -248,12 +250,26 @@ function onAxis(point, from, along) {
  * `before` are the last point and the one before it, `first` the chain's first, in millimetres,
  * when the tool has them; `skip` an element left out (one being dragged).
  */
-function snapped(at, { from = null, before = null, first = null, skip = null } = {}) {
+function snapped(at, context = {}) {
+  const point = answer(at, context);
+  // What was asked last and where it landed: the listening dimension reads it (core/listening.js).
+  S_.asked = { from: context.from ?? null, point };
+  return point;
+}
+
+function answer(at, { from = null, before = null, first = null, skip = null } = {}) {
   const pointer = [toSteps(at.x), toSteps(at.y)];
   const free = () => {
     S_.shown = null;
     return pointer.map(toMm);
   };
+  // A point given for this pick (a typed length's), taken as it is.
+  if (S_.exact) {
+    const given = S_.exact;
+    S_.exact = null;
+    S_.shown = null;
+    return given.map(toMm);
+  }
   const shapes = S_.package || pkg();
   const mm = pixelMm();
   // Snaps off, in the settings or for this pick (so), snap to nothing: no point, no increment.
@@ -414,7 +430,12 @@ window.addEventListener('pointermove', (event) => {
 window.addEventListener('pointerdown', (event) => {
   S_.pointer = event;
   S_.cycle = 0;
-  if (event.button === 0 && event.target.closest?.('#pv-canvas')) S_.override = null;
+  if (event.button === 0 && event.target.closest?.('#pv-canvas')) {
+    // The pick has been taken (the tools' own listeners run before this one): its override is
+    // spent, and what it asked is no longer what the pointer shows.
+    S_.override = null;
+    S_.asked = null;
+  }
 });
 
 // --- The Snaps dialog ---
@@ -490,4 +511,17 @@ ACT.stacksnapscheck = (button) => {
 
 register.layers({ id: 'snaps', order: 900, over: () => markSvg() });
 
-export { pointerAt, snapped };
+/** The last ask, while a tool picks: where it was from and where it landed (millimetres), or null. */
+const lastAsked = () => (S.tool === 'select' ? null : S_.asked);
+
+/** The next pick takes `point` (millimetres) as it is, with no snap: a typed length's point. */
+function pickExactly(point) {
+  S_.exact = point.map(toSteps);
+}
+
+/** Lets go of a point given for a pick that no tool took. */
+function dropExact() {
+  S_.exact = null;
+}
+
+export { dropExact, lastAsked, pickExactly, pointerAt, snapped };

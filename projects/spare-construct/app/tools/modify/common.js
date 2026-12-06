@@ -118,10 +118,14 @@ function degreesOf(text) {
  */
 const serverAngle = (degrees) => (Math.abs(degrees) === 360 ? '360°' : `${degrees === 0 ? 0 : -degrees}°`);
 
-/** The displacement a typed distance and angle (counter-clockwise on the plan) make, in whole millimetres. */
+/**
+ * The displacement a typed distance and angle (counter-clockwise on the plan) make, in millimetres
+ * on whole grid steps: exact along the plan's axes, otherwise the nearest step to the true point.
+ */
 function displacement(distance, degrees) {
   const radians = (degrees * Math.PI) / 180;
-  return [Math.round(distance * Math.cos(radians)), Math.round(-distance * Math.sin(radians))];
+  const onStep = (mm) => Math.round(mm * STEPS_PER_MM) / STEPS_PER_MM;
+  return [onStep(distance * Math.cos(radians)), onStep(-distance * Math.sin(radians))];
 }
 
 /** Ends the tool, as Esc does: back to selecting, the element still chosen. */

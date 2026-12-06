@@ -26,6 +26,8 @@ import './core/parameters.js';
 import './core/problems.js';
 import './core/dialogs.js';
 import './core/plan.js';
+import './core/listening.js';
+import './core/tempdims.js';
 import './core/viewport3d.js';
 import './tools/index.js';
 import { boot } from './core/hub.js';
