@@ -104,9 +104,14 @@ for (const page of [anna, ben]) await bhHolds(page, bhFloor, bhCornerMoved);
 pass('Anna drags a corner a metre on, and in both browsers that corner moves and every edge keeps its ID');
 await shot(anna, 'anna-floor-corner-dragged');
 // Ben opens the 3D view by the project browser: it holds the floor his page built from the dragged
-// boundary. Then he goes back to the plan he had open.
-const bhPlan = await ben.locator('#browser [data-act="view"][aria-current="true"]').getAttribute('data-a');
-check(bhPlan !== null, `Ben's project browser marks the plan he has open (${bhPlan})`);
+// boundary. Then he goes back to the plan he had open: a level's plan or a model view, whichever
+// the project browser marks.
+const bhOpenLeaf = '#browser :is([data-act="view"], [data-act="stackview"])[aria-current="true"]';
+const [bhPlanAct, bhPlan] = await ben.evaluate((sel) => {
+  const leaf = document.querySelector(sel);
+  return [leaf?.dataset.act ?? null, leaf?.dataset.a ?? null];
+}, bhOpenLeaf);
+check(bhPlan !== null, `Ben's project browser marks the plan he has open (${bhPlanAct} ${bhPlan})`);
 await ben.click('#browser [data-act="go"][data-a="3d"]');
 await ben.waitForSelector('#iso-canvas canvas');
 await ben.waitForFunction((id) => {
@@ -116,7 +121,8 @@ await ben.waitForFunction((id) => {
 await bhHolds(ben, bhFloor, bhCornerMoved);
 await shot(ben, 'ben-floor-corner-dragged-3d');
 pass('Ben opens the 3D view, and it holds the floor as Anna dragged it');
-await ben.click(`#browser [data-act="view"][data-a="${bhPlan}"]`);
+await ben.click(`#browser [data-act="${bhPlanAct}"][data-a="${bhPlan}"]`);
+await ben.waitForSelector(`#browser [data-act="${bhPlanAct}"][data-a="${bhPlan}"][aria-current="true"]`);
 await ben.waitForSelector('#pv-canvas svg');
 await ben.waitForFunction((id) => window.spare.pending.length === 0 && window.spare.elements.has(id), bhFloor);
 await undoOnce(anna, 'floor.boundary');
