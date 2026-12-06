@@ -337,6 +337,22 @@ mod tests {
         );
     }
 
+    /// A ceiling's underside is opened only by a void reaching up into the slab from it, not by
+    /// one that ends at it from below.
+    #[test]
+    fn a_ceiling_is_opened_only_by_a_void_reaching_into_it() {
+        let units = Units::on(crate::kernel::STEP).unwrap();
+        let slab = plan(&[50, 150], Vec::new());
+        let lights = [
+            recess(square(0, 50, 10), -200, -150),
+            recess(square(300, 300, 20), -260, -200),
+        ];
+        assert_eq!(
+            taken(&slab, true, &lights, units).unwrap().area,
+            Area::from_half_square_steps(2 * 100)
+        );
+    }
+
     /// Halves are rounded to the nearest, a half up, below zero as above.
     #[test]
     fn halves_round_to_the_nearest() {

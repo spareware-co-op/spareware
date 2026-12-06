@@ -14,7 +14,7 @@
 
 use construct_families::{Key, Recipe as FamilyRecipe};
 use construct_model::element::{DocRef, Element, Placement, Reference, Want};
-use construct_model::geometry::{Edition, FaceName, Geometry, GeometryError, Recipe};
+use construct_model::geometry::{Edition, FaceName, Geometry, GeometryError, Hosted, Recipe};
 use construct_params::{Angle, Length, Value};
 use construct_regen::families::{self, Heading};
 use construct_regen::hosting::{self, Hosting};
@@ -384,6 +384,97 @@ fn a_family_at_a_point_takes_any_grid_point_and_any_turn() {
     assert!(
         (2 * x - 1).pow(2) <= root && root <= (2 * x + 1).pow(2),
         "{x}"
+    );
+}
+
+/// A floor as a host of a family at a point gives the layers its voids cut, top first, each its
+/// function, its material and its faces' heights in grid steps; and asks its builder's rules what
+/// fits it (the kernel's `fits`), so a family inside the floor fits and one past its edge is
+/// refused in the builder's words.
+#[test]
+fn a_floor_host_gives_its_layers_and_asks_its_builder_what_fits() {
+    use construct_regen::hosting::point::Band;
+    let floor = slab("floor", &[50, 150]);
+    let kind = hosting::point_host(&floor).unwrap();
+    let band = |bottom: i64, top: i64| Band {
+        function: "structure".to_owned(),
+        material: "concrete-regular".to_owned(),
+        bottom,
+        top,
+    };
+    assert_eq!(
+        kind.layers(&floor).unwrap(),
+        [band(-50 * 6400, 0), band(-200 * 6400, -50 * 6400)]
+    );
+    let waste = family("W-1", WASTE);
+    let edition = Boxes.edition();
+    let at = |x: i64| Hosted {
+        key: "W-1",
+        recipe: &waste.recipe,
+        at: Placement { x, y: 1000, z: 0 },
+    };
+    assert_eq!(kind.fits(&edition, &floor, &[at(1000)]), Ok(()));
+    let outside = kind.fits(&edition, &floor, &[at(9000)]).unwrap_err();
+    assert_eq!(outside.code, "OpeningOutsideHost");
+    assert_eq!(
+        outside.message,
+        "family W-1 lies outside its floor: an opening is cut wholly inside the floor it is in"
+    );
+}
+
+/// What the families on a floor cut from it, asked without the engine (construct-regen's
+/// `kernel::recesses`): a 100 mm floor waste at (1000, 2000) mm, cut its default 500 mm deep, is
+/// one prism of its void `cut`, the grate's square about its point from 500 mm under the top face
+/// to the top face, in grid steps. Nothing hosted cuts nothing, and a host that is no floor or
+/// ceiling has no recesses.
+#[test]
+fn what_a_family_cuts_from_a_floor_is_listed_without_the_engine() {
+    let floor = slab("floor", &[50, 150]);
+    let waste = family("W-1", WASTE);
+    let hosted = [Hosted {
+        key: "W-1",
+        recipe: &waste.recipe,
+        at: Placement {
+            x: 1000,
+            y: 2000,
+            z: 0,
+        },
+    }];
+    let found = construct_regen::kernel::recesses(&floor, &hosted).unwrap();
+    assert_eq!(found.len(), 1);
+    let cut = &found[0];
+    assert_eq!(
+        (cut.key.as_str(), cut.role.as_str(), cut.low, cut.high),
+        ("W-1", "cut.0", -500 * 6400, 0)
+    );
+    let mut ring = cut.ring.clone();
+    ring.sort_unstable();
+    let s = 6400;
+    assert_eq!(
+        ring,
+        [
+            [950 * s, 1950 * s],
+            [950 * s, 2050 * s],
+            [1050 * s, 1950 * s],
+            [1050 * s, 2050 * s]
+        ]
+    );
+    assert_eq!(
+        construct_regen::kernel::recesses(&floor, &[])
+            .unwrap()
+            .len(),
+        0
+    );
+    let wall = Recipe::construct(
+        "wall.straight",
+        serde_json::from_value(json!({ "length": 4000, "thickness": 200, "height": 2700 }))
+            .unwrap(),
+    );
+    assert_eq!(
+        construct_regen::kernel::recesses(&wall, &hosted)
+            .unwrap()
+            .len(),
+        0
     );
 }
 

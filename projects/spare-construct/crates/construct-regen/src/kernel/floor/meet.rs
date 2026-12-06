@@ -697,4 +697,153 @@ mod tests {
         let wider = [[0, 0], [10, 0], [10, 5], [0, 5], [5, 9]];
         assert_eq!(hull(&wider), vec![[0, 0], [10, 0], [10, 5], [5, 9], [0, 5]]);
     }
+
+    /// Three points are a hull of their own, anticlockwise from the leftmost; three in a line are
+    /// a hull of their two ends.
+    #[test]
+    fn three_points_make_a_hull_anticlockwise() {
+        assert_eq!(
+            hull(&[[0, 0], [0, 10], [10, 0]]),
+            vec![[0, 0], [10, 0], [0, 10]]
+        );
+        assert_eq!(hull(&[[0, 0], [5, 0], [10, 0]]), vec![[0, 0], [10, 0]]);
+    }
+
+    /// A corner of one outline on the middle of another's side is a meeting, whichever outline is
+    /// named first: the corner ends one of its sides and starts the next, and lies on the other's
+    /// side without crossing it.
+    #[test]
+    fn a_corner_on_another_side_meets_it() {
+        let a = square(0, 0, 10);
+        let below: Vec<Point> = vec![[4, -5], [6, -5], [5, 0]];
+        assert!(meets(&a, &below), "the side named first");
+        assert!(meets(&below, &a), "the corner named first");
+    }
+
+    /// Outlines apart do not meet, though a corner of each lies in the box of the other's
+    /// slanting side: a corner off a side's line is not on it.
+    #[test]
+    fn a_corner_beside_a_slanting_side_is_not_on_it() {
+        let triangle: Vec<Point> = vec![[0, 0], [10, 0], [0, 10]];
+        // Its slanting sides, and the corner between them, on x + y = 12.
+        let beyond: Vec<Point> = vec![[6, 6], [14, -2], [14, 14], [-2, 14]];
+        assert!(!meets(&triangle, &beyond));
+        assert!(!meets(&beyond, &triangle));
+    }
+
+    /// An outline outside another, its first corner level with the other's corner, does not meet
+    /// it: a side that ends level with the point does not pass it.
+    #[test]
+    fn a_point_level_with_a_corner_outside_is_outside() {
+        let arrow: Vec<Point> = vec![[0, 0], [10, 5], [0, 10]];
+        assert!(!meets(&square(-5, 5, 1), &arrow));
+    }
+
+    /// An outline drawn clockwise shares area with a convex one just as drawn anticlockwise.
+    #[test]
+    fn an_outline_drawn_clockwise_shares_area() {
+        let piece = vec![[0, 0], [4000, 0], [3600, 400], [400, 400]];
+        let mut ring = square(1950, 150, 100);
+        ring.reverse();
+        assert!(shares_area(&ring, &piece));
+    }
+
+    /// A slanting side that starts off the axis bounds what it encloses: the triangle (0, 2),
+    /// (4, 2), (0, 6) covers 8.
+    #[test]
+    fn a_slanting_side_off_the_axis_bounds_what_is_covered() {
+        let triangle: Vec<Point> = vec![[0, 2], [4, 2], [0, 6]];
+        assert_eq!(covered(&[&triangle], None), ratio(8, 1));
+    }
+
+    /// Two triangles away from the origin whose sides cross at (7/2, 1/2): they cover 2 and 6,
+    /// with 3/2 of it shared, 13/2 in all.
+    #[test]
+    fn a_crossing_away_from_the_origin_is_counted_exactly() {
+        let (t1, t2): (Vec<Point>, Vec<Point>) =
+            (vec![[2, 0], [4, 0], [2, 2]], vec![[2, 0], [8, 2], [2, 2]]);
+        assert_eq!(covered(&[&t1, &t2], None), ratio(13, 2));
+    }
+
+    /// A side with its heights the wrong way up, or one of no length, is left nowhere.
+    #[test]
+    fn a_side_upside_down_or_of_no_length_is_not_left() {
+        assert!(!side_left(([10, 0], [10, 10]), [5, 3], &[]), "upside down");
+        assert!(!side_left(([1, 1], [1, 1]), [0, 10], &[]), "no length");
+    }
+
+    /// A void only above the side's heights takes no part: beside a void over all of them, the
+    /// side is not left, though another void beside it runs from 20 to 30.
+    #[test]
+    fn a_void_above_the_heights_does_not_cut_them() {
+        let beside = square(10, 0, 10);
+        assert!(!side_left(
+            ([10, 0], [10, 10]),
+            [0, 10],
+            &[(&beside, [0, 10]), (&beside, [20, 30])]
+        ));
+    }
+
+    /// A side inside one prong of a U is not left, though its line runs on across the notch and
+    /// through the other prong: only sides crossing the side itself cut it.
+    #[test]
+    fn a_side_in_one_prong_of_a_u_is_not_left() {
+        let u: Vec<Point> = vec![
+            [0, 0],
+            [30, 0],
+            [30, 20],
+            [20, 20],
+            [20, 10],
+            [10, 10],
+            [10, 20],
+            [0, 20],
+        ];
+        assert!(!side_left(([2, 15], [4, 15]), [0, 10], &[(&u, [0, 10])]));
+    }
+
+    /// A side against a void whose corner lies on the side's line beyond its end, past a notch, is
+    /// not left: only corners on the side itself cut it.
+    #[test]
+    fn a_corner_on_the_line_beyond_a_side_does_not_cut_it() {
+        let notched: Vec<Point> = vec![[0, -10], [20, -10], [20, 0], [15, -5], [10, 0], [0, 0]];
+        assert!(!side_left(
+            ([0, 0], [10, 0]),
+            [0, 10],
+            &[(&notched, [0, 10])]
+        ));
+    }
+
+    /// A side against two voids end to end, each with a side running the other way along half of
+    /// it, is not left: along x, with the voids below it, and up y, with them to its right.
+    #[test]
+    fn a_side_against_two_voids_end_to_end_is_not_left() {
+        let all = [0, 10];
+        let (first, second) = (square(0, -5, 5), square(5, -5, 5));
+        assert!(
+            !side_left(([0, 0], [10, 0]), all, &[(&first, all), (&second, all)]),
+            "along x"
+        );
+        let (lower, upper) = (square(0, 0, 5), square(0, 5, 5));
+        assert!(
+            !side_left(([0, 0], [0, 10]), all, &[(&lower, all), (&upper, all)]),
+            "up y"
+        );
+    }
+
+    /// A side one step long, away from the origin, against a void's side running the other way
+    /// is not left, along x or along y.
+    #[test]
+    fn a_short_side_away_from_the_origin_against_a_void_is_not_left() {
+        let all = [0, 10];
+        let below = square(10, -1, 1);
+        assert!(
+            !side_left(([10, 0], [11, 0]), all, &[(&below, all)]),
+            "along x"
+        );
+        let right = square(0, 10, 1);
+        assert!(
+            !side_left(([0, 10], [0, 11]), all, &[(&right, all)]),
+            "along y"
+        );
+    }
 }
