@@ -48,7 +48,7 @@ A parameter can be given by a formula of others, such as `Width - 2 * Frame` ([c
 | [`construct-shapes`](../crates/construct-shapes) | The geometry for the browser | Unit tests, and every browser's checkpoints |
 | [`shapes-kernel`](shapes-kernel) | The geometry kernel's builder for the browser, for a document on the kernel; its own workspace, since it links solidcore | [package.rs](shapes-kernel/tests/package.rs), [same_bytes.mjs](tests/browser/same_bytes.mjs), and every browser's checkpoints |
 | [`construct-workshop`](../crates/construct-workshop) | Workshop's parts, built by the geometry kernel, for the browser; this server serves its page at `/workshop/` | [kernel.rs](../crates/construct-workshop/tests/kernel.rs) |
-| [app](../app) | The browser app on the demo's layout | [Real browsers](tests/browser/two_browsers.mjs) |
+| [app](../app) | The browser app on the demo's layout | [Real browsers](tests/browser) |
 | This folder | The web layer, the live channel, seed data, deployment | [Rules in-memory](tests/service.rs), [the swap](tests/swap.rs), [the checklist](tests/checklist.rs) |
 
 | Outside program | What it is | Licence |
@@ -95,6 +95,10 @@ npm ci
 node two_browsers.mjs
 ```
 
+The test is [helpers.mjs](tests/browser/helpers.mjs), the helpers every section shares, and one file a section in [tests/browser/sections](tests/browser/sections), run in the order of their names as one module, so a section uses what a section before it declared ([parts.mjs](tests/browser/parts.mjs) says how; `node split.mjs --list` lists them). A new section is a new file there and nothing else is edited: named to sort after the section it follows (`0740-<words>.mjs` after `0730-...`; letters for one between two, `0430a-...`), it starts with its heading, `console.log('\n   <label>');`, then its `// Covers:` lines. `START_AT=<label words> ONLY=1` runs one section on a saved state ([sections.mjs](tests/browser/sections.mjs)), and a failure names the section's file and line.
+
+To move your section, on a branch that changed the old one-file `two_browsers.mjs`: merge main in, and while the merge stops on `two_browsers.mjs`, run `node split.mjs --move` in `tests/browser`. It puts each section your branch added into its own file, writes each one it changed into its file, and puts main's `two_browsers.mjs` back; then `git add sections two_browsers.mjs` and finish the merge. A section main changed too, a section your branch moved (its place among the others changed, with its text changed or not), or a change to the prelude (now `helpers.mjs`), it names, and writes nothing: make that change by hand. Only section files go in `sections/` (a file that is not one, or a folder, is refused by name, never skipped), and `two_browsers.sections.mjs`, which a run writes beside the test and removes when it ends, is ignored by git.
+
 The kit's and Construct's crates are tested from the repository root: `cargo test -p kit-core -p kit-ops -p kit-store -p kit-sync`, and `cargo test -p construct-model -p construct-regen -p construct-shapes -p construct-api --all-features`. The kit's services are their own workspace, `projects/kit/services`.
 
 After changing what the geometry builds, run `bash scripts/build-shapes.sh` and commit `app/pkg`. It needs the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.118.
@@ -113,7 +117,7 @@ Run `cargo fmt` here, never `cargo fmt --all`: it follows the path dependencies 
 
 ## Acceptance checklist
 
-This is the owner's test of the whole stack, and it stays the test as the stack grows. Last run on 31 October 2026, in release builds, on a 12-core Linux machine with TiKV sized for the free server. [tests/checklist.rs](tests/checklist.rs) runs it against the real programs, and [tests/browser](tests/browser/two_browsers.mjs) runs it again in real Edge browsers with real mouse drags, on the demo page.
+This is the owner's test of the whole stack, and it stays the test as the stack grows. Last run on 31 October 2026, in release builds, on a 12-core Linux machine with TiKV sized for the free server. [tests/checklist.rs](tests/checklist.rs) runs it against the real programs, and [tests/browser](tests/browser) runs it again in real Edge browsers with real mouse drags, on the demo page.
 
 | # | Check | Result |
 | --- | --- | --- |
