@@ -42,6 +42,8 @@ import './modify/copy.js';
 import './modify/rotate.js';
 import './modify/mirror.js';
 import './modify/array.js';
+import './modify/align.js';
+import './modify/offset.js';
 import './views/sectionview.js';
 import './views/section.js';
 import './views/elevation.js';
