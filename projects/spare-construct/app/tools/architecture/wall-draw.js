@@ -33,16 +33,16 @@ import { WRAP_ENDS, WRAP_INSERTS, chosenWallType, makeDefaultWalls, materialName
 import * as shapes from './wall-shapes.js';
 import { lengthOf } from '../modify/common.js';
 
-// The Draw panel: each way, its words, the clicks it takes (after a chain's own start), and the icon.
+// The Draw panel: each way of drawing, its name, and the ribbon's icon for it.
 const WAYS = [
-  ['line', 'Line', 'line'],
-  ['rect', 'Rectangle', 'rect'],
-  ['inscribed', 'Inscribed polygon', 'polygon'],
-  ['circumscribed', 'Circumscribed polygon', 'polygon'],
-  ['circle', 'Circle', 'circle'],
-  ['three', 'Start-end-radius arc', 'arc'],
-  ['centre', 'Centre-ends arc', 'arc'],
-  ['tangent', 'Tangent end arc', 'arc'],
+  ['line', 'Line', 'wall'],
+  ['rect', 'Rectangle', 'box'],
+  ['inscribed', 'Inscribed polygon', 'shape'],
+  ['circumscribed', 'Circumscribed polygon', 'shape'],
+  ['circle', 'Circle', 'zone'],
+  ['three', 'Start-end-radius arc', 'turnl'],
+  ['centre', 'Centre-ends arc', 'turnr'],
+  ['tangent', 'Tangent end arc', 'route'],
 ];
 const CHAINED = new Set(['line', 'three', 'centre', 'tangent']);
 
@@ -155,7 +155,12 @@ CHG.stackwallline = (select) => {
 };
 CHG.stackwallchain = (box) => {
   tool().chain = box.checked;
-  if (!box.checked) endChain();
+  if (box.checked) return;
+  // Unticked mid-chain: the chain ends there, and the next wall starts from the next point picked.
+  endChain();
+  tool().points = [];
+  S.pend = null;
+  changed();
 };
 CHG.stackwalloffset = (input) => {
   if (mmOf(input.value) === null) say('Type the offset as a length: 200, 200 mm or 0.2 m.');
@@ -341,7 +346,8 @@ function made(way, points, last) {
       return [shapes.centreArc(centre, start, end)];
     }
     case 'tangent': {
-      const arc = shapes.tangentArc(last.end, last.along, points[0]);
+      // From the chain's last end (the first point), to the point picked.
+      const arc = shapes.tangentArc(last.end, last.along, points.at(-1));
       return arc ? [arc] : null;
     }
     default:

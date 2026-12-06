@@ -1018,7 +1018,8 @@ async fn the_wall_types_list_names_every_location_line() {
             ("exterior-core-face", "Exterior core face"),
             ("interior-core-face", "Interior core face"),
         ]
-    );    assert_eq!(view.category, WALLS.0);
+    );
+    assert_eq!(view.category, WALLS.0);
 }
 
 /// A wall drawn with joins disallowed (`allow` no, the options bar's join status) keeps them

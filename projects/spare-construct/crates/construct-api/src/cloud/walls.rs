@@ -957,6 +957,33 @@ fn drawn_recipe(
     Recipe::construct(op, recipe_args)
 }
 
+/// Whether a new wall may be drawn with joins disallowed (`allow` no): a layered wall may, a
+/// stacked wall's ends are not set this way. The error is the refusal, in words.
+fn joins_can_be_disallowed(allow: Option<bool>, is_stack: bool, name: &str) -> Result<(), String> {
+    if allow == Some(false) && is_stack {
+        return Err(format!(
+            "{name} is of a stacked wall type: joins are allowed or disallowed at the ends of a layered wall."
+        ));
+    }
+    Ok(())
+}
+
+/// A new wall's recipe as drawn: with joins disallowed (`allow` no, the options bar's join status)
+/// its `joining` disallows them at both its ends, as `wall.join.end` would at each; allowed, or left
+/// out, it is as it was.
+fn joins_as_drawn(mut recipe: Recipe, allow: Option<bool>) -> Recipe {
+    if allow == Some(false) {
+        let joining = Joining {
+            allowed: [false, false],
+            ..Joining::default()
+        };
+        if let Some(value) = joining.to_json() {
+            recipe.args.insert(JOINING.to_owned(), value);
+        }
+    }
+    recipe
+}
+
 /// The arc a `wall.draw` of a curved wall asks for (piece A102): round `centre` from `start` to
 /// the direction of `end`, the way `turn` says, or from `start` through `through` to `end`; `None`
 /// for a straight wall. The inner error is the refusal, in words.
@@ -1045,6 +1072,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         if is_stack && arc.is_some() {
             return Err(format!("{name}: a stacked wall runs straight."));
         }
+        joins_can_be_disallowed(args.allow, is_stack, &name)?;
         Ok::<_, String>((start, end, arc, own_values(context, &ty, &args)?))
     })();
     let (start, end, arc, mut props) = match shaped {
@@ -1057,22 +1085,10 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         Err(refusal) => return Ok(Err(refusal)),
     };
 
-    let mut recipe = drawn_recipe((start, end), arc.as_ref(), height, is_stack);
-    // Drawn with joins disallowed (the options bar's join status): at both its ends.
-    if args.allow == Some(false) {
-        if is_stack {
-            return Ok(Err(format!(
-                "{name} is of a stacked wall type: joins are allowed or disallowed at the ends of a layered wall."
-            )));
-        }
-        let joining = Joining {
-            allowed: [false, false],
-            ..Joining::default()
-        };
-        if let Some(value) = joining.to_json() {
-            recipe.args.insert(JOINING.to_owned(), value);
-        }
-    }
+    let recipe = joins_as_drawn(
+        drawn_recipe((start, end), arc.as_ref(), height, is_stack),
+        args.allow,
+    );
     let record = Element {
         id: id.clone(),
         document: run.document.clone(),
