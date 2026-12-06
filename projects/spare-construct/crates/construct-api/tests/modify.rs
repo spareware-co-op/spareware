@@ -1,8 +1,9 @@
 //! The modify commands through the edit log, on the test store: a wall moved, turned, mirrored,
 //! copied and arrayed with the door and the opening it hosts; a door slid along its wall alone;
 //! a floor moved with its opening; a room and a grid copied under new numbers and names; each one
-//! undo step; every refusal in words, writing nothing; and the log replayed from empty to the same
-//! bytes.
+//! undo step; a selection of walls, a door and an opening deleted as one step, a hosted element
+//! before its host whatever their IDs, all or nothing; every refusal in words, writing nothing; and
+//! the log replayed from empty to the same bytes.
 
 // The crate denies these outside tests (Cargo.toml); clippy.toml's allow-*-in-tests settings don't
 // reach helpers outside `#[test]` functions, and a broken helper must stop the test loudly.
@@ -15,6 +16,7 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
+use construct_api::cloud::deleting::MOST_DELETED;
 use construct_api::cloud::undo::{self, State};
 use construct_api::cloud::{Access, ProjectCommands, walls};
 use construct_model::element::Element;
@@ -853,6 +855,244 @@ async fn another_persons_claim_refuses_a_modify() {
     assert_eq!(refused, "ben is working on this.");
 }
 
+/// A selection of two walls, a door and an opening is deleted as one entry of the log, whatever
+/// order it was named in, each by its own kind's command; one undo brings every record and piece
+/// back and the walls are built with what they host again; a redo deletes them again.
+#[tokio::test]
+async fn a_selection_is_deleted_in_one_step_and_one_undo_brings_it_all_back() {
+    let stack = Stack::new().await;
+    a_house(&stack).await;
+    let cuts = cuts_of(&stack, "W-1").await;
+    let records = stack.rows("record").await;
+    let pieces = stack.rows("piece").await;
+    let all = ["W-1", "O-1", "W-2", "F-1"];
+    stack
+        .edit("modify.delete", json!({ "elements": all }))
+        .await
+        .unwrap();
+    for id in all {
+        assert!(stack.record(id).await.is_none(), "{id}");
+    }
+    assert_eq!(
+        stack.state("anna").await.undo.map(|step| step.cmd),
+        Some("modify.delete".to_owned())
+    );
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(stack.rows("record").await, records);
+    assert_eq!(stack.rows("piece").await, pieces);
+    assert_eq!(cuts_of(&stack, "W-1").await, cuts);
+    // The one undo took the whole selection back: the step before it is next.
+    assert_eq!(
+        stack.state("anna").await.undo.map(|step| step.cmd),
+        Some("opening.place".to_owned())
+    );
+    stack.edit("edit.redo", json!({})).await.unwrap();
+    for id in all {
+        assert!(stack.record(id).await.is_none(), "{id}");
+    }
+}
+
+/// A door whose ID sorts after its wall's is deleted before the wall, so the wall hosts nothing
+/// when its turn comes; named alone, the wall takes its door with it.
+#[tokio::test]
+async fn a_hosted_element_goes_before_its_host_whatever_their_ids() {
+    let stack = Stack::new().await;
+    a_house(&stack).await;
+    let door = json!({ "element": "Z-1", "family": DOOR, "type": "d900x2100", "host": "W-2",
+                       "side": "exterior", "along": "1500 mm" });
+    stack.edit("family.place", door).await.unwrap();
+    stack
+        .edit("modify.delete", json!({ "elements": ["W-2"] }))
+        .await
+        .unwrap();
+    assert!(stack.record("W-2").await.is_none());
+    assert!(stack.record("Z-1").await.is_none());
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert!(stack.record("W-2").await.is_some());
+    assert!(stack.record("Z-1").await.is_some());
+    stack
+        .edit("modify.delete", json!({ "elements": ["W-2", "Z-1"] }))
+        .await
+        .unwrap();
+    assert!(stack.record("W-2").await.is_none());
+    assert!(stack.record("Z-1").await.is_none());
+}
+
+/// A wall named alone goes with its door and its opening, in one step that one undo takes back
+/// whole; the floor it does not host stays. Another person's claim on the door refuses the
+/// wall's delete, in the door's command's words, and nothing is written.
+#[tokio::test]
+async fn a_host_goes_with_what_it_hosts_in_one_step() {
+    let stack = Stack::new().await;
+    a_house(&stack).await;
+    let records = stack.rows("record").await;
+    stack
+        .edit_as("ben", "element.claim", json!({ "element": "F-1" }))
+        .await
+        .unwrap();
+    let claimed = stack.rows("piece").await;
+    let refused = stack
+        .edit("modify.delete", json!({ "elements": ["W-1"] }))
+        .await
+        .unwrap_err();
+    assert_eq!(refused, "ben is working on this.");
+    assert_eq!(stack.rows("piece").await, claimed);
+    stack
+        .edit_as("ben", "element.release", json!({ "element": "F-1" }))
+        .await
+        .unwrap();
+    stack
+        .edit("modify.delete", json!({ "elements": ["W-1"] }))
+        .await
+        .unwrap();
+    for id in ["W-1", "F-1", "O-1"] {
+        assert!(stack.record(id).await.is_none(), "{id}");
+    }
+    assert!(stack.record("W-2").await.is_some());
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(stack.rows("record").await, records);
+}
+
+/// Writes `count` copies of an element's record straight into the store as new elements of the
+/// document, numbered from `from`: only the size of a selection is under test, so no command
+/// makes them.
+async fn copies(stack: &Stack, id: &str, from: usize, count: usize) {
+    let record = stack.record(id).await.unwrap();
+    let mut txn = stack.store.begin().await.unwrap();
+    for n in from..from + count {
+        let copy = i(&format!("{id}-{n:05}"));
+        let hash = i(&format!("h-{id}-{n:05}"));
+        let mut element = record.clone();
+        element.id = copy.clone();
+        let pointer = kit_store::Place::Piece {
+            project: i("p"),
+            document: i(DOCUMENT),
+            piece: copy,
+        };
+        txn.put(pointer.key(), to_row(&hash.to_string()).unwrap())
+            .await
+            .unwrap();
+        let place = kit_store::Place::Record {
+            project: i("p"),
+            hash,
+        };
+        txn.put(place.key(), to_row(&element).unwrap())
+            .await
+            .unwrap();
+    }
+    txn.commit().await.unwrap();
+}
+
+/// The most deleted at once counts what goes with the elements named. A wall with its door, its
+/// opening and copies of the opening, the most in all, passes the count and is refused only by
+/// ben's claim on the door; one copy more and the count refuses it before anything is looked at.
+#[tokio::test]
+async fn the_most_deleted_at_once_counts_what_goes_with_a_host() {
+    let stack = Stack::new().await;
+    a_house(&stack).await;
+    stack
+        .edit_as("ben", "element.claim", json!({ "element": "F-1" }))
+        .await
+        .unwrap();
+    // W-1, F-1 and O-1 are three.
+    copies(&stack, "O-1", 0, MOST_DELETED - 3).await;
+    let wall = json!({ "elements": ["W-1"] });
+    let refused = stack.edit("modify.delete", wall.clone()).await.unwrap_err();
+    assert_eq!(refused, "ben is working on this.");
+    copies(&stack, "O-1", MOST_DELETED - 3, 1).await;
+    let refused = stack.edit("modify.delete", wall).await.unwrap_err();
+    assert_eq!(
+        refused,
+        format!("At most {MOST_DELETED} elements are deleted at once.")
+    );
+}
+
+/// The door is deleted first and the wall is refused, as another person is working on it: the
+/// refusal is the wall's, and nothing is written, the door included.
+#[tokio::test]
+async fn a_delete_refused_part_way_writes_nothing() {
+    let stack = Stack::new().await;
+    a_house(&stack).await;
+    stack
+        .edit_as("ben", "element.claim", json!({ "element": "W-2" }))
+        .await
+        .unwrap();
+    let records = stack.rows("record").await;
+    let pieces = stack.rows("piece").await;
+    let refused = stack
+        .edit("modify.delete", json!({ "elements": ["F-1", "W-2"] }))
+        .await
+        .unwrap_err();
+    assert_eq!(refused, "ben is working on this.");
+    assert_eq!(stack.rows("record").await, records);
+    assert_eq!(stack.rows("piece").await, pieces);
+}
+
+/// Every refusal of a delete is in words and writes nothing; a name sent twice is one element.
+#[tokio::test]
+async fn a_delete_is_refused_in_words() {
+    let stack = Stack::new().await;
+    a_house(&stack).await;
+    let pieces = stack.rows("piece").await;
+    let most: Vec<String> = (0..10_000).map(|n| format!("X-{n:05}")).collect();
+    let more: Vec<String> = (0..=10_000).map(|n| format!("X-{n:05}")).collect();
+    for (args, refusal) in [
+        (
+            json!({ "elements": [] }),
+            "Choose the elements to delete first.",
+        ),
+        (
+            json!({ "elements": ["W-1", "W 2"] }),
+            "\"W 2\" is not an element's ID.",
+        ),
+        (
+            json!({ "elements": ["W-1", "NOT-HERE"] }),
+            "NOT-HERE is not in this model.",
+        ),
+        // As many as may be deleted at once are read; the first is not in the model.
+        (json!({ "elements": most }), "X-00000 is not in this model."),
+        (
+            json!({ "elements": more }),
+            "At most 10000 elements are deleted at once.",
+        ),
+    ] {
+        let refused = stack.edit("modify.delete", args).await.unwrap_err();
+        assert_eq!(refused, refusal);
+    }
+    let refused = stack
+        .edit("modify.delete", json!({ "elements": ["W-2"], "copy": "C" }))
+        .await
+        .unwrap_err();
+    assert!(refused.starts_with("That edit isn't valid: "), "{refused}");
+    assert_eq!(stack.rows("piece").await, pieces);
+    stack
+        .edit("modify.delete", json!({ "elements": ["W-2", "W-2"] }))
+        .await
+        .unwrap();
+    assert!(stack.record("W-2").await.is_none());
+}
+
+/// Another person's live claim on an element of the selection refuses the delete.
+#[tokio::test]
+async fn another_persons_claim_refuses_a_delete() {
+    let stack = Stack::new().await;
+    a_house(&stack).await;
+    stack
+        .edit_as("ben", "element.claim", json!({ "element": "W-2" }))
+        .await
+        .unwrap();
+    let pieces = stack.rows("piece").await;
+    let refused = stack
+        .edit(
+            "modify.delete",
+            json!({ "elements": ["F-1", "O-1", "W-1", "W-2"] }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused, "ben is working on this.");
+    assert_eq!(stack.rows("piece").await, pieces);
+}
+
 #[tokio::test]
 async fn replaying_the_log_from_empty_gives_the_same_bytes() {
     let stack = Stack::new().await;
@@ -897,6 +1137,14 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
             "modify.array",
             json!({ "elements": ["W-2"], "count": 4, "span": ["1 m", "1 m"], "copy": "L" }),
         ),
+        // The wall goes with its door and its opening.
+        ("modify.delete", json!({ "elements": ["W-1"] })),
+        (
+            "modify.delete",
+            json!({ "elements": ["W-1", "F-1", "O-1"] }),
+        ),
+        ("edit.undo", json!({})),
+        ("edit.redo", json!({})),
     ] {
         let _ = stack.edit(cmd, args).await;
     }

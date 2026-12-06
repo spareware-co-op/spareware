@@ -557,13 +557,13 @@ function letGoOfALine() {
   queueDraw();
 }
 
-// In the plan, before the elements' own handlers: the dimension tool's picks, a reference being added,
-// and a pick of a dimension.
+// In the plan, before the elements' own handlers: a reference being added to the selected dimension,
+// and a pick of a dimension. The dimension tool's own picks are its `press` (register.tools, below).
 document.addEventListener(
   'pointerdown',
   (event) => {
     if (event.button !== 0 || S.screen !== 'plan' || !event.target.closest?.('#pv-canvas svg')) return;
-    if (S.tool === 'dim' || (DM.adding && S.tool === 'select')) {
+    if (DM.adding && S.tool === 'select') {
       event.stopPropagation();
       dimClick(event);
       return;
@@ -778,13 +778,25 @@ function dimRibbon(config) {
   });
 }
 
+/** The dimension tool: first in the Annotate tab's Dimension panel, in the Modify tab's Measure panel and on the quick access bar. */
+function dimButtons(config) {
+  const tab = (id) => config.tabs?.find((one) => one.id === id);
+  const panel = tab('ann')?.panels.find((p) => p.label === 'Dimension');
+  if (!panel || panel.items.some((item) => item.a === 'architecture:dim')) return;
+  panel.items.unshift(DT_('architecture', 'dim'));
+  tab('mod')?.panels.find((p) => p.label === 'Measure')?.items.push({ stack: [DT_('architecture', 'dim')] });
+  config.quick?.push({ label: 'Dimension', icon: 'dim', act: 'dtool', a: 'architecture:dim' });
+}
+
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
-register.tools({ id: 'dim', discipline: 'architecture', order: 60 });
+register.tools({ id: 'dim', discipline: 'architecture', order: 60, press: (event) => dimClick(event) });
+register.ribbons({ id: 'dimension-tool', order: 5, ribbon: (config) => dimButtons(config) });
 register.ribbons({ id: 'dimension', order: 1020, ribbon: (config) => dimRibbon(config) });
 register.hints({ id: 'dimension', order: 20, hint: () => (S.tool === 'dim' || DM.adding ? dimHint() : undefined) });
 register.palettes({ id: 'dimension', order: 90, palette: () => (S.tool === 'dim' && canEdit() ? dimToolHtml() : undefined) });
 register.selections({ id: 'dimension', order: 10, selection: (id) => (ownDimension(id) ? dimProperties(ownDimension(id)) : undefined) });
 register.layers({ id: 'dimensions', order: 40, over: (scale) => dimensionsSvg(scale) });
+register.picks({ id: 'dimensions', order: 40, pick: 'g.dim.own', key: 'dim' });
 register.models({ id: 'dimensions', order: 70, forget: () => forgetDimensions() });
 
 // What files loaded before this one use from it, bound once it has loaded.

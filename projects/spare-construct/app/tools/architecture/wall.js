@@ -368,10 +368,18 @@ function onWall(wall, at, width) {
   const middle = along ? box.y + box.d / 2 : box.x + box.w / 2;
   return {
     exterior: along ? at.y < middle : at.x > middle,
-    offset: (along ? snapped(at)[0] - box.x : snapped(at)[1] - box.y) - width / 2,
+    // On a whole grid step, as the server stores where it sits along the wall.
+    offset: Math.round(((along ? snapped(at)[0] - box.x : snapped(at)[1] - box.y) - width / 2) * STEPS_PER_MM) / STEPS_PER_MM,
     thickness: along ? box.d : box.w,
     axis: along ? 'x' : 'y',
   };
+}
+
+/** The Architecture tab's Build panel starts with the wall tool. */
+function wallRibbon(config) {
+  const build = config.tabs?.find((tab) => tab.id === 'arch')?.panels.find((panel) => panel.label === 'Build');
+  if (!build || build.items.some((item) => item.a === 'architecture:wall')) return;
+  build.items.unshift(DT_('architecture', 'wall'));
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
@@ -382,6 +390,7 @@ register.snapItems({
   id: 'wall',
   from: () => (S.tool === 'wall' && S.pend ? { from: C.wallTool.points.at(-1), before: C.wallTool.points.at(-2) } : undefined),
 });
+register.ribbons({ id: 'wall', order: 1, ribbon: (config) => wallRibbon(config) });
 register.hints({
   id: 'wall',
   order: 70,

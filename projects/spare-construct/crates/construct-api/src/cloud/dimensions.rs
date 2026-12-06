@@ -75,7 +75,7 @@ pub use auto::AutoDimensionTool;
 
 use crate::cloud::elements::ElementTool;
 use crate::cloud::elements::write_record;
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use construct_categories::DIMENSIONS;
 use construct_dimensions::{
     Curve, DIMENSION_KIND, Dimension, DimensionError, Dimensions, Direction, Edge, Feature, Figure,
@@ -167,6 +167,12 @@ impl Tool for DimensionTool {
         _whole: bool,
     ) -> Result<Result<(), String>, StoreError> {
         undo_rules(txn, project, document, written, deleted).await
+    }
+
+    // A dimension; a dimension style is not part of a selection.
+    fn deletion(record: &Element) -> Option<Deletion> {
+        (record.kind == DIMENSION_KIND)
+            .then(|| Deletion::by("dimension.delete", "dimension", record))
     }
 }
 

@@ -293,7 +293,7 @@ async function embedCurtain(at) {
     element: newId('CW'),
     host: wall.el.id,
     side: spot.exterior ? 'exterior' : 'interior',
-    along: `${spot.offset} mm`,
+    along: typedMm(spot.offset),
     up: C.curtainTool.up,
     length: `${width} mm`,
     height: C.curtainTool.embedHeight,

@@ -84,7 +84,7 @@ function railingsView() {
  * stair out from the stair as it stands, and the log names only the stair).
  */
 function railingsChanged(entry) {
-  if (/^(railing|stair|level|view)\.|^edit\.(undo|redo)$/.test(entry.cmd)) C.railingsEpoch += 1;
+  if (/^(railing|stair|level|view)\.|^edit\.(undo|redo)$|^modify\.delete$/.test(entry.cmd)) C.railingsEpoch += 1;
   if (/^stair\./.test(entry.cmd)) {
     fillAgain(entry.target, C.elements, entry.seq, isRailing);
   }
@@ -439,7 +439,7 @@ ACT.railingaddpoint = () => {
   // The new point goes on in the direction of the last segment, as far again.
   const points = pathPoints(piece.el);
   const [[px, py], [lx, ly]] = points.slice(-2).map(([x, y]) => [parseFloat(x), parseFloat(y)]);
-  sendPath([...points, [`${lx + (lx - px)} mm`, `${ly + (ly - py)} mm`]]);
+  sendPath([...points, [typedMm(lx + (lx - px)), typedMm(ly + (ly - py))]]);
 };
 ACT.railingdroppoint = (button) => {
   const piece = C.elements.get(S.sel);

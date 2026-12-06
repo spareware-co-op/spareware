@@ -13,6 +13,7 @@ import { edit } from './channel.js';
 import { STEPS_PER_MM, storedPlacement, typedMm } from './placement.js';
 import { snapped } from './snaps.js';
 import { parametersTable, paramsFor, typeCell } from './parameters.js';
+import { markChosen } from './selection.js';
 
 // --- The plan viewport ---
 
@@ -224,6 +225,7 @@ function drawPlanNow() {
   shapes += late.lineSketch();
   const underDrawing = C.drawn?.svg && C.drawn.view === C.openView ? ' drawn' : '';
   canvas.innerHTML = `${entries('layers').map((layer) => (layer.note ? layer.note() : '')).join('')}<svg class="dw pan${underDrawing}${S.tool !== 'select' ? ' press' : ''}" viewBox="${viewBox(S.view)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(view?.name || '')}"><rect class="paper" x="-20000" y="-20000" width="80000" height="80000"/>${shapes}</svg>`;
+  markChosen(canvas, replaced); // more than one chosen: each marked (core/selection.js)
   for (const entry of C.arriving.splice(0)) {
     const now = Date.now();
     C.latencies.push(now - entry.author_ms);
@@ -312,14 +314,21 @@ function watchThePlan() {
     const at = toModel(event);
     // The grabbed point goes where the snaps put the pointer, the element itself left out.
     const [px, py] = snapped(at, { skip: drag.id });
-    const x = px - drag.dx;
-    const y = py - drag.dy;
+    // In whole grid steps, as the server stores it and every other page reads it back, so the
+    // number held here is the very one they hold (a difference of two step fractions is not).
+    const onStep = (mm) => Math.round(mm * STEPS_PER_MM) / STEPS_PER_MM;
+    const x = onStep(px - drag.dx);
+    const y = onStep(py - drag.dy);
     if (drag.hosted) {
       const hosted = hostOf(piece.el);
       if (!hosted) return;
-      const offset = alongOn(hosted.host, piece.el, x, y);
-      if (offset === null || storedMm(piece.el.props['@host.along']) === offset) return;
-      const props = { ...piece.el.props, '@host.along': `length:q0:${offset * 6400}` };
+      const along = alongOn(hosted.host, piece.el, x, y);
+      if (along === null) return;
+      // Whole grid steps, as the stored length is written.
+      const q = Math.round(along * STEPS_PER_MM);
+      const offset = q / STEPS_PER_MM;
+      if (storedMm(piece.el.props['@host.along']) === offset) return;
+      const props = { ...piece.el.props, '@host.along': `length:q0:${q}` };
       // The shape of what is hosted in a wall at an angle depends on where it is along it, so a
       // piece moved ahead of the log is not compared with a checkpoint from before the move.
       piece.el = { ...piece.el, props };
@@ -346,7 +355,7 @@ function watchThePlan() {
     if (piece && drag.hosted) {
       if (drag.along !== undefined) {
         const move = entries('elements').find((entry) => entry.move && entry.owns(piece.el))?.move ?? 'hosted.move';
-        edit(move, { element: drag.id, along: `${drag.along} mm` });
+        edit(move, { element: drag.id, along: typedMm(drag.along) });
       }
     } else if (piece && (piece.el.placement.x !== drag.sent.x || piece.el.placement.y !== drag.sent.y)) {
       // Only where the element is now and the server has not been told: a click that moved
@@ -368,6 +377,21 @@ const drawOrder = (el) => {
   const rank = firstAnswer('drawOrders', (entry) => entry.drawOrder(el));
   return rank !== undefined ? rank : el.kind === 'wall' ? 1 : 2;
 };
+
+// A press in the plan while a tool that takes its own presses is in use (register.tools, `press`): the
+// tool's alone, heard on the window before anything in the page (a pick, a drag, another tool's own
+// handler), as a grid's ends, a sketch's corners or a dimension's references are picked.
+window.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (event.button !== 0 || S.screen !== 'plan' || !event.target.closest?.('#pv-canvas svg')) return;
+    const tool = entries('tools').find((entry) => entry.id === S.tool && entry.press);
+    if (!tool) return;
+    event.stopPropagation();
+    tool.press(event);
+  },
+  true,
+);
 
 /** A click in the plan while a tool is in use: the tool places what it makes (register.tools). */
 function placeWith(at, event) {

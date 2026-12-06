@@ -5,6 +5,7 @@ import { register } from '../../core/registry.js';
 import { C, say } from '../../core/state.js';
 import { edit } from '../../core/channel.js';
 import { recipe } from '../../core/plan.js';
+import { typedMm } from '../../core/placement.js';
 import { canEdit } from '../../core/problems.js';
 import { onWall } from './wall.js';
 
@@ -45,13 +46,22 @@ function placeDoor(at) {
     kind: 'door',
     host: wall.el.id,
     face: face.name,
-    along: `${offset} mm`,
+    along: typedMm(offset),
     up: C.doorTool.up.trim() || '0 mm',
     recipe: recipe('door.single', args),
   });
 }
 
+/** The door tool, after the wall tool in the Build panel. */
+function doorRibbon(config) {
+  const build = config.tabs?.find((tab) => tab.id === 'arch')?.panels.find((panel) => panel.label === 'Build');
+  if (!build || build.items.some((item) => item.a === 'architecture:door')) return;
+  const wall = build.items.findIndex((item) => item.a === 'architecture:wall');
+  build.items.splice(wall + 1, 0, DT_('architecture', 'door'));
+}
+
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.tools({ id: 'door', discipline: 'architecture', order: 80, place: (at) => placeDoor(at) });
+register.ribbons({ id: 'door', order: 2, ribbon: (config) => doorRibbon(config) });
 register.palettes({ id: 'door', order: 65, palette: () => (S.tool === 'door' && canEdit() ? doorToolHtml() : undefined) });
 register.hints({ id: 'door', order: 80, hint: () => (S.tool === 'door' ? '<b>Door:</b> click on a wall to place a door.' : undefined) });

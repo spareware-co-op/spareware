@@ -316,6 +316,14 @@ mod tests {
         ] {
             assert!(read(text).is_err(), "{text}");
         }
+        // The refusal of something that is no placement at all says what one is.
+        let words = read(r#""north""#).unwrap_err().to_string();
+        assert!(
+            words.contains(
+                "a placement: {x, y, z} in whole millimetres, or {q0: [x, y, z]} in grid steps"
+            ),
+            "{words}"
+        );
     }
 
     #[test]
@@ -323,6 +331,8 @@ mod tests {
         let at = Placement::from_steps(1, -2, 3);
         assert_eq!(at.steps(), Some([1, -2, 3]));
         assert_eq!((at.x(), at.y(), at.z()), (Some(1), Some(-2), Some(3)));
+        let other = Placement::from_steps(-7, 0, 0);
+        assert_eq!((other.x(), other.y(), other.z()), (Some(-7), Some(0), Some(0)));
         assert_eq!(
             at.moved([10, 20, -30]),
             Some(Placement::from_steps(11, 18, -27))

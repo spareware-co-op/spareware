@@ -942,3 +942,29 @@ async fn a_floor_with_a_slope_or_slab_edges_is_not_cut_and_says_so() {
         ("47.00 m²".to_owned(), "9.40 m³".to_owned())
     );
 }
+
+/// `modify.delete` deletes a shaft by `shaft.delete`, which `element.delete` refuses, as one
+/// step: one undo brings each record back as it was.
+#[tokio::test]
+async fn a_shaft_is_deleted_with_a_selection_by_its_own_command() {
+    let stack = a_storey().await;
+    let make = json!({ "element": "S-1", "outline": rect(5000, 1000, 6800, 2000), "level": "L-g",
+                       "top": "L-2" });
+    stack.edit("shaft.create", make).await.unwrap();
+    let all = ["S-1"];
+    let mut records = Vec::new();
+    for id in all {
+        records.push(stack.record(id).await.unwrap());
+    }
+    stack
+        .edit("modify.delete", json!({ "elements": all }))
+        .await
+        .unwrap();
+    for id in all {
+        assert!(stack.record(id).await.is_none(), "{id}");
+    }
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    for (id, record) in all.iter().zip(&records) {
+        assert_eq!(&stack.record(id).await.unwrap(), record, "{id}");
+    }
+}

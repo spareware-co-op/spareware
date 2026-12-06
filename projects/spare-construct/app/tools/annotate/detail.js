@@ -223,6 +223,7 @@ function annotateButton(config, id) {
 
 // What the shared part plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.layers({ id: 'detail-items', order: 42, over: (scale) => detailSvg(scale) });
+register.picks({ id: 'detail-items', order: 42, pick: 'g.dtl.own', key: 'detail', kind: 'detail item' });
 register.selections({
   id: 'detail-items',
   order: 30,

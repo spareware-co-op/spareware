@@ -12,6 +12,7 @@ import { paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
 import { claimedByOther, heldClaim, hint, queueDraw, toModel } from '../../core/plan.js';
 import { snapped } from '../../core/snaps.js';
+import { hiddenHere } from '../project/views.js';
 
 // --- Grids and reference planes ---
 // A grid line or a reference plane is a record of the model (construct-grids' FORMAT.md), made and
@@ -194,17 +195,20 @@ function datumSvg(piece, s, how) {
   return `<g class="datum ${how}" ${marks}>${g}</g>`;
 }
 
-/** Every grid and plane in view, drawn first so that the elements stay on top and are picked. */
+/**
+ * Every grid and plane in view, drawn first so that the elements stay on top and are picked. A
+ * category the open view hides (its Visibility, View > Graphics) is left out, a linked model's too.
+ */
 function datumsSvg(s) {
-  if (S.cats?.grids === false) return '';
   let svg = '';
+  const shown = (record) => !hiddenHere(record.props?.['@category']);
   const linked = (elements) => {
-    for (const piece of elements) if (isDatum(piece.element)) svg += datumSvg(packaged(piece), s, 'linked');
+    for (const piece of elements) if (isDatum(piece.element) && shown(piece.element)) svg += datumSvg(packaged(piece), s, 'linked');
   };
   for (const elements of C.fixed.values()) linked(elements);
   if (!C.model && C.file) linked(C.file.elements);
   for (const [model, pieces] of C.datums) {
-    for (const piece of pieces.values()) svg += datumSvg(piece, s, model === C.model?.id ? 'own' : 'linked');
+    for (const piece of pieces.values()) if (shown(piece.el)) svg += datumSvg(piece, s, model === C.model?.id ? 'own' : 'linked');
   }
   if (S.tool === 'grid' && S.pend && G.preview) svg += L(S.pend, G.preview, 'ln ap dd');
   return svg;
@@ -288,17 +292,17 @@ function letGoOfAnEnd() {
   queueDraw();
 }
 
-// In the plan, before the elements' own handlers: the grid tool's points, and a pick of a grid or a plane.
+/** A press in the plan while the grid tool is in use (its `press`, register.tools): a point of a grid. */
+function gridPress(event) {
+  if (!canEdit()) say('Open a model in your team’s WIP to add to it.');
+  else placeGrid(toModel(event));
+}
+
+// In the plan, before the elements' own handlers: a pick of a grid or a plane.
 document.addEventListener(
   'pointerdown',
   (event) => {
     if (event.button !== 0 || S.screen !== 'plan' || !event.target.closest?.('#pv-canvas svg')) return;
-    if (S.tool === 'grid') {
-      event.stopPropagation();
-      if (!canEdit()) say('Open a model in your team’s WIP to add to it.');
-      else placeGrid(toModel(event));
-      return;
-    }
     const hit = S.tool === 'select' && !late.DM.adding && event.target.closest('g.datum.own');
     if (!hit) return;
     event.stopPropagation();
@@ -391,12 +395,13 @@ function datumRibbon(config) {
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
-register.tools({ id: 'grid', discipline: 'architecture', order: 50 });
+register.tools({ id: 'grid', discipline: 'architecture', order: 50, press: gridPress });
 register.ribbons({ id: 'datum', order: 1010, ribbon: (config) => datumRibbon(config) });
 register.hints({ id: 'grid', order: 10, hint: () => (S.tool === 'grid' ? gridHint() : undefined) });
 register.selections({ id: 'datum', order: 20, selection: (id) => (ownDatum(id) ? datumProperties(ownDatum(id)) : undefined) });
 register.layers({ id: 'datums', order: 30, under: (scale) => datumsSvg(scale) });
 register.snapItems({ id: 'datums', order: 30, more: () => datumSnapItems() });
+register.picks({ id: 'datum', order: 20, pick: 'g.datum.own', key: 'datum' });
 register.models({ id: 'datums', order: 10, open: () => loadDatums(), forget: () => forgetDatums() });
 
 // What files loaded before this one use from it, bound once it has loaded.

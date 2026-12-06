@@ -134,7 +134,7 @@ function placeComponent(at) {
       say('That wall has no side to hang it on.');
       return;
     }
-    Object.assign(args, { host: wall.el.id, side: spot.exterior ? 'exterior' : 'interior', along: `${spot.offset} mm` });
+    Object.assign(args, { host: wall.el.id, side: spot.exterior ? 'exterior' : 'interior', along: typedMm(spot.offset) });
   } else {
     Object.assign(args, { ...(([x, y]) => ({ x: typedMm(x), y: typedMm(y) }))(snapped(at)), level: levelOf(), turn: String(C.componentTool.turn * 90) });
     const offset = C.componentTool.offset.trim();
