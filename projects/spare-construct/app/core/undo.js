@@ -16,6 +16,7 @@ const STEP_WORDS = {
   'element.move': 'a move',
   'element.set': 'a change',
   'element.delete': 'a delete',
+  'modify.delete': 'a delete of a selection',
   'element.param': 'a value',
   'element.type': 'a change of type',
   'parameter.define': 'defining a parameter',
