@@ -334,6 +334,7 @@ fn all_routes(app: Shared) -> Router {
         .route("/ws/{project}", get(ws::upgrade))
         .merge(crate::report::routes())
         .merge(crate::local_accounts::routes(&app))
+        .merge(crate::administration::routes(&app))
         .merge(crate::scene_cells::routes())
         .merge(crate::scene_display::routes())
         .merge(crate::scene_displays::routes())
@@ -741,8 +742,15 @@ async fn logout(State(app): State<Shared>, jar: CookieJar) -> Result<Response, A
         .into_response())
 }
 
+/// Who is signed in, as the service says, and whether this server keeps passwords, so the page
+/// offers a person a change of their own and an administrator the accounts' passwords.
 async fn me(State(app): State<Shared>, Me(person): Me) -> Result<Json<Value>, ApiError> {
-    Ok(Json(app.service.me(&person).await?))
+    let mut me = app.service.me(&person).await?;
+    if let Some(fields) = me.as_object_mut() {
+        let passwords = app.settings.sign_in == SignIn::Password;
+        fields.insert("passwords".to_owned(), json!(passwords));
+    }
+    Ok(Json(me))
 }
 
 async fn hub(
