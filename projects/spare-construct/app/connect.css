@@ -190,5 +190,10 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
    for a window (what lies wholly inside), dashed for a crossing (what it touches). */
 .dw .sel-hover { filter: drop-shadow(0 0 2px var(--app)) drop-shadow(0 0 1px var(--app)); }
 .dw .sel-many { filter: drop-shadow(0 0 1.5px var(--app-strong)) drop-shadow(0 0 1.5px var(--app-strong)); }
+/* Over the server's drawing a layered wall draws no outline of its own (`.dw.drawn` above), and a glow
+   round a shape that draws nothing shows nothing: one under the pointer, or chosen with others, shows
+   its outline in the selection's colours. */
+.dw.drawn .sel-hover .layered { stroke: var(--app) !important; stroke-width: 1.5px; }
+.dw.drawn .sel-many .layered { stroke: var(--app-strong) !important; stroke-width: 1.5px; }
 .dw .sel-box { fill: var(--app); fill-opacity: 0.08; stroke: var(--app-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .sel-box.crossing { stroke-dasharray: 6 4; }
