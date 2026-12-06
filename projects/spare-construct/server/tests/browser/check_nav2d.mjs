@@ -16,8 +16,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const nav = await import(pathToFileURL(resolve(here, '../../../app/core/nav2d.js')).href);
 const {
-  FARTHEST, FIT, MOST_BACK, NEAREST, STEP, WHEEL_RUN_MS, doubled, dragFactor, goesOn, middleOf, movedFrom, panBy, placeForBox,
-  placeOnArrival, refit, samePlace, wheelFactor, zoomAbout, zoomWords,
+  FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf, movedFrom, panBy,
+  placeForBox, placeOnArrival, refit, samePlace, wheelIntent, zoomAbout, zoomWords,
 } = nav;
 
 let passed = 0;
@@ -188,18 +188,66 @@ for (const fit of fits) {
   }
 }
 
-// --- The wheel and a pinch ---
-check('a mouse wheel notch towards the screen (deltaY -100 pixels) is one step nearer', near(wheelFactor({ deltaY: -100, deltaMode: 0, ctrlKey: false }), STEP, 1e-12), '');
-check('one away (deltaY 100) is one step farther', near(wheelFactor({ deltaY: 100, deltaMode: 0, ctrlKey: false }), 1 / STEP, 1e-12), '');
-check('a notch given in lines (deltaY -3, deltaMode 1) is one step too', near(wheelFactor({ deltaY: -3, deltaMode: 1, ctrlKey: false }), STEP, 1e-12), '');
-check('a page (deltaMode 2) is three steps', near(wheelFactor({ deltaY: -1, deltaMode: 2, ctrlKey: false }), STEP ** 3, 1e-12), '');
-check('half a notch (a touchpad\'s smaller deltas) is half a step', near(wheelFactor({ deltaY: -50, deltaMode: 0, ctrlKey: false }), Math.sqrt(STEP), 1e-12), '');
-check('a wheel spun hard moves at most three steps in one event', near(wheelFactor({ deltaY: -1000, deltaMode: 0, ctrlKey: false }), STEP ** 3, 1e-12) && near(wheelFactor({ deltaY: 1000, deltaMode: 0, ctrlKey: false }), STEP ** -3, 1e-12), '');
-check('a pinch (Ctrl, deltaY -5) scales by e^0.05, following the fingers', near(wheelFactor({ deltaY: -5, deltaMode: 0, ctrlKey: true }), Math.exp(0.05), 1e-12), '');
-check('a pinch apart and together undo each other', near(wheelFactor({ deltaY: -7.5, deltaMode: 0, ctrlKey: true }) * wheelFactor({ deltaY: 7.5, deltaMode: 0, ctrlKey: true }), 1, 1e-12), '');
-check('a mouse wheel notch with Ctrl held is one step, not a leap', near(wheelFactor({ deltaY: -100, deltaMode: 0, ctrlKey: true }), STEP, 1e-12) && near(wheelFactor({ deltaY: 100, deltaMode: 0, ctrlKey: true }), 1 / STEP, 1e-12), '');
-check('a sideways scroll (deltaY 0) zooms not at all', wheelFactor({ deltaY: 0, deltaMode: 0, ctrlKey: false }) === 1, '');
-check('an event with no delta zooms not at all', wheelFactor({ deltaY: undefined, deltaMode: 0, ctrlKey: false }) === 1, '');
+// --- The wheel, a touchpad and a pinch ---
+const zoomOf = (event) => wheelIntent(event)?.zoom;
+const mouse = (deltaY, wheelDeltaY, more = {}) => ({ deltaX: 0, deltaY, deltaMode: 0, ctrlKey: false, wheelDeltaY, ...more });
+check('a mouse wheel notch towards the screen (deltaY -100, wheelDeltaY 120) is one step nearer', near(zoomOf(mouse(-100, 120)), STEP, 1e-12), '');
+check('one away is one step farther', near(zoomOf(mouse(100, -120)), 1 / STEP, 1e-12), '');
+check(
+  "a notch is a notch at any page zoom: the page at twice its size (deltaY -50) or half (-200) is one step",
+  near(zoomOf(mouse(-50, 120)), STEP, 1e-12) && near(zoomOf(mouse(-200, 120)), STEP, 1e-12),
+  '',
+);
+check('a notch of a wheel scrolling more lines a notch (deltaY -133) is still one step', near(zoomOf(mouse(-133.3, 120)), STEP, 1e-12), '');
+check('two notches in one event (wheelDeltaY 240) are two steps', near(zoomOf(mouse(-200, 240)), STEP ** 2, 1e-12), '');
+check('a wheel spun hard moves at most three steps in one event', near(zoomOf(mouse(-1000, 1200)), STEP ** MOST_STEPS, 1e-12), '');
+check('a notch given in lines (deltaY -3, deltaMode 1) is one step', near(zoomOf({ deltaY: -3, deltaMode: 1 }), STEP, 1e-12), '');
+check('one line (a wheel set to scroll one line a notch) is one step too', near(zoomOf({ deltaY: 1, deltaMode: 1 }), 1 / STEP, 1e-12), '');
+check('a page (deltaMode 2) is three steps', near(zoomOf({ deltaY: -1, deltaMode: 2 }), STEP ** 3, 1e-12), '');
+check('in a browser with no wheelDeltaY, a 100 pixel step with nothing sideways is a notch', near(zoomOf(mouse(-100, undefined)), STEP, 1e-12), '');
+// A touchpad: wheelDeltaY three times the pixels the other way, or sideways movement, or small steps.
+const pad = (deltaX, deltaY) => ({ deltaX, deltaY, deltaMode: 0, ctrlKey: false, wheelDeltaY: -3 * deltaY });
+check('a touchpad scroll (deltaY 4, wheelDeltaY -12) pans the drawing up 4 pixels', JSON.stringify(wheelIntent(pad(0, 4))) === JSON.stringify({ pan: [-0, -4] }), JSON.stringify(wheelIntent(pad(0, 4))));
+check('a touchpad scroll of 40 (wheelDeltaY -120, a multiple of 120 but three times the pixels) pans', JSON.stringify(wheelIntent(pad(0, 40))) === JSON.stringify({ pan: [-0, -40] }), JSON.stringify(wheelIntent(pad(0, 40))));
+check('a sideways touchpad scroll pans sideways', JSON.stringify(wheelIntent(pad(-6, 0))) === JSON.stringify({ pan: [6, -0] }), JSON.stringify(wheelIntent(pad(-6, 0))));
+check(
+  'in a browser with no wheelDeltaY, small steps and anything sideways pan',
+  Boolean(wheelIntent(mouse(3, undefined)).pan) && Boolean(wheelIntent({ deltaX: 2, deltaY: 80, deltaMode: 0 }).pan),
+  '',
+);
+// One swipe of the fingers, a hundred small steps: it pans by their sum and zooms not at all.
+{
+  let zoom = 1;
+  const moved = [0, 0];
+  for (let i = 0; i < 100; i += 1) {
+    const asked = wheelIntent(pad(0.5, 2 + (i % 3) * 0.25));
+    if (asked.zoom) zoom *= asked.zoom;
+    else {
+      moved[0] += asked.pan[0];
+      moved[1] += asked.pan[1];
+    }
+  }
+  check('a swipe of a hundred small steps zooms not at all and pans by their sum', zoom === 1 && near(moved[0], -50) && near(moved[1], -224.75), `${zoom} ${moved}`);
+}
+check('a pinch (Ctrl, deltaY -5) scales by e^0.05, following the fingers', near(zoomOf({ deltaY: -5, deltaMode: 0, ctrlKey: true }), Math.exp(0.05), 1e-12), '');
+check('a pinch apart and together undo each other', near(zoomOf({ deltaY: -7.5, deltaMode: 0, ctrlKey: true }) * zoomOf({ deltaY: 7.5, deltaMode: 0, ctrlKey: true }), 1, 1e-12), '');
+check(
+  'a mouse wheel notch with Ctrl held is one step, not a leap',
+  near(zoomOf({ deltaY: -100, deltaMode: 0, ctrlKey: true }), STEP, 1e-12) && near(zoomOf({ deltaY: 3, deltaMode: 1, ctrlKey: true }), 1 / STEP, 1e-12),
+  '',
+);
+{
+  let zoom = 1;
+  for (let i = 0; i < 100; i += 1) zoom *= zoomOf({ deltaY: -1, deltaMode: 0, ctrlKey: true });
+  check('a pinch of a hundred small steps follows the fingers: e^1 in all, not a hundred steps', near(zoom, Math.E, 1e-9), String(zoom));
+}
+check('an event with no delta asks nothing', wheelIntent({ deltaY: 0, deltaX: 0, deltaMode: 0 }) === null && wheelIntent({ deltaMode: 0 }) === null, '');
+check('nor one with Ctrl and no delta', wheelIntent({ deltaY: 0, deltaMode: 0, ctrlKey: true }) === null, '');
+check('nor one in an unknown mode', wheelIntent({ deltaY: 5, deltaMode: 7 }) === null, '');
+// A pinch as gesture events: each event's scale over the last's.
+check('a gesture from scale 1 to 1.2 zooms by 1.2', near(gestureFactor(1, 1.2), 1.2, 1e-12), '');
+check('from 1.2 to 0.9 by 0.75', near(gestureFactor(1.2, 0.9), 0.75, 1e-12), '');
+check('a scale that is not one zooms not at all', gestureFactor(1, 0) === 1 && gestureFactor(1, NaN) === 1 && gestureFactor(0, 1.2) === 1, '');
 
 // --- The view bar's words ---
 check('zoomed to fit says so', zoomWords(FIT) === 'Zoomed to fit', zoomWords(FIT));

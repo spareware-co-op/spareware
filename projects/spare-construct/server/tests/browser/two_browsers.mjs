@@ -14350,7 +14350,8 @@ console.log('\n   Wheel zoom, middle-button pan and zoom to fit, in a plan and a
 // cursor where the drag ends, at the same zoom, and the door is neither picked nor moved. The zoom
 // buttons zoom on from where the wheel left the view, about its middle. A double click of the middle
 // button zooms to fit, as Zoom to fit does. A pinch, which a touchpad sends as a wheel with Ctrl, zooms
-// the plan about the point between the fingers, and not the browser's page. With Shift held a middle
+// the plan about the point between the fingers, and not the browser's page; sent as gesture events,
+// the same. A touchpad's two-finger scroll, many small steps, pans the plan and does not zoom it. With Shift held a middle
 // drag moves nothing; with Ctrl held it zooms a step for every 100 pixels up, about the point pressed.
 // She types the shortcuts (construct-standard 01-the-page.md, section 2): ZF, ZE and ZX zoom to fit,
 // ZO and ZV zoom out by two, ZP and ZC go back a move at a time (a middle drag is one move), and ZR zooms to
@@ -14503,6 +14504,46 @@ check(
 check(
   JSON.stringify(await anna.evaluate(() => [window.visualViewport.scale, window.devicePixelRatio])) === JSON.stringify(nvPageZoom),
   "and leaves the browser's own zoom of the page as it was",
+);
+
+// A touchpad's two-finger scroll: a hundred small steps, as one swipe sends them. The plan pans by
+// their sum and does not zoom (a notch's worth each would have zoomed it a hundred times).
+const nvSwipeAt = [nvPane.x + nvPane.width * 0.5, nvPane.y + nvPane.height * 0.5];
+const nvBeforeSwipe = await nvUnder(anna, nvSwipeAt);
+const nvZoomBeforeSwipe = await anna.evaluate(() => S.zoom);
+await anna.evaluate(
+  ([x, y]) => {
+    const target = document.elementFromPoint(x, y);
+    for (let i = 0; i < 100; i += 1) {
+      const init = { deltaX: -0.5, deltaY: -2, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true, wheelDeltaX: 1, wheelDeltaY: 6 };
+      target.dispatchEvent(new WheelEvent('wheel', init));
+    }
+  },
+  nvSwipeAt,
+);
+const nvAfterSwipe = await nvUnder(anna, [nvSwipeAt[0] + 50, nvSwipeAt[1] + 200]);
+check(
+  (await anna.evaluate((z) => S.zoom === z, nvZoomBeforeSwipe)) && nvApart(nvBeforeSwipe, nvAfterSwipe) <= 1,
+  `a touchpad swipe of a hundred small steps pans the plan 50 by 200 pixels, by their sum, and zooms it not at all (${nvApart(nvBeforeSwipe, nvAfterSwipe).toFixed(2)} px off)`,
+);
+// A pinch sent as gesture events, as one browser sends it: the scale the fingers give, about them.
+const nvGestureAt = [nvPane.x + nvPane.width * 0.4, nvPane.y + nvPane.height * 0.6];
+const nvGestured = await nvUnder(anna, nvGestureAt);
+const nvZoomBeforeGesture = await anna.evaluate(() => S.zoom);
+const nvGestureLeft = await anna.evaluate(([x, y]) => {
+  const target = document.elementFromPoint(x, y);
+  const send = (type, scale) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperties(event, { scale: { value: scale }, clientX: { value: x }, clientY: { value: y } });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  return [send('gesturestart', 1), send('gesturechange', 1.2), send('gesturechange', 1.5), send('gestureend', 1.5)];
+}, nvGestureAt);
+await nvZoomed(anna, nvZoomBeforeGesture * 1.5);
+check(
+  nvApart(nvGestured, await nvUnder(anna, nvGestureAt)) <= 1 && nvGestureLeft.every(Boolean),
+  "a pinch sent as gesture events zooms the plan by the fingers' scale (1.5) about the point between them, and the browser zooms nothing",
 );
 
 // With Shift held, a middle drag moves nothing in a 2D view (it turns a 3D view).

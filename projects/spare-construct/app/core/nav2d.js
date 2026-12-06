@@ -22,11 +22,20 @@
 // The plan pane registers in core/plan.js: whatever it shows is navigated so, a floor plan, a model
 // view, an area plan, a section or an elevation. A 2D view with a pane of its own registers its own.
 //
-// A notch of a mouse wheel is one press of Zoom in or Zoom out (STEP). A pinch comes as a wheel with
-// the Ctrl key and follows the fingers: a delta of d scales by e^(-d/100), the scale Chromium-based
-// browsers send a pinch at. One event moves at most a few steps (a pinch's at most one), so a wheel
-// spun hard, or a mouse wheel turned with Ctrl held, does not leap. A Ctrl and middle-button drag zooms
-// a step for every DRAG_STEP_PX up or down.
+// A notch of a mouse wheel is one press of Zoom in or Zoom out (STEP), however many pixels the
+// browser says it is: that number differs by browser, by system and by the page's own zoom, so a
+// notch is counted, not measured. A touchpad's two-finger scroll pans the view by the amount the
+// fingers moved, and a pinch zooms it about the point between the fingers (01-the-page.md, section
+// 2). Which is which (wheelIntent): a wheel event with Ctrl held is a pinch (browsers send a pinch so,
+// and a mouse wheel turned with Ctrl held zooms too); one counted in lines or pages is a mouse wheel;
+// one in pixels is a mouse wheel when it says it is whole notches (wheelDeltaY a multiple of 120 that
+// is not three times the pixels, as a touchpad's is in the browsers that give it) or, in a browser
+// that does not give wheelDeltaY, when it is a large up-and-down step with nothing sideways; anything
+// else in pixels is a touchpad's scroll. A pinch's delta d scales by e^(-d/100), the scale
+// Chromium-based browsers send a pinch at, at most one step an event; a browser that sends a pinch as
+// gesture events (gesturestart, gesturechange) instead gives the scale itself. One event zooms at most
+// MOST_STEPS notches, so a wheel spun hard does not leap. A Ctrl and middle-button drag zooms a step
+// for every DRAG_STEP_PX up or down.
 //
 // Previous pan or zoom goes back one move at a time: a press of a button or a shortcut is one move, a
 // drag is one however long it lasts, and turns of the wheel are one while each comes within
@@ -45,10 +54,14 @@ const NEAREST = 100;
 const FARTHEST = 0.25;
 /** Zoomed to fit, as the demo writes it. */
 const FIT = Object.freeze({ zoom: 1, zc: null });
-/** A wheel's delta in pixels, for one given in lines and in pages: a mouse wheel's notch is 3 lines. */
-const LINE_PX = 100 / 3;
-const PAGE_PX = 300;
-/** The most steps one wheel event zooms by; a pinch's event (Ctrl held) at most one. */
+/** A mouse wheel's notch is 3 lines, and a page is 3 notches; in pixels, wheelDeltaY gives 120 a notch. */
+const NOTCH_LINES = 3;
+const NOTCH_WHEEL_DELTA = 120;
+/** In a browser that gives no wheelDeltaY, an up-and-down step in pixels this large or larger, with
+ *  nothing sideways, is a mouse wheel's notch (a notch is 100 pixels at the page's own size, 50 at
+ *  twice it); a touchpad's scroll comes as many smaller steps. */
+const NOTCH_PX = 50;
+/** The most notches one wheel event zooms by; a pinch's event at most one step. */
 const MOST_STEPS = 3;
 /** A middle press that moves less than this many pixels is a click; two clicks within DOUBLE_MS and
  *  DOUBLE_PX of each other are a double click. A press for ZR that moves less is a corner clicked. */
@@ -142,14 +155,37 @@ function refit(place, from, to, [W, H] = []) {
 /** Whether two fit boxes are the same box. */
 const sameFit = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
-/** How much a wheel event zooms by: above 1 nearer, below 1 farther, 1 not at all. */
-function wheelFactor({ deltaY, deltaMode, ctrlKey }) {
-  const px = deltaY * (deltaMode === 1 ? LINE_PX : deltaMode === 2 ? PAGE_PX : 1);
-  if (!Number.isFinite(px)) return 1;
-  const most = Math.log(STEP) * (ctrlKey ? 1 : MOST_STEPS);
-  const by = ctrlKey ? -px / 100 : (-px / 100) * Math.log(STEP);
-  return Math.exp(Math.max(-most, Math.min(most, by)));
+/**
+ * What a wheel event asks of a 2D view: { zoom: factor } (above 1 nearer), { pan: [dx, dy] } (the
+ * drawing moves that many screen pixels right and down), or null for nothing. The header says how a
+ * mouse wheel, a touchpad's scroll and a pinch are told apart.
+ */
+function wheelIntent({ deltaX, deltaY, deltaMode, ctrlKey, wheelDeltaY }) {
+  const dx = Number.isFinite(deltaX) ? deltaX : 0;
+  const dy = Number.isFinite(deltaY) ? deltaY : 0;
+  if (ctrlKey) {
+    if (!dy || deltaMode !== 0) return dy ? { zoom: STEP ** -Math.sign(dy) } : null;
+    const most = Math.log(STEP);
+    return { zoom: Math.exp(Math.max(-most, Math.min(most, -dy / 100))) };
+  }
+  const notchesOf = (count) => {
+    const notches = Math.min(MOST_STEPS, Math.max(1, Math.round(Math.abs(count))));
+    return { zoom: STEP ** (-Math.sign(dy) * notches) };
+  };
+  if (deltaMode === 1) return dy ? notchesOf(dy / NOTCH_LINES) : null;
+  if (deltaMode === 2) return dy ? notchesOf(dy * NOTCH_LINES) : null;
+  if (deltaMode !== 0 && deltaMode !== undefined) return null;
+  const given = Number.isFinite(wheelDeltaY) && wheelDeltaY !== 0;
+  const notched = given
+    ? wheelDeltaY % NOTCH_WHEEL_DELTA === 0 && Math.abs(wheelDeltaY + 3 * dy) > 0.5 && dy !== 0
+    : dx === 0 && Math.abs(dy) >= NOTCH_PX;
+  if (notched) return notchesOf(given ? wheelDeltaY / NOTCH_WHEEL_DELTA : dy / (2 * NOTCH_PX));
+  return dx || dy ? { pan: [-dx, -dy] } : null;
 }
+
+/** How much a pinch given as gesture events zooms by, from the scale at the last event to this one's
+ *  (each the fingers' distance over their distance when the pinch began), or 1 for a scale that is not one. */
+const gestureFactor = (last, scale) => (last > 0 && scale > 0 && Number.isFinite(scale / last) ? scale / last : 1);
 
 /** How much a drag with Ctrl and the middle button held zooms by for `dy` pixels down the screen: a
  *  step nearer for every DRAG_STEP_PX up, a step farther for every DRAG_STEP_PX down. */
@@ -457,7 +493,7 @@ function watchForRegion() {
   );
 }
 
-/** The wheel, the middle button and a pinch, heard on a view's host, which is never replaced. */
+/** The wheel, a touchpad, the middle button and a pinch, heard on a view's host, which is never replaced. */
 function watch(host) {
   bound.add(host);
   host.addEventListener(
@@ -467,12 +503,41 @@ function watch(host) {
       if (!view) return;
       // Not the page's scroll, nor (with Ctrl, as a pinch comes) the browser's own zoom.
       event.preventDefault();
+      const asked = wheelIntent(event);
       const at = inDrawing(view.svg(), event.clientX, event.clientY);
-      const factor = wheelFactor(event);
-      if (at && factor !== 1) moveTo(view, zoomAbout(placeNow(), view.fit(), at, factor), 'wheel');
+      if (!asked || !at) return;
+      if (asked.zoom) {
+        if (asked.zoom !== 1) moveTo(view, zoomAbout(placeNow(), view.fit(), at, asked.zoom), 'wheel');
+        return;
+      }
+      // A touchpad's scroll: the drawing moves by what lies between the two points on screen.
+      const to = inDrawing(view.svg(), event.clientX + asked.pan[0], event.clientY + asked.pan[1]);
+      if (to) moveTo(view, panBy(placeNow(), view.fit(), to[0] - at[0], to[1] - at[1]), 'wheel');
     },
     { passive: false },
   );
+  // A pinch in a browser that sends it as gesture events, not as a wheel with Ctrl: the scale the
+  // fingers give, about the point between them; never the browser's own zoom of the page.
+  let pinched = null;
+  host.addEventListener('gesturestart', (event) => {
+    if (!viewOn(host)) return;
+    event.preventDefault();
+    pinched = Number.isFinite(event.scale) && event.scale > 0 ? event.scale : 1;
+  });
+  host.addEventListener('gesturechange', (event) => {
+    const view = viewOn(host);
+    if (!view || pinched === null) return;
+    event.preventDefault();
+    const factor = gestureFactor(pinched, event.scale);
+    pinched = factor === 1 ? pinched : event.scale;
+    const at = inDrawing(view.svg(), event.clientX, event.clientY);
+    if (at && factor !== 1) moveTo(view, zoomAbout(placeNow(), view.fit(), at, factor), 'wheel');
+  });
+  host.addEventListener('gestureend', (event) => {
+    if (pinched === null) return;
+    event.preventDefault();
+    pinched = null;
+  });
   // A middle press is navigation, never the browser's own scrolling by the middle button, nor a paste.
   for (const kind of ['mousedown', 'auxclick']) {
     host.addEventListener(kind, (event) => {
@@ -607,6 +672,6 @@ for (const shortcut of [
 }
 
 export {
-  FARTHEST, FIT, MOST_BACK, NEAREST, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, goesOn, middleOf,
-  movedFrom, panBy, placeForBox, placeOnArrival, refit, samePlace, takeOverNavigation, wheelFactor, zoomAbout, zoomWords,
+  FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf,
+  movedFrom, panBy, placeForBox, placeOnArrival, refit, samePlace, takeOverNavigation, wheelIntent, zoomAbout, zoomWords,
 };
