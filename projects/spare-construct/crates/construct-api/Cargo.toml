@@ -39,6 +39,7 @@ cloud = [
     "dep:construct-curtain",
     "dep:construct-profiles",
     "dep:construct-site",
+    "dep:construct-survey",
 ]
 
 [dependencies]
@@ -88,6 +89,9 @@ construct-curtain = { path = "../construct-curtain", optional = true }
 construct-profiles = { path = "../construct-profiles", optional = true }
 # The site commands: construct-site checks every site's points, thickness and contour rule.
 construct-site = { path = "../construct-site", optional = true }
+# The survey read (cloud/survey.rs): a survey file's or a drawing's groups, and the kept points on
+# the plan, for the page to make a site of.
+construct-survey = { path = "../construct-survey", optional = true }
 # The view commands: a view's staging and phase settings are the phases crate's values.
 construct-phases = { path = "../construct-phases", optional = true }
 # The generated door and window types: construct-doorgen makes and verifies each before it is stored.
@@ -126,6 +130,10 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 construct-api = { path = ".", features = ["cloud"] }
 construct-regen = { path = "../construct-regen", features = ["server"] }
 kit-store = { path = "../../../kit/crates/kit-store", features = ["memory"] }
+# A drawing built in the survey read's tests (tests/survey.rs), written as DXF: the versions
+# construct-survey pins.
+cadkit-core = "=0.5.5"
+cadkit-dxf = "=0.5.5"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 
 [lints.rust]

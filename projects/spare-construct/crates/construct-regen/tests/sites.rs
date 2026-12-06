@@ -33,9 +33,10 @@ use construct_regen::site_plan::{OP, OP_VERSION, SitePlan, is_site};
 use construct_regen::stand_in::Boxes;
 use construct_regen::{joins, levels, sites};
 use construct_site::{
-    Block, Cell, ContourRule, DEFAULT_CELL, Fill, Loaded, Marks, Point, Points, Settings, Site,
-    SitePoint, block_record, fill, filled_reads, outline_record, points_record, site_record,
-    summary_record, tile_recipe, tile_record,
+    Block, Breaks, Cell, ContourRule, DEFAULT_CELL, Fill, Loaded, Marks, Point, Points, Settings,
+    Site, SitePoint, Subdivision, block_record, cell_record, fill, filled_reads, index_record,
+    listing_record, outline_record, points_record, segment, site_record, subdivision_record,
+    summary_record, tile_recipe, tile_record, with_subdivided,
 };
 use kit_core::Id;
 use kit_ops::{Change, Edit};
@@ -73,6 +74,7 @@ fn settings() -> Settings {
         thickness: Length::from_mm(1000),
         material: MaterialId::parse("earth-average").unwrap(),
         contours: ContourRule::DEFAULT,
+        longest: None,
     }
 }
 
@@ -1102,4 +1104,201 @@ fn a_filled_tile_that_cannot_stand_is_refused_with_its_code() {
 fn the_stand_in_does_not_build_a_site() {
     let failed = construct_regen::geometry().build(&filled()).unwrap_err();
     assert_eq!(failed.code, "UnknownOperation");
+}
+
+/// A flat 99 m square at 0 over the cells 0 to 1 each way, 50 m across: four corners, all 0 high.
+fn flat_points() -> Points {
+    Points::new(vec![
+        at(0, 0, 0),
+        at(99_000, 0, 0),
+        at(99_000, 99_000, 0),
+        at(0, 99_000, 0),
+    ])
+    .unwrap()
+}
+
+/// The totals of a sub-division D-1 of the site of `points` over the rectangle `[x0, y0, x1, y1]`
+/// (mm), a pad at `level` mm or plain ground, as the regenerator works them out from a store
+/// holding every record of the site: the site's own marked as sub-divided, the sub-division's, the
+/// list of each block it reaches and the site's listing of those blocks. A refusal as `code: words`.
+async fn pad_totals_of(
+    points: &Points,
+    rectangle: [i64; 4],
+    level: Option<i32>,
+) -> Result<Option<sites::PadTotals>, String> {
+    let records = records(points);
+    let stack = Stack::new().await;
+    let (s, d) = (i(SITE), i(DOCUMENT));
+    let [x0, y0, x1, y1] = rectangle.map(|v| v * MM);
+    let ring = vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    let material = MaterialId::parse("concrete-regular").unwrap();
+    let pad = Subdivision::new(s.clone(), material, vec![ring])
+        .unwrap()
+        .with_elevation(level.map(Length::from_mm))
+        .unwrap();
+    let record = subdivision_record(&i("D-1"), &d, "Pad", &pad);
+    let blocks: BTreeSet<Block> = pad
+        .blocks(records.site.cell().steps())
+        .unwrap()
+        .into_iter()
+        .collect();
+    let ids: BTreeSet<Id> = [i("D-1")].into_iter().collect();
+    let mut made: Vec<Element> = blocks
+        .iter()
+        .map(|block| index_record(&s, &d, "Site", *block, &ids).unwrap())
+        .collect();
+    made.push(listing_record(&s, &d, "Site", &blocks).unwrap());
+    made.push(with_subdivided(records.record.clone(), true).unwrap());
+    made.push(record.clone());
+    let mut all: Vec<&Element> = records
+        .parts()
+        .into_iter()
+        .filter(|part| part.id != records.record.id)
+        .collect();
+    all.extend(&made);
+    all.extend(records.tiles.values());
+    stack.puts(&all).await;
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    sites::pad_totals(&mut snapshot, &i(PROJECT), &d, &record, At::Now)
+        .await
+        .unwrap()
+        .map_err(|e| format!("{}: {}", e.code, e.message))
+}
+
+/// A pad's cut and fill over its whole site, from every tile its outline reaches, added up
+/// exactly: on flat ground at 0, a pad 1 m up over 20 m by 10 m fills 200 m³ and cuts nothing; one
+/// 500 mm down over 20 m by 10 m across the four cells' corner, so in four tiles, cuts 100 m³ and
+/// fills nothing. A sub-division that is not a pad, or a record that is not a sub-division, has no
+/// totals; a pad whose site is not in the document is refused in words.
+#[tokio::test]
+async fn a_pads_cut_and_fill_are_added_up_over_its_tiles() {
+    let flat = flat_points();
+    let up = pad_totals_of(&flat, [10_000, 10_000, 30_000, 20_000], Some(1_000))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((up.cut.as_str(), up.cut_m3.as_str()), ("0", "0.000"));
+    assert_eq!(up.fill_m3, "200.000");
+    let down = pad_totals_of(&flat, [40_000, 45_000, 60_000, 55_000], Some(-500))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((down.fill.as_str(), down.fill_m3.as_str()), ("0", "0.000"));
+    assert_eq!(down.cut_m3, "100.000");
+    assert_eq!(
+        pad_totals_of(&flat, [10_000, 10_000, 30_000, 20_000], None).await,
+        Ok(None)
+    );
+    let records = records(&flat);
+    let stack = Stack::new().await;
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let (p, d) = (i(PROJECT), i(DOCUMENT));
+    let none = sites::pad_totals(&mut snapshot, &p, &d, &records.record, At::Now)
+        .await
+        .unwrap();
+    assert!(matches!(none, Ok(None)), "{none:?}");
+    let ring = vec![[0, 0], [MM, 0], [MM, MM], [0, MM]];
+    let material = MaterialId::parse("concrete-regular").unwrap();
+    let pad = Subdivision::new(i(SITE), material, vec![ring])
+        .unwrap()
+        .with_elevation(Some(Length::from_mm(1)))
+        .unwrap();
+    let alone = subdivision_record(&i("D-1"), &d, "Pad", &pad);
+    let refused = sites::pad_totals(&mut snapshot, &p, &d, &alone, At::Now)
+        .await
+        .unwrap()
+        .map_err(|e| format!("{}: {}", e.code, e.message));
+    assert_eq!(
+        refused,
+        Err("BadSite: site s1 is not in this document".to_owned())
+    );
+}
+
+/// A cell's breaklines are read with its points: a tile filled from the store holds the breakline
+/// its cell's record keeps, from the big grid's point at 5 m, 5 m to the one at 15 m, 15 m.
+#[tokio::test]
+async fn a_tile_holds_the_breaklines_its_cells_keep() {
+    let mut records = records(&big());
+    let cell = Cell { i: 0, j: 0 };
+    let width = records.site.cell().steps();
+    let step = |mm: i64| mm * 6_400;
+    let kerb = segment(
+        [step(5000), step(5000), 0],
+        [step(15_000), step(15_000), step(1000)],
+    );
+    let held = records.by_cell[&cell].clone();
+    let breaks = Breaks::new(vec![kerb]).unwrap();
+    let kept = cell_record(&i(SITE), &i(DOCUMENT), "Site", width, cell, &held, &breaks).unwrap();
+    records.points.insert(cell, kept);
+    let stack = Stack::new().await;
+    for record in records.parts() {
+        stack.put(record).await;
+    }
+    let full = stack.filled(&records.tiles[&cell], At::Now).await.unwrap();
+    assert_eq!(
+        full.args["breaks"],
+        json!([[[step(5000), step(5000)], [step(15_000), step(15_000)]]])
+    );
+}
+
+/// Each tile of the big grid's site with its bounds, or its refusal as `code: words`, from a store
+/// holding every record of the site, its own marked as sub-divided, and a sub-division D-1 of the
+/// site `of` over 10 m to 30 m by 10 m to 20 m, each block D-1 reaches listing it and the site
+/// listing those blocks.
+async fn bounds_with_a_sub_division_of(
+    of: &str,
+) -> BTreeMap<Cell, Result<([i64; 3], [i64; 3]), String>> {
+    let records = records(&big());
+    let stack = Stack::new().await;
+    let (s, d) = (i(SITE), i(DOCUMENT));
+    let ring = vec![
+        [10_000 * MM, 10_000 * MM],
+        [30_000 * MM, 10_000 * MM],
+        [30_000 * MM, 20_000 * MM],
+        [10_000 * MM, 20_000 * MM],
+    ];
+    let material = MaterialId::parse("concrete-regular").unwrap();
+    let sub = Subdivision::new(i(of), material, vec![ring]).unwrap();
+    let blocks: BTreeSet<Block> = sub
+        .blocks(records.site.cell().steps())
+        .unwrap()
+        .into_iter()
+        .collect();
+    let ids: BTreeSet<Id> = [i("D-1")].into_iter().collect();
+    let mut made: Vec<Element> = blocks
+        .iter()
+        .map(|block| index_record(&s, &d, "Site", *block, &ids).unwrap())
+        .collect();
+    made.push(listing_record(&s, &d, "Site", &blocks).unwrap());
+    made.push(with_subdivided(records.record.clone(), true).unwrap());
+    made.push(subdivision_record(&i("D-1"), &d, "Bed", &sub));
+    let mut all: Vec<&Element> = records
+        .parts()
+        .into_iter()
+        .filter(|part| part.id != records.record.id)
+        .collect();
+    all.extend(&made);
+    all.extend(records.tiles.values());
+    stack.puts(&all).await;
+    let mut out = BTreeMap::new();
+    for (cell, tile) in &records.tiles {
+        out.insert(*cell, stack.bounds(&tile.id).await);
+    }
+    out
+}
+
+/// A sub-divided site's tiles read the sub-divisions their blocks list, and only the site's own:
+/// with D-1 the site's, every tile stands; with D-1 another site's, the tiles that read it are
+/// refused in words and the rest stand.
+#[tokio::test]
+async fn a_tile_reads_only_its_own_site_s_sub_divisions() {
+    let own = bounds_with_a_sub_division_of(SITE).await;
+    assert!(own.values().all(Result::is_ok), "{own:?}");
+    let other = bounds_with_a_sub_division_of("s2").await;
+    let words = Err("BadSite: D-1 is a sub-division of s2, not of s1".to_owned());
+    assert!(other.values().any(|b| *b == words), "{other:?}");
+    assert!(
+        other.values().all(|b| b.is_ok() || *b == words),
+        "{other:?}"
+    );
 }

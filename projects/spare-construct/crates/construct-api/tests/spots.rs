@@ -22,8 +22,10 @@
 )]
 
 use construct_api::cloud::spots::{self, SpotListing, SpotView};
+use construct_api::cloud::survey::survey_point;
 use construct_api::cloud::undo::{self, CANNOT, State};
 use construct_api::cloud::{Access, ProjectCommands};
+use construct_dimensions::SurveyPoint;
 use construct_model::element::Element;
 use construct_model::geometry::Geometry;
 use construct_model::keys::Place;
@@ -808,8 +810,9 @@ async fn a_spot_coordinate_reads_from_the_survey_point_and_follows_it() {
 }
 
 /// The survey point's ID is its own. A level made with it first is not written over by
-/// `spot.survey`, which says what holds the ID; with the level gone, neither `spot.create` nor
-/// `element.create` may take it, and the survey point is set.
+/// `spot.survey`, which says what holds the ID, and is read as no survey point; with the level
+/// gone, neither `spot.create` nor `element.create` may take it, and the survey point is set and
+/// read back.
 #[tokio::test]
 async fn the_survey_point_s_id_is_kept_for_it() {
     let stack = Stack::new().await;
@@ -826,6 +829,13 @@ async fn the_survey_point_s_id_is_kept_for_it() {
         )
     );
     assert_eq!(stack.record("survey-point").await, level);
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    assert_eq!(
+        survey_point(&mut snapshot, &i("p"), &i(DOCUMENT))
+            .await
+            .unwrap(),
+        Ok(None)
+    );
     stack
         .edit("level.delete", json!({ "level": "survey-point" }))
         .await
@@ -842,6 +852,14 @@ async fn the_survey_point_s_id_is_kept_for_it() {
     assert!(!stack.exists("survey-point").await);
     stack.edit("spot.survey", survey).await.unwrap();
     assert_eq!(stack.record("survey-point").await.kind, "spot.survey");
+    let set = SurveyPoint::from_record(&stack.record("survey-point").await).unwrap();
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    assert_eq!(
+        survey_point(&mut snapshot, &i("p"), &i(DOCUMENT))
+            .await
+            .unwrap(),
+        Ok(Some(set))
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

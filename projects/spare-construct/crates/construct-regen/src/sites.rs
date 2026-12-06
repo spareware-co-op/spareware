@@ -21,8 +21,16 @@
 //! - [`filled_together`]: a run of tiles each filled as [`filled`] fills it alone, their reads one
 //!   after another and their working out side by side on the machine's cores; [`refused`] what a
 //!   refused one of them reads.
+//! - [`pad_totals`]: what a pad cuts and fills over its whole site (piece A136): every tile of the
+//!   cells in the blocks its outline reaches is filled as [`filled`] fills it, and the cut and fill
+//!   each holds for the pad are added up exactly, then given in cubic metres too. A sub-division
+//!   that is not a pad, or a record that is not a sub-division, has none; a tile that cannot be
+//!   filled is the refusal.
 //! - [`is_part`]: a site's records other than its tiles, whose tiles the regenerator builds again
-//!   once the whole entry that changed them is in.
+//!   once the whole entry that changed them is in: its sub-divisions, the blocks' lists of them and
+//!   its listing of those blocks among them. A block with no list lists none, a site with no
+//!   listing has no block that lists any; a sub-division a list names that is not in the document
+//!   is refused in words.
 //!
 //! Depends on construct-site, the parameters module's reads and the parallel module. Nothing here
 //! is interim.
@@ -31,16 +39,20 @@ use crate::parameters::{At, read_at};
 use construct_model::element::Element;
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_site::{
-    BLOCK_KIND, Base, Fill, Loaded, Marks, OUTLINE_KIND, POINTS_KIND, Points, SITE_KIND,
-    SUMMARY_KIND, SiteError, Wants, fill, filled_reads, marks_of, outline_of, points_of,
-    site_of_record, summary_of, tile_of, tile_reads,
+    BLOCK, BLOCK_KIND, Base, Breaks, Cell, Fill, GROUNDS_ARG, INDEX_KIND, LISTING_KIND, Loaded,
+    Marks, OUTLINE_KIND, POINTS_KIND, Points, SITE_KIND, SUBDIVISION_KIND, SUMMARY_KIND, SiteError,
+    TILE_KIND, Volumes, Wants, cell_of_record, fill, filled_reads, index_of, listing_of, marks_of,
+    outline_of, site_of_record, subdivision_of, summary_of, tile_id, tile_of, tile_reads,
 };
 use kit_core::Id;
 use kit_store::{Reader, StoreError};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// Whether `element` is one of a site's records its tiles read (its own, its outline's, its
-/// summary's, a block's or a cell's points): its tiles are built again once the entry that changed
-/// it is in.
+/// summary's, a block's, a cell's points, a sub-division, a block's list of them or the site's
+/// listing of those blocks): its tiles are built again once the entry that changed it is in.
 #[must_use]
 pub fn is_part(element: &Element) -> bool {
     [
@@ -49,6 +61,9 @@ pub fn is_part(element: &Element) -> bool {
         SUMMARY_KIND,
         BLOCK_KIND,
         POINTS_KIND,
+        SUBDIVISION_KIND,
+        INDEX_KIND,
+        LISTING_KIND,
     ]
     .contains(&element.kind.as_str())
 }
@@ -325,9 +340,33 @@ struct Reading<'a> {
     width: i64,
 }
 
+/// The sub-division `id` of the site `site_id`, read as `record`: refused when it is not in the
+/// document, does not read strictly, or is another site's.
+fn subdivision_read(
+    record: Option<&Element>,
+    id: &Id,
+    site_id: &Id,
+) -> Result<construct_site::Subdivision, GeometryError> {
+    let Some(record) = record else {
+        return Err(bad(format!(
+            "site {site_id}'s sub-division {id} is not in this document"
+        )));
+    };
+    let sub = subdivision_of(record).map_err(|why| refusal(&why))?;
+    if sub.site() != site_id {
+        return Err(bad(format!(
+            "{id} is a sub-division of {}, not of {site_id}",
+            sub.site()
+        )));
+    }
+    Ok(sub)
+}
+
 /// Reads the records `wants` names into `loaded`, listing each in `asked`. The inner error is the
-/// refusal of an outline or summary that is not in the document, or of a record that does not
-/// read strictly; a missing block reaches no cell and a missing cell holds no point.
+/// refusal of an outline, summary or sub-division that is not in the document, of a sub-division
+/// of another site, or of a record that does not read strictly; a missing block reaches no cell, a
+/// missing cell holds no point, a missing block's list lists none and a missing listing names no
+/// block.
 async fn load<R: Reader>(
     reader: &mut R,
     reading: &Reading<'_>,
@@ -383,16 +422,139 @@ async fn load<R: Reader>(
     }
     for (cell, id) in wants.points {
         asked.push(id.as_str().to_owned());
-        let points = match read_at(reader, project, document, POINTS_KIND, &id, at).await? {
-            None => Points::default(),
-            Some(record) => match points_of(&record, site_id, width, cell) {
-                Ok(points) => points,
+        let (points, breaks) =
+            match read_at(reader, project, document, POINTS_KIND, &id, at).await? {
+                None => (Points::default(), Breaks::default()),
+                Some(record) => match cell_of_record(&record, site_id, width, cell) {
+                    Ok(read) => read,
+                    Err(why) => return Ok(Err(refusal(&why))),
+                },
+            };
+        loaded.points.insert(cell, points);
+        if !breaks.is_empty() {
+            loaded.breaks.insert(cell, breaks);
+        }
+    }
+    if let Some(id) = wants.listing {
+        asked.push(id.as_str().to_owned());
+        let listed = match read_at(reader, project, document, LISTING_KIND, &id, at).await? {
+            None => BTreeSet::new(),
+            Some(record) => match listing_of(&record, site_id) {
+                Ok(listed) => listed,
                 Err(why) => return Ok(Err(refusal(&why))),
             },
         };
-        loaded.points.insert(cell, points);
+        loaded.listed = Some(listed);
+    }
+    for (block, id) in wants.index {
+        asked.push(id.as_str().to_owned());
+        let listed = match read_at(reader, project, document, INDEX_KIND, &id, at).await? {
+            None => BTreeSet::new(),
+            Some(record) => match index_of(&record, site_id, block) {
+                Ok(listed) => listed,
+                Err(why) => return Ok(Err(refusal(&why))),
+            },
+        };
+        loaded.index.insert(block, listed);
+    }
+    for id in wants.subdivisions {
+        asked.push(id.as_str().to_owned());
+        let record = read_at(reader, project, document, SUBDIVISION_KIND, &id, at).await?;
+        let sub = match subdivision_read(record.as_ref(), &id, site_id) {
+            Ok(sub) => sub,
+            Err(why) => return Ok(Err(why)),
+        };
+        loaded.subdivisions.insert(id, sub);
     }
     Ok(Ok(()))
+}
+
+/// What a pad cuts and fills over its whole site ([`pad_totals`]): each an exact fraction of
+/// cubic grid steps, `"<n>/<d>"` or `"<n>"`, and the same in cubic metres to the nearest
+/// thousandth, a half to even.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PadTotals {
+    /// The ground above the pad, cut away.
+    pub cut: String,
+    /// The space between the pad and the ground below it, filled.
+    pub fill: String,
+    /// The cut in cubic metres.
+    pub cut_m3: String,
+    /// The fill in cubic metres.
+    pub fill_m3: String,
+}
+
+/// The cut and fill of the pad whose record is `record` over its whole site, as the module header
+/// says; `None` for a sub-division that is not a pad or a record that is not a sub-division.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails. The inner error is `BadSite`, in construct-site's words:
+/// the pad's record or its site's not read strictly, its site not in the document, or a tile of
+/// its cells that cannot be filled.
+pub async fn pad_totals<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    record: &Element,
+    at: At,
+) -> Result<Result<Option<PadTotals>, GeometryError>, StoreError> {
+    if record.kind != SUBDIVISION_KIND {
+        return Ok(Ok(None));
+    }
+    let sub = match subdivision_of(record) {
+        Ok(sub) => sub,
+        Err(why) => return Ok(Err(refusal(&why))),
+    };
+    if sub.elevation().is_none() {
+        return Ok(Ok(None));
+    }
+    let site_id = sub.site();
+    let Some(own) = read_at(reader, project, document, SITE_KIND, site_id, at).await? else {
+        return Ok(Err(bad(format!("site {site_id} is not in this document"))));
+    };
+    let base = match site_of_record(&own) {
+        Ok(base) => base,
+        Err(why) => return Ok(Err(refusal(&why))),
+    };
+    let blocks = match sub.blocks(base.settings().cell.steps()) {
+        Ok(blocks) => blocks,
+        Err(why) => return Ok(Err(refusal(&why))),
+    };
+    let mut recipes = Vec::new();
+    for block in blocks {
+        for (di, dj) in (0..BLOCK).flat_map(|di| (0..BLOCK).map(move |dj| (di, dj))) {
+            let cell = Cell {
+                i: block.i.saturating_mul(BLOCK).saturating_add(di),
+                j: block.j.saturating_mul(BLOCK).saturating_add(dj),
+            };
+            let Some(id) = tile_id(site_id, cell) else {
+                continue;
+            };
+            if let Some(tile) = read_at(reader, project, document, TILE_KIND, &id, at).await? {
+                recipes.push(tile.recipe);
+            }
+        }
+    }
+    let mut each = Vec::new();
+    for done in filled_together(reader, project, document, &recipes, at).await? {
+        let full = match done.recipe {
+            Ok(full) => full,
+            Err(failed) => return Ok(Err(failed)),
+        };
+        let grounds = full.args.get(GROUNDS_ARG).and_then(Value::as_array);
+        for ground in grounds.into_iter().flatten() {
+            if ground.get("id").and_then(Value::as_str) == Some(record.id.as_str()) {
+                each.extend(Volumes::of_ground(ground));
+            }
+        }
+    }
+    let sum = Volumes::total(&each);
+    Ok(Ok(Some(PadTotals {
+        cut_m3: Volumes::cubic_metres(&sum.cut),
+        fill_m3: Volumes::cubic_metres(&sum.fill),
+        cut: sum.cut.to_string(),
+        fill: sum.fill.to_string(),
+    })))
 }
 
 /// What the tile of `recipe` reads, its filled recipe `filled` when it was filled, as the module

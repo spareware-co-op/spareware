@@ -21,9 +21,11 @@ mod common;
 
 use bolero::check;
 use common::{MM, defaults, mm, orient, points_mm};
+use construct_params::Length;
 use construct_site::{
-    Block, Cell, Class, ContourRule, Known, LEAST_CELL, Marks, Points, Site, SiteError, Step,
-    Surface, Tile, class_of, contours, tile,
+    Block, Breaks, Cell, Class, ContourRule, Known, LEAST_CELL, LEAST_LONGEST, MOST_LONGEST, Marks,
+    Point, Points, Segment, Site, SiteError, Step, Surface, Tile, cells_of_segment, check_breaks,
+    class_of, contours, kept_edge, segment, tile,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,24 +44,45 @@ fn chunks(points: &Points, width: i64) -> BTreeMap<Cell, Points> {
         .collect()
 }
 
-/// A site's records as its tiles read them: each cell's points, each block's marks, the outline
-/// and the blocks holding points.
+/// A site's records as its tiles read them: each cell's points (none for a cell only breaklines
+/// meet), each cell's breaklines, each block's marks, the outline and the blocks holding points.
 struct Records<'a> {
     site: &'a Site,
     chunks: BTreeMap<Cell, Points>,
+    breaks: BTreeMap<Cell, Breaks>,
     marks: BTreeMap<Block, Marks>,
     held: BTreeSet<Block>,
 }
 
 impl<'a> Records<'a> {
     fn of(site: &'a Site, points: &Points) -> Self {
-        let chunks = chunks(points, site.cell().steps());
+        Self::with(site, points, &Breaks::default())
+    }
+
+    /// With the breaklines `breaks`, each segment in every cell its line meets.
+    fn with(site: &'a Site, points: &Points, breaks: &Breaks) -> Self {
+        let width = site.cell().steps();
+        let mut chunks = chunks(points, width);
+        let mut by_cell: BTreeMap<Cell, Vec<Segment>> = BTreeMap::new();
+        for s in breaks.segments() {
+            for cell in cells_of_segment(*s, width) {
+                by_cell.entry(cell).or_default().push(*s);
+            }
+        }
+        let breaks: BTreeMap<Cell, Breaks> = by_cell
+            .into_iter()
+            .map(|(cell, list)| (cell, Breaks::new(list).unwrap()))
+            .collect();
+        for cell in breaks.keys() {
+            chunks.entry(*cell).or_default();
+        }
         let cells: BTreeSet<Cell> = chunks.keys().copied().collect();
         Self {
             site,
             marks: site.marks(&cells),
             held: cells.iter().map(|c| Block::of(*c)).collect(),
             chunks,
+            breaks,
         }
     }
 }
@@ -81,6 +104,7 @@ struct Worked {
 fn work(records: &Records<'_>, cell: Cell) -> Result<(Tile, Worked), SiteError> {
     let site = records.site;
     let mut points: BTreeMap<Cell, Points> = BTreeMap::new();
+    let mut breaks: BTreeMap<Cell, Breaks> = BTreeMap::new();
     let mut blocks: BTreeMap<Block, Marks> = BTreeMap::new();
     let mut outline: Option<Vec<[i64; 3]>> = None;
     let mut held: Option<BTreeSet<Block>> = None;
@@ -89,11 +113,22 @@ fn work(records: &Records<'_>, cell: Cell) -> Result<(Tile, Worked), SiteError> 
         rounds += 1;
         let known = Known {
             points: &points,
+            breaks: &breaks,
             blocks: &blocks,
             outline: outline.as_deref(),
             held: held.as_ref(),
+            subdivided: false,
+            index: &BTreeMap::new(),
+            listed: None,
+            subdivisions: &BTreeMap::new(),
         };
-        match tile(&known, site.cell().steps(), cell, site.contour_rule())? {
+        match tile(
+            &known,
+            site.cell().steps(),
+            cell,
+            site.contour_rule(),
+            site.settings().longest,
+        )? {
             Step::Built(built) => {
                 let worked = Worked {
                     rounds,
@@ -111,8 +146,14 @@ fn work(records: &Records<'_>, cell: Cell) -> Result<(Tile, Worked), SiteError> 
                 for near in need.cells {
                     assert!(!points.contains_key(&near), "{near:?} asked for twice");
                     let found = records.chunks.get(&near).cloned();
-                    assert!(found.is_some(), "{near:?} holds no point but was asked for");
+                    assert!(
+                        found.is_some(),
+                        "{near:?} holds no point and no breakline but was asked for"
+                    );
                     points.insert(near, found.unwrap_or_default());
+                    if let Some(held) = records.breaks.get(&near) {
+                        breaks.insert(near, held.clone());
+                    }
                 }
                 for block in need.blocks {
                     assert!(!blocks.contains_key(&block), "{block:?} asked for twice");
@@ -209,6 +250,74 @@ fn piece(p: [i64; 2], q: [i64; 2], square: [i64; 4]) -> Option<([i64; 2], [i64; 
         return None;
     }
     Some(if p <= q { (from, to) } else { (to, from) })
+}
+
+/// Where the segment `p`-`q` meets the line on which coordinate `k` (0 for x) is `across`, as a
+/// fraction `n / d` (`d` above 0) of the other coordinate; none where it lies along the line or
+/// does not reach it.
+fn meet_at(p: [i64; 2], q: [i64; 2], k: usize, across: i64) -> Option<(i128, i128)> {
+    let (pk, qk, c) = (i128::from(p[k]), i128::from(q[k]), i128::from(across));
+    if pk == qk || c < pk.min(qk) || c > pk.max(qk) {
+        return None;
+    }
+    let (pa, qa) = (i128::from(p[1 - k]), i128::from(q[1 - k]));
+    let (n, d) = (pa * (qk - pk) + (c - pk) * (qa - pa), qk - pk);
+    Some(if d < 0 { (-n, -d) } else { (n, d) })
+}
+
+/// The least and greatest places the outline `ring` meets the line of [`meet_at`] at.
+fn outline_span(ring: &[[i64; 3]], k: usize, across: i64) -> Option<((i128, i128), (i128, i128))> {
+    let mut span: Option<((i128, i128), (i128, i128))> = None;
+    for (n, u) in ring.iter().enumerate() {
+        let v = ring[(n + 1) % ring.len()];
+        let Some(at) = meet_at([u[0], u[1]], [v[0], v[1]], k, across) else {
+            continue;
+        };
+        span = Some(match span {
+            None => (at, at),
+            Some((lo, hi)) => (
+                if at.0 * lo.1 < lo.0 * at.1 { at } else { lo },
+                if at.0 * hi.1 > hi.0 * at.1 { at } else { hi },
+            ),
+        });
+    }
+    span
+}
+
+/// [`piece`] as a tile holds a breakline: an end where the segment leaves the cell through the
+/// site's `outline`'s own crossing of that side is rounded outward along it (down at the
+/// outline's least crossing, up at its greatest), as the tile's corner there is.
+fn held_piece(
+    p: [i64; 2],
+    q: [i64; 2],
+    square: [i64; 4],
+    outline: &[[i64; 3]],
+) -> Option<([i64; 2], [i64; 2])> {
+    let (from, to) = piece(p, q, square)?;
+    let [x0, y0, x1, y1] = square;
+    let outward = |end: [i64; 2]| {
+        for (k, across) in [(0, x0), (0, x1), (1, y0), (1, y1)] {
+            if end[k] != across {
+                continue;
+            }
+            let (Some(at), Some((lo, hi))) =
+                (meet_at(p, q, k, across), outline_span(outline, k, across))
+            else {
+                continue;
+            };
+            let mut out = end;
+            if at.0 * lo.1 == lo.0 * at.1 {
+                out[1 - k] = i64::try_from(lo.0.div_euclid(lo.1)).unwrap();
+                return out;
+            }
+            if at.0 * hi.1 == hi.0 * at.1 {
+                out[1 - k] = i64::try_from(-(-hi.0).div_euclid(hi.1)).unwrap();
+                return out;
+            }
+        }
+        end
+    };
+    Some((outward(from), outward(to)))
 }
 
 /// The contour pieces of a line, as directed pairs of points.
@@ -709,6 +818,517 @@ fn the_grid_is_the_crates() {
     assert_eq!(mm(1).steps(), MM);
 }
 
+/// The promises of a site with a longest side kept, `longest_mm`: each tile's faces run
+/// anticlockwise in its cell; every triangle of the ground wholly in the cell is a face exactly
+/// when it is kept (no side longer); no face lies in a triangle not kept; the tile's rings are
+/// its faces' sides with no face across, enclosing what the faces cover; and a place on a cell's
+/// edge that two tiles both have is at one elevation. Gives twice the area the tiles cover.
+fn holds_trimmed(at: &[[i64; 3]], cell_mm: i64, longest_mm: i64) -> i128 {
+    let points = points_mm(at);
+    let mut settings = defaults();
+    settings.cell = mm(cell_mm);
+    settings.longest = Some(mm(longest_mm));
+    let site = Site::of_points(settings, &points).unwrap();
+    let ground = Surface::of(&points).unwrap();
+    let longest = i128::from(mm(longest_mm).steps());
+    let short = |t: &[[i64; 3]; 3]| {
+        (0..3).all(|k| {
+            let (p, q) = (t[k], t[(k + 1) % 3]);
+            let (dx, dy) = (i128::from(q[0] - p[0]), i128::from(q[1] - p[1]));
+            dx * dx + dy * dy <= longest * longest
+        })
+    };
+    let all: Vec<[[i64; 3]; 3]> = ground.faces().iter().map(|f| f.corners).collect();
+    let kept: Vec<[[i64; 3]; 3]> = all.iter().copied().filter(|t| short(t)).collect();
+    let dropped: Vec<[[i64; 3]; 3]> = all.iter().copied().filter(|t| !short(t)).collect();
+    let width = site.cell().steps();
+    let mut covered = 0_i128;
+    let mut heights: BTreeMap<[i64; 2], i64> = BTreeMap::new();
+    for (cell, (t, _)) in &tiles(&site, &points) {
+        let [x0, y0, x1, y1] = cell.square(width).unwrap();
+        let within = |p: &[i64; 3]| x0 <= p[0] && p[0] <= x1 && y0 <= p[1] && p[1] <= y1;
+        let own: BTreeSet<[[i64; 3]; 3]> = t.faces.iter().map(|f| f.corners).collect();
+        let mut faces_area = 0_i128;
+        let mut sides: BTreeSet<([i64; 2], [i64; 2])> = BTreeSet::new();
+        for f in &t.faces {
+            let [a, b, c] = f.corners;
+            assert!(orient(a, b, c) > 0, "{cell:?}: {f:?} is not anticlockwise");
+            assert!(
+                f.corners.iter().all(within),
+                "{cell:?}: {f:?} leaves the cell"
+            );
+            faces_area += orient(a, b, c);
+            let middle = [a[0] + b[0] + c[0], a[1] + b[1] + c[1], 0];
+            for d in &dropped {
+                let [p, q, r] = d.map(|p| [3 * p[0], 3 * p[1], 0]);
+                assert!(
+                    !(orient(p, q, middle) > 0
+                        && orient(q, r, middle) > 0
+                        && orient(r, p, middle) > 0),
+                    "{cell:?}: {f:?} lies in {d:?}, which is not kept"
+                );
+            }
+            for k in 0..3 {
+                let (p, q) = (f.corners[k], f.corners[(k + 1) % 3]);
+                sides.insert(([p[0], p[1]], [q[0], q[1]]));
+            }
+            for p in f.corners {
+                if (p[0] == x0 || p[0] == x1 || p[1] == y0 || p[1] == y1)
+                    && let Some(z) = heights.insert([p[0], p[1]], p[2])
+                {
+                    assert_eq!(z, p[2], "{cell:?}: {p:?} is at another elevation beside it");
+                }
+            }
+        }
+        for g in &kept {
+            if g.iter().all(within) {
+                assert!(own.contains(g), "{cell:?}: kept {g:?} is missing");
+            }
+        }
+        for g in &dropped {
+            if g.iter().all(within) {
+                assert!(
+                    !own.contains(g),
+                    "{cell:?}: {g:?} is not kept but is a face"
+                );
+            }
+        }
+        let rings_area: i128 = t.rings.iter().map(|r| area(r)).sum();
+        assert_eq!(faces_area, rings_area, "{cell:?}: faces and rings differ");
+        let rim: BTreeSet<([i64; 2], [i64; 2])> = sides
+            .iter()
+            .filter(|(p, q)| !sides.contains(&(*q, *p)))
+            .copied()
+            .collect();
+        let ring_sides: BTreeSet<([i64; 2], [i64; 2])> = t
+            .rings
+            .iter()
+            .flat_map(|r| {
+                (0..r.len()).map(move |k| {
+                    let (p, q) = (r[k], r[(k + 1) % r.len()]);
+                    ([p[0], p[1]], [q[0], q[1]])
+                })
+            })
+            .collect();
+        assert_eq!(
+            rim, ring_sides,
+            "{cell:?}: the rings are not the faces' edge"
+        );
+        if t.rings.len() == 1 && area(&t.rings[0]) > 0 {
+            assert_eq!(t.outline, t.rings[0]);
+        } else {
+            assert_eq!(t.outline, [] as [[i64; 3]; 0]);
+        }
+        covered += faces_area;
+    }
+    covered
+}
+
+/// Twice an area of `mm2` square millimetres, in square grid steps.
+fn twice_mm2(mm2: i128) -> i128 {
+    2 * mm2 * i128::from(MM) * i128::from(MM)
+}
+
+/// A survey every 2.5 m over an L, 40 m square without its top right 20 m square: with a longest
+/// side of 4 m kept, the long triangles across the notch go, and the tiles cover the L and the one
+/// small triangle at the notch's inner corner, whose sides (2.5 m, 2.5 m and 3.5 m) are kept.
+#[test]
+fn a_longest_side_kept_cuts_the_notch_of_an_l() {
+    let mut at = Vec::new();
+    for i in 0..=16 {
+        for j in 0..=16 {
+            if i > 8 && j > 8 {
+                continue;
+            }
+            at.push([i * 2_500, j * 2_500, (i * 37 + j * 11) % 7 * 100]);
+        }
+    }
+    let covered = holds_trimmed(&at, 10_000, 4_000);
+    assert_eq!(
+        covered,
+        twice_mm2(40_000 * 40_000 - 20_000 * 20_000 + 2_500 * 2_500 / 2)
+    );
+    // With every side kept, the same site covers its points' hull.
+    let covered = holds_trimmed(&at, 10_000, 100_000);
+    assert!(covered > twice_mm2(40_000 * 40_000 - 20_000 * 20_000));
+}
+
+/// A survey every 2.5 m over 30 m square without its point at the middle, in one cell 40 m
+/// across: the four neighbours of the missing point make a diamond whose diagonals, 5 m, are longer
+/// than the 4 m kept, so the tile is a ring with the diamond as its hole.
+#[test]
+fn a_gap_wider_than_the_longest_side_is_a_hole() {
+    let mut at = Vec::new();
+    for i in 0..=12 {
+        for j in 0..=12 {
+            if (i, j) != (6, 6) {
+                at.push([
+                    i * 2_500 + 1_000,
+                    j * 2_500 + 1_000,
+                    (i * 13 + j * 7) % 5 * 100,
+                ]);
+            }
+        }
+    }
+    let covered = holds_trimmed(&at, 40_000, 4_000);
+    assert_eq!(covered, twice_mm2(30_000 * 30_000 - 5_000 * 5_000 / 2));
+    let points = points_mm(&at);
+    let mut settings = defaults();
+    settings.cell = mm(40_000);
+    settings.longest = Some(mm(4_000));
+    let site = Site::of_points(settings, &points).unwrap();
+    let tiles = tiles(&site, &points);
+    assert_eq!(tiles.len(), 1);
+    let (only, _) = tiles.values().next().unwrap();
+    assert_eq!(only.rings.len(), 2);
+    assert!(area(&only.rings[0]) > 0 && area(&only.rings[1]) < 0);
+}
+
+/// Any small set of points over a few cells, with any longest side kept, keeps every promise.
+#[test]
+fn any_points_with_a_longest_side_keep_every_promise() {
+    check!().with_type::<(u8, Vec<(u8, u8, u8)>)>().for_each(
+        |(longest, picks): &(u8, Vec<(u8, u8, u8)>)| {
+            let mut places = BTreeMap::new();
+            for (x, y, z) in picks.iter().take(40) {
+                let at = [
+                    (i64::from(*x % 29) - 14) * 1_300 + i64::from(*z % 3) * 7,
+                    (i64::from(*y % 29) - 14) * 1_300 + i64::from(*x % 5) * 11,
+                ];
+                places.entry(at).or_insert(i64::from(*z % 9) * 100);
+            }
+            let at: Vec<[i64; 3]> = places.iter().map(|(p, z)| [p[0], p[1], *z]).collect();
+            if Surface::of(&points_mm(&at)).is_err() {
+                return;
+            }
+            holds_trimmed(&at, 10_000, 1_000 + i64::from(*longest) * 100);
+        },
+    );
+}
+
+/// The edge a survey's ground would have with a longest side kept, worked out before the site is
+/// made, is the edge its tiles have: for a survey every 2.5 m with its middle point missing, in one
+/// cell 40 m across, the tile's rings' sides at 4 m (the square's 48 and the hole's 4), each with
+/// the ground on its left, in order; at 100 m the square's alone; at 10 mm none; and a longest side
+/// out of its range is refused.
+#[test]
+fn the_kept_edge_is_the_tiles_edge() {
+    let mut at = Vec::new();
+    for i in 0..=12 {
+        for j in 0..=12 {
+            if (i, j) != (6, 6) {
+                at.push([
+                    i * 2_500 + 1_000,
+                    j * 2_500 + 1_000,
+                    (i * 13 + j * 7) % 5 * 100,
+                ]);
+            }
+        }
+    }
+    let points = points_mm(&at);
+    let mut settings = defaults();
+    settings.cell = mm(40_000);
+    settings.longest = Some(mm(4_000));
+    let site = Site::of_points(settings, &points).unwrap();
+    let tiles = tiles(&site, &points);
+    let (only, _) = tiles.values().next().unwrap();
+    let mut sides: Vec<[[i64; 2]; 2]> = only
+        .rings
+        .iter()
+        .flat_map(|r| {
+            (0..r.len()).map(move |k| {
+                let (p, q) = (r[k], r[(k + 1) % r.len()]);
+                [[p[0], p[1]], [q[0], q[1]]]
+            })
+        })
+        .collect();
+    sides.sort_unstable();
+    assert_eq!(sides.len(), 48 + 4);
+    let none = Breaks::default();
+    assert_eq!(kept_edge(&points, &none, mm(4_000)).unwrap(), sides);
+    assert_eq!(kept_edge(&points, &none, mm(100_000)).unwrap().len(), 48);
+    assert_eq!(
+        kept_edge(&points, &none, LEAST_LONGEST).unwrap(),
+        Vec::<[[i64; 2]; 2]>::new()
+    );
+    assert!(kept_edge(&points, &none, MOST_LONGEST).is_ok());
+    for past in [
+        Length::from_steps(LEAST_LONGEST.steps() - 1),
+        Length::from_steps(MOST_LONGEST.steps() + 1),
+    ] {
+        assert_eq!(kept_edge(&points, &none, past), Err(SiteError::Longest));
+    }
+}
+
+/// The breaklines `lines` (each a list of corners in millimetres, every corner a point of `at`)
+/// as segments in grid steps, each passing [`check_breaks`] against those before it; the rest left
+/// out.
+fn kept_breaks(at: &[[i64; 3]], lines: &[Vec<[i64; 2]>], cell_mm: i64) -> Breaks {
+    let points = points_mm(at);
+    let corner = |c: [i64; 2]| {
+        let p = points
+            .at(Point {
+                x: c[0] * MM,
+                y: c[1] * MM,
+            })
+            .unwrap();
+        p.corner()
+    };
+    let all: Vec<[i64; 3]> = points
+        .points()
+        .iter()
+        .map(construct_site::SitePoint::corner)
+        .collect();
+    let mut kept: Vec<Segment> = Vec::new();
+    for line in lines {
+        for pair in line.windows(2) {
+            let (p, q) = (corner(pair[0]), corner(pair[1]));
+            if p == q {
+                continue;
+            }
+            let s = segment(p, q);
+            if check_breaks(&[s], &kept, &all, cell_mm * MM).is_ok() {
+                kept.push(s);
+            }
+        }
+    }
+    Breaks::new(kept).unwrap()
+}
+
+/// Whether the segments `a` and `b` cross at a point inside both.
+fn cross_inside(a: [[i64; 3]; 2], b: [[i64; 3]; 2]) -> bool {
+    let (d1, d2) = (orient(a[0], a[1], b[0]), orient(a[0], a[1], b[1]));
+    let (d3, d4) = (orient(b[0], b[1], a[0]), orient(b[0], b[1], a[1]));
+    d1.signum() * d2.signum() < 0 && d3.signum() * d4.signum() < 0
+}
+
+/// Every promise of [`holds`] for a site with the breaklines `breaks` (each segment's ends points
+/// of `at`, millimetres), the whole site's ground being the constrained one ([`Surface::of_breaks`]);
+/// and each segment an edge of the ground: no face of any tile crosses one as the tile holds it
+/// ([`held_piece`]), and a segment wholly in a cell is one of the tile's breaklines and a side of
+/// its faces.
+fn holds_breaks(at: &[[i64; 3]], breaks: &Breaks, cell_mm: i64, interval_mm: i64) {
+    let points = points_mm(at);
+    let mut settings = defaults();
+    settings.cell = mm(cell_mm);
+    settings.contours = ContourRule::new(mm(interval_mm), 5).unwrap();
+    let site = Site::of_points(settings, &points).unwrap();
+    let ground = Surface::of_breaks(&points, breaks).unwrap();
+    let width = site.cell().steps();
+    let records = Records::with(&site, &points, breaks);
+    let tiles: BTreeMap<Cell, Tile> = site
+        .tiles()
+        .unwrap()
+        .into_iter()
+        .map(|cell| {
+            let (t, _) = work(&records, cell).unwrap_or_else(|e| panic!("{cell:?}: {e}"));
+            (cell, t)
+        })
+        .collect();
+    let mut covered = 0_i128;
+    for (cell, t) in &tiles {
+        let [x0, y0, x1, y1] = cell.square(width).unwrap();
+        let within = |p: &[i64; 3]| x0 <= p[0] && p[0] <= x1 && y0 <= p[1] && p[1] <= y1;
+        let mut faces_area = 0_i128;
+        for f in &t.faces {
+            let [a, b, c] = f.corners;
+            assert!(orient(a, b, c) > 0, "{cell:?}: {f:?} is not anticlockwise");
+            assert!(
+                f.corners.iter().all(within),
+                "{cell:?}: {f:?} leaves the cell"
+            );
+            faces_area += orient(a, b, c);
+            for k in 0..3 {
+                let side = [f.corners[k], f.corners[(k + 1) % 3]];
+                for s in breaks.segments() {
+                    let ends = ([s[0][0], s[0][1]], [s[1][0], s[1][1]]);
+                    let Some((p, q)) = held_piece(ends.0, ends.1, [x0, y0, x1, y1], site.outline())
+                    else {
+                        continue;
+                    };
+                    let held = [[p[0], p[1], 0], [q[0], q[1], 0]];
+                    assert!(!cross_inside(side, held), "{cell:?}: {f:?} crosses {s:?}");
+                }
+            }
+        }
+        assert_eq!(
+            faces_area,
+            area(&t.outline),
+            "{cell:?}: faces and outline differ"
+        );
+        covered += faces_area;
+        let own: BTreeSet<[[i64; 3]; 3]> = t.faces.iter().map(|f| f.corners).collect();
+        for f in ground.faces() {
+            if f.corners.iter().all(within) {
+                assert!(own.contains(&f.corners), "{cell:?}: {f:?} is missing");
+            }
+        }
+        let sides: BTreeSet<[[i64; 2]; 2]> = t
+            .faces
+            .iter()
+            .flat_map(|f| {
+                (0..3).map(move |k| {
+                    let (a, b) = (f.corners[k], f.corners[(k + 1) % 3]);
+                    let (a, b) = ([a[0], a[1]], [b[0], b[1]]);
+                    if a < b { [a, b] } else { [b, a] }
+                })
+            })
+            .collect();
+        for part in &t.breaks {
+            assert!(
+                sides.contains(part),
+                "{cell:?}: {part:?} is not a side of its faces"
+            );
+        }
+        for s in breaks.segments() {
+            if s.iter().all(within) {
+                let part = [[s[0][0], s[0][1]], [s[1][0], s[1][1]]];
+                assert!(
+                    t.breaks.contains(&part),
+                    "{cell:?}: {s:?} is not among its breaklines"
+                );
+            }
+        }
+    }
+    let hull = area(site.outline());
+    assert!(covered >= hull, "the tiles do not cover the outline");
+    let whole = contours(&ground, site.contour_rule()).unwrap();
+    for (cell, t) in &tiles {
+        let mut expected: Pieces = BTreeMap::new();
+        for line in &whole {
+            for (p, q) in pairs(&line.points, line.closed) {
+                if let Some(cut) = piece(p, q, t.square) {
+                    *expected.entry((line.elevation.steps(), cut)).or_default() += 1;
+                }
+            }
+        }
+        let mut found: Pieces = BTreeMap::new();
+        for line in &t.contours {
+            for pair in pairs(&line.points, line.closed) {
+                *found.entry((line.elevation.steps(), pair)).or_default() += 1;
+            }
+        }
+        assert_eq!(found, expected, "{cell:?}: its contours are not the site's");
+    }
+}
+
+/// A survey grid 2.5 m square over four cells 10 m across with a kerb across it: a breakline of
+/// two segments passing between the grid's points, so the ground's triangles would cross it; with
+/// it kept, every tile follows it, crossing the cells' edges at its seams between grid steps, and
+/// still meets the whole site's ground. A second line along a row, through each of its points,
+/// lies along edges the ground has anyway.
+#[test]
+fn a_kerb_across_a_grid_is_followed_by_every_tile() {
+    let mut at = Vec::new();
+    for i in -4..=4 {
+        for j in -4..=4 {
+            at.push([i * 2500, j * 2500, (i * 37 + j * 11) % 7 * 100]);
+        }
+    }
+    let lines = [
+        vec![[-10_000, -7_500], [-2_500, -2_500], [5_000, 10_000]],
+        vec![
+            [-10_000, 7_500],
+            [-7_500, 7_500],
+            [-5_000, 7_500],
+            [-2_500, 7_500],
+            [0, 7_500],
+        ],
+    ];
+    let breaks = kept_breaks(&at, &lines, 10_000);
+    assert_eq!(breaks.len(), 6);
+    holds_breaks(&at, &breaks, 10_000, 100);
+    let points = points_mm(&at);
+    let with = Surface::of_breaks(&points, &breaks).unwrap();
+    assert_ne!(with.faces(), Surface::of(&points).unwrap().faces());
+}
+
+/// A breakline whose ends lie cells apart, with no point in the cells between: the tiles it
+/// crosses read it from those cells' records alone, which hold no point.
+#[test]
+fn a_long_breakline_over_empty_cells_is_read_from_their_records() {
+    let at = [
+        [0, 0, 0],
+        [60_000, 0, 500],
+        [60_000, 60_000, 900],
+        [0, 60_000, 300],
+        [5_000, 30_000, 100],
+        [55_000, 31_000, 700],
+        [30_000, 2_000, 200],
+        [31_000, 58_000, 800],
+    ];
+    let breaks = kept_breaks(&at, &[vec![[5_000, 30_000], [55_000, 31_000]]], 10_000);
+    assert_eq!(breaks.len(), 1);
+    holds_breaks(&at, &breaks, 10_000, 100);
+    let points = points_mm(&at);
+    let mut settings = defaults();
+    settings.cell = mm(10_000);
+    let site = Site::of_points(settings, &points).unwrap();
+    let records = Records::with(&site, &points, &breaks);
+    let empty: Vec<Cell> = records
+        .breaks
+        .keys()
+        .filter(|c| records.chunks.get(c).is_some_and(Points::is_empty))
+        .copied()
+        .collect();
+    assert!(empty.len() >= 3, "{empty:?}");
+}
+
+/// Breaklines along both slanted edges of a thin triangle cross a cell's side where the outline
+/// does: each part ends at the tile's corner there, its place rounded outward as the outline's is
+/// (down at the least end, up at the greatest), not to the nearest step, which here is the other
+/// way at both ends.
+#[test]
+fn a_breakline_along_the_outline_ends_at_the_tiles_corner() {
+    let at = [
+        [-20_000, -20_000, 0],
+        [-19_999, -20_000, 0],
+        [-19_744, -9_504, 0],
+    ];
+    let lines = [
+        vec![[-19_744, -9_504], [-20_000, -20_000]],
+        vec![[-19_999, -20_000], [-19_744, -9_504]],
+    ];
+    let breaks = kept_breaks(&at, &lines, 10_000);
+    assert_eq!(breaks.len(), 2);
+    holds_breaks(&at, &breaks, 10_000, 100);
+}
+
+/// Any small set of points over a few cells, with any breaklines between them that pass the
+/// commands' checks, keeps every promise.
+#[test]
+fn any_points_with_breaklines_keep_every_promise() {
+    // Pairs of points to join, and places picked for the points.
+    type Links = (Vec<(u8, u8)>, Vec<(u16, u16, u8)>);
+    check!()
+        .with_type::<Links>()
+        .for_each(|(links, picks): &Links| {
+            let mut places = BTreeMap::new();
+            for (x, y, z) in picks.iter().take(40) {
+                let at = [
+                    i64::from(*x % 40_000) - 20_000,
+                    i64::from(*y % 40_000) - 20_000,
+                ];
+                places.entry(at).or_insert(i64::from(*z) * 37);
+            }
+            let at: Vec<[i64; 3]> = places.iter().map(|(p, z)| [p[0], p[1], *z]).collect();
+            if at.len() < 3 || Surface::of(&points_mm(&at)).is_err() {
+                return;
+            }
+            let lines: Vec<Vec<[i64; 2]>> = links
+                .iter()
+                .take(12)
+                .map(|(a, b)| {
+                    let p = at[usize::from(*a) % at.len()];
+                    let q = at[usize::from(*b) % at.len()];
+                    vec![[p[0], p[1]], [q[0], q[1]]]
+                })
+                .collect();
+            let breaks = kept_breaks(&at, &lines, 10_000);
+            holds_breaks(&at, &breaks, 10_000, 100);
+        });
+}
+
 /// A cell the site's edge passes through asks for the outline before any points, even where no
 /// cell round it is on the edge: a site wholly inside one cell, the blocks round it read, asks for
 /// its outline and nothing else.
@@ -728,11 +1348,16 @@ fn an_edge_cell_asks_for_the_outline_first() {
     let ask = |blocks: &BTreeMap<Block, Marks>| {
         let known = Known {
             points: &none,
+            breaks: &BTreeMap::new(),
             blocks,
             outline: None,
             held: None,
+            subdivided: false,
+            index: &BTreeMap::new(),
+            listed: None,
+            subdivisions: &BTreeMap::new(),
         };
-        tile(&known, site.cell().steps(), cell, site.contour_rule()).unwrap()
+        tile(&known, site.cell().steps(), cell, site.contour_rule(), None).unwrap()
     };
     let mut blocks: BTreeMap<Block, Marks> = BTreeMap::new();
     let Step::Need(first) = ask(&blocks) else {
@@ -773,11 +1398,16 @@ fn an_inside_cell_beside_the_edge_asks_for_the_outline() {
     let ask = |blocks: &BTreeMap<Block, Marks>| {
         let known = Known {
             points: &none,
+            breaks: &BTreeMap::new(),
             blocks,
             outline: None,
             held: None,
+            subdivided: false,
+            index: &BTreeMap::new(),
+            listed: None,
+            subdivisions: &BTreeMap::new(),
         };
-        tile(&known, width, cell, site.contour_rule()).unwrap()
+        tile(&known, width, cell, site.contour_rule(), None).unwrap()
     };
     let mut blocks: BTreeMap<Block, Marks> = BTreeMap::new();
     let Step::Need(first) = ask(&blocks) else {
@@ -792,4 +1422,60 @@ fn an_inside_cell_beside_the_edge_asks_for_the_outline() {
     };
     assert!(second.outline);
     assert!(second.cells.is_empty());
+}
+
+/// A breakline's end at a point's place but at another elevation: the records disagree, and the
+/// tile refuses them rather than keep either.
+#[test]
+fn a_breakline_end_at_a_point_s_place_and_another_elevation_is_refused() {
+    let at = [
+        [0, 0, 0],
+        [20_000, 0, 500],
+        [20_000, 20_000, 900],
+        [0, 20_000, 300],
+    ];
+    let points = points_mm(&at);
+    let mut settings = defaults();
+    settings.cell = mm(10_000);
+    let site = Site::of_points(settings, &points).unwrap();
+    let across = segment([0, 0, 100 * MM], [20_000 * MM, 20_000 * MM, 900 * MM]);
+    let records = Records::with(&site, &points, &Breaks::new(vec![across]).unwrap());
+    assert_eq!(
+        work(&records, Cell { i: 0, j: 0 }).map(|_| ()),
+        Err(SiteError::Triangulation(
+            "a breakline's end and a point stand at one place at two elevations".to_owned()
+        ))
+    );
+}
+
+/// A breakline passing just outside a cell's corner: it leaves the cell through the top half a
+/// millimetre short of the corner, and its line meets the right side's line less than half a step
+/// past the corner, a place that rounds onto the corner. It ends in the cell only where it truly
+/// crosses a side, so the tile holds its part from its end inside to the top, and nothing more.
+#[test]
+fn a_breakline_just_outside_a_cell_corner_ends_where_it_crosses() {
+    let at = [
+        [0, 0, 0],
+        [20_000, 0, 500],
+        [20_000, 20_000, 900],
+        [0, 20_000, 300],
+        [3_599, 9_999, 200],
+        [16_400, 10_001, 700],
+    ];
+    let breaks = kept_breaks(&at, &[vec![[3_599, 9_999], [16_400, 10_001]]], 10_000);
+    assert_eq!(breaks.len(), 1);
+    holds_breaks(&at, &breaks, 10_000, 100);
+    let points = points_mm(&at);
+    let mut settings = defaults();
+    settings.cell = mm(10_000);
+    let site = Site::of_points(settings, &points).unwrap();
+    let records = Records::with(&site, &points, &breaks);
+    let (tile, _) = work(&records, Cell { i: 0, j: 0 }).unwrap();
+    assert_eq!(
+        tile.breaks,
+        [[
+            [3_599 * MM, 9_999 * MM],
+            [10_000 * MM - MM / 2, 10_000 * MM]
+        ]]
+    );
 }
