@@ -18,9 +18,11 @@ const rightOf = (d) => [d[1], -d[0]];
 const leftOf = (d) => [-d[1], d[0]];
 const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
-// Points are sent to a thousandth of a millimetre: the server rounds to its own grid, the same way for
-// two walls that share a corner, so they meet.
-const kept = (p) => p.map((v) => Math.round(v * 1000) / 1000);
+// Points are sent to a hundredth of a millimetre. The server takes a typed length only when its
+// grid holds it exactly (6400 steps a millimetre, core/shapes.js's STEPS_PER_MM), and holds every
+// hundredth; a thousandth it may not (a polygon's corners at 0.001 mm were turned away). Two walls
+// that share a corner send the same text for it, so they meet.
+const kept = (p) => p.map((v) => Math.round(v * 100) / 100);
 
 /** A closed run of corners as walls, walked so that every wall's right, its exterior, is outside. */
 function loop(corners) {

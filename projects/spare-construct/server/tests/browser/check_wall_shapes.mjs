@@ -20,7 +20,8 @@ const check = (label, ok, detail = '') => {
   passed += 1;
 };
 const near = (a, b, within = 1e-6) => Math.abs(a - b) <= within;
-const same = (p, q, within = 1e-3) => near(p[0], q[0], within) && near(p[1], q[1], within);
+// Points are sent to a hundredth of a millimetre (wall-shapes.js), so they are compared to that.
+const same = (p, q, within = 0.01) => near(p[0], q[0], within) && near(p[1], q[1], within);
 // The exterior side of a straight wall, as the server reads it: walking from start to end, the right.
 const rightOf = (wall) => {
   const d = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]];
@@ -49,10 +50,10 @@ check('a rectangle with no width or no depth makes no wall', rectangle([0, 0], [
 // --- Polygons ---
 const hex = polygon([0, 0], [3000, 0], 6, false);
 check('an inscribed hexagon is six walls, each exterior outside', hex.length === 6 && outward(hex), hex);
-check('its corners are on the circle through the point picked, one of them that point', hex.every((w) => near(Math.hypot(...w.start), 3000, 1e-3)) && hex.some((w) => same(w.start, [3000, 0])), hex);
+check('its corners are on the circle through the point picked, one of them that point', hex.every((w) => near(Math.hypot(...w.start), 3000, 0.01)) && hex.some((w) => same(w.start, [3000, 0])), hex);
 const square = polygon([0, 0], [0, 2000], 4, true);
 check('a circumscribed square has the middle of a side at the point picked', square.length === 4 && outward(square) && square.some((w) => same([(w.start[0] + w.end[0]) / 2, (w.start[1] + w.end[1]) / 2], [0, 2000])), square);
-check('and every side touches the circle through it', square.every((w) => near(Math.hypot((w.start[0] + w.end[0]) / 2, (w.start[1] + w.end[1]) / 2), 2000, 1e-3)), square);
+check('and every side touches the circle through it', square.every((w) => near(Math.hypot((w.start[0] + w.end[0]) / 2, (w.start[1] + w.end[1]) / 2), 2000, 0.01)), square);
 check('a polygon of fewer than three sides, or no size, makes no wall', polygon([0, 0], [1000, 0], 2, false) === null && polygon([0, 0], [0, 0], 6, false) === null);
 check('a polygon of 5.7 sides is one of five', polygon([0, 0], [1000, 0], 5.7, false).length === 5);
 
@@ -82,8 +83,8 @@ const grown = offsetLoop(rectangle([0, 0], [4000, 3000]), 100);
 const box = grown.flatMap((w) => [w.start, w.end]);
 check('an offset rectangle grows outward on every side, its corners meeting', outward(grown) && Math.min(...box.map((p) => p[0])) === -100 && Math.max(...box.map((p) => p[0])) === 4100 && Math.min(...box.map((p) => p[1])) === -100 && Math.max(...box.map((p) => p[1])) === 3100, grown);
 check('no offset leaves a shape as it is', offsetLoop(hex, 0) === hex);
-check('a curve turning left moves out from its centre', near(Math.hypot(...offsetArc({ start: [1000, 0], end: [0, 1000], centre: [0, 0], turn: 'left' }, 200).start), 1200, 1e-3));
-check('and one turning right moves in', near(Math.hypot(...offsetArc({ start: [0, 1000], end: [1000, 0], centre: [0, 0], turn: 'right' }, 200).end), 800, 1e-3));
+check('a curve turning left moves out from its centre', near(Math.hypot(...offsetArc({ start: [1000, 0], end: [0, 1000], centre: [0, 0], turn: 'left' }, 200).start), 1200, 0.01));
+check('and one turning right moves in', near(Math.hypot(...offsetArc({ start: [0, 1000], end: [1000, 0], centre: [0, 0], turn: 'right' }, 200).end), 800, 0.01));
 check('an offset that would cross the centre gives none', offsetArc({ start: [0, 100], end: [100, 0], centre: [0, 0], turn: 'right' }, 200) === null);
 check('two lines meet where they cross, side by side lines nowhere', same(meet([0, -100], [4000, -100], [4100, 0], [4100, 3000]), [4100, -100]) && meet([0, 0], [1, 0], [0, 1], [1, 1]) === null);
 
@@ -93,5 +94,21 @@ check('a corner turning left is rounded back 1000 on each wall, the arc round a 
 const right = fillet([0, 0], [4000, 0], [4000, -3000], 500);
 check('a corner turning right is rounded the other way', right.arc.turn === 'right' && same(right.arc.centre, [3500, -500]), right);
 check('a radius too large for a wall, a straight run or a turn back is not rounded', fillet([0, 0], [4000, 0], [4000, 500], 1000) === null && fillet([0, 0], [4000, 0], [8000, 0], 1000) === null && fillet([0, 0], [4000, 0], [0, 0], 1000) === null && fillet([0, 0], [4000, 0], [4000, 3000], 0) === null);
+
+// --- Every point sent is one the server's length grid holds ---
+// The server takes a typed length only when its grid (6400 steps a millimetre) holds it exactly; a
+// polygon's corners sent to a thousandth of a millimetre were turned away.
+const onGrid = (walls) => walls.every((wall) => ['start', 'end', 'centre'].every((key) => !wall[key] || wall[key].every((v) => Number.isInteger(Math.round(v * 6400 * 1e6) / 1e6))));
+const sent = [
+  ['an inscribed hexagon', hex],
+  ['a circumscribed square', square],
+  ['a heptagon', polygon([123, 457], [1987, 1003], 7, false)],
+  ['a circle', round],
+  ['an arc through a point', [throughArc([0, 0], [2000, 0], [700, -1100])]],
+  ['a tangent arc', [tangentArc([0, 0], [1, 0], [1300, 900])]],
+  ['an offset pentagon', offsetLoop(polygon([0, 0], [1000, 0], 5, false), 137)],
+  ['a rounded corner', [fillet([0, 0], [4000, 0], [1000, 3000], 700).arc]],
+];
+for (const [what, walls] of sent) check(`${what} is sent at points on the server's length grid`, onGrid(walls), walls);
 
 console.log(`check_wall_shapes: ${passed} checks passed`);
