@@ -233,7 +233,7 @@ const aoUndo = async () => {
 await aoTool(anna, 'align');
 await anna.selectOption('#pv-side [data-key="modify-prefer"]', 'centres');
 await aoClick(anna, aoX + 2800, aoY + 2000);
-await anna.waitForSelector('#pv-canvas [data-align-reference-line]');
+await anna.waitForSelector('#pv-canvas [data-align-reference-line]', { state: 'attached' });
 await aoClick(anna, aoX + 1500, aoStart.middle);
 await aoWallIs((got) => Math.abs(got.middle - (aoY + 2000)) < got.near, "Anna aligns the wall's centre onto the grid line, and both browsers show it there");
 await shot(anna, 'anna-wall-aligned');
