@@ -198,6 +198,7 @@ ACT.autodimclear = () => {
 };
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || (!AD.picks.length && !AD.made)) return;
+  event.preventDefault(); // this Esc ends the picking alone
   letGo();
   queueDraw();
   refreshSide();

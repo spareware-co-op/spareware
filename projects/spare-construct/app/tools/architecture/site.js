@@ -705,6 +705,7 @@ const SET_KEYS = {
 CHG.stacksiteset = (input) => {
   const key = SET_KEYS[input.dataset.key];
   sendSite('site.set', { [key]: key === 'major' ? count(input.value) : key === 'longest' ? input.value.trim() : input.value });
+  input.blur(); // the palette is not drawn again while one of its fields has the focus (refreshSide)
 };
 /** A point's row changed: the point is sent from where it stood, with its three values as the row shows them. */
 CHG.stacksitepoint = (input) => {
@@ -712,6 +713,7 @@ CHG.stacksitepoint = (input) => {
   const [x, y] = PANEL.points[Number(k)];
   const typed = (axis) => $(`#pv-side input[data-key="site-point:${k}:${axis}"]`).value;
   sendSite('site.point', { x: typed('x'), y: typed('y'), elevation: typed('elevation'), from_x: typedSteps(x), from_y: typedSteps(y) });
+  input.blur();
 };
 ACT.stacksitepointdelete = (button) => {
   const [x, y] = PANEL.points[Number(button.dataset.a)];
