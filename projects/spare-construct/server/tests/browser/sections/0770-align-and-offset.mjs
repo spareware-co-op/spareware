@@ -118,11 +118,31 @@ await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="archi
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 await aoClick(anna, aoX + 600, aoY + 1000);
 await aoClick(anna, aoX + 2400, aoY + 1000);
+// The wall drawn, once the server has built it; else what the page holds, said.
+let aoWall = null;
+for (let tries = 0; tries < 150 && !aoWall; tries += 1) {
+  aoWall = await anna.evaluate(
+    (known) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !known.includes(p.el.id) && p.shape)?.el.id ?? null,
+    aoKnown,
+  );
+  if (!aoWall) await anna.waitForTimeout(200);
+}
+if (!aoWall) {
+  const said = await anna.evaluate((known) => ({
+    tool: S.tool,
+    pend: S.pend,
+    pending: window.spare.pending.length,
+    problem: document.querySelector('[data-problem="wall-draw"]')?.textContent ?? '',
+    toast: document.getElementById('toast-m')?.textContent,
+    hint: document.getElementById('hint')?.textContent,
+    level: window.spare.level,
+    view: window.spare.openView,
+    added: [...window.spare.elements.values()].filter((p) => !known.includes(p.el.id)).map((p) => [p.el.id, p.el.recipe.op, Boolean(p.shape)]),
+  }), aoKnown);
+  console.log(`      Anna's page: ${JSON.stringify(said)}`);
+}
 await anna.keyboard.press('Escape');
-const aoWall = await anna.waitForFunction(
-  (known) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !known.includes(p.el.id) && p.shape)?.el.id ?? null,
-  aoKnown,
-).then((handle) => handle.jsonValue());
+check(aoWall !== null, `Anna draws a wall on the align deck (${aoWall})`);
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:grid"]');
 await anna.waitForFunction(() => S.tool === 'grid');
 // A new grid of this page's, found by where it runs once it is drawn: its id, or null.
