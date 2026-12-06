@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const nav = await import(pathToFileURL(resolve(here, '../../../app/core/nav2d.js')).href);
 const {
-  FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf, movedFrom, panBy,
+  DRAG_PER_100_PX, FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, NOTCH, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf, movedFrom, panBy,
   placeForBox, placeOnArrival, pointIn, refit, samePlace, wheelIntent, zoomAbout, zoomWords,
 } = nav;
 
@@ -204,20 +204,22 @@ for (const fit of fits) {
 // --- The wheel, a touchpad and a pinch ---
 const zoomOf = (event) => wheelIntent(event)?.zoom;
 const mouse = (deltaY, wheelDeltaY, more = {}) => ({ deltaX: 0, deltaY, deltaMode: 0, ctrlKey: false, wheelDeltaY, ...more });
-check('a mouse wheel notch towards the screen (deltaY -100, wheelDeltaY 120) is one step nearer', near(zoomOf(mouse(-100, 120)), STEP, 1e-12), '');
-check('one away is one step farther', near(zoomOf(mouse(100, -120)), 1 / STEP, 1e-12), '');
+check('a mouse wheel notch towards the screen (deltaY -100, wheelDeltaY 120) is one notch (1.15) nearer', near(zoomOf(mouse(-100, 120)), NOTCH, 1e-12), '');
+check('one away is one notch farther', near(zoomOf(mouse(100, -120)), 1 / NOTCH, 1e-12), '');
+check('a notch is 1.15, as the real program zooms, not a press of Zoom in', NOTCH === 1.15 && NOTCH !== STEP && near(zoomOf(mouse(-100, 120)), 1.15, 1e-12), String(zoomOf(mouse(-100, 120))));
+check('a notch in and a notch out put the view back exactly', zoomOf(mouse(-100, 120)) * zoomOf(mouse(100, -120)) === 1, '');
 check(
-  "a notch is a notch at any page zoom: the page at twice its size (deltaY -50) or half (-200) is one step",
-  near(zoomOf(mouse(-50, 120)), STEP, 1e-12) && near(zoomOf(mouse(-200, 120)), STEP, 1e-12),
+  "a notch is a notch at any page zoom: the page at twice its size (deltaY -50) or half (-200) is one notch",
+  near(zoomOf(mouse(-50, 120)), NOTCH, 1e-12) && near(zoomOf(mouse(-200, 120)), NOTCH, 1e-12),
   '',
 );
-check('a notch of a wheel scrolling more lines a notch (deltaY -133) is still one step', near(zoomOf(mouse(-133.3, 120)), STEP, 1e-12), '');
-check('two notches in one event (wheelDeltaY 240) are two steps', near(zoomOf(mouse(-200, 240)), STEP ** 2, 1e-12), '');
-check('a wheel spun hard moves at most three steps in one event', near(zoomOf(mouse(-1000, 1200)), STEP ** MOST_STEPS, 1e-12), '');
-check('a notch given in lines (deltaY -3, deltaMode 1) is one step', near(zoomOf({ deltaY: -3, deltaMode: 1 }), STEP, 1e-12), '');
-check('one line (a wheel set to scroll one line a notch) is one step too', near(zoomOf({ deltaY: 1, deltaMode: 1 }), 1 / STEP, 1e-12), '');
-check('a page (deltaMode 2) is three steps', near(zoomOf({ deltaY: -1, deltaMode: 2 }), STEP ** 3, 1e-12), '');
-check('in a browser with no wheelDeltaY, a 100 pixel step with nothing sideways is a notch', near(zoomOf(mouse(-100, undefined)), STEP, 1e-12), '');
+check('a notch of a wheel scrolling more lines a notch (deltaY -133) is still one notch', near(zoomOf(mouse(-133.3, 120)), NOTCH, 1e-12), '');
+check('two notches in one event (wheelDeltaY 240) are two notches', near(zoomOf(mouse(-200, 240)), NOTCH ** 2, 1e-12), '');
+check('a wheel spun hard moves at most three notches in one event', near(zoomOf(mouse(-1000, 1200)), NOTCH ** MOST_STEPS, 1e-12), '');
+check('a notch given in lines (deltaY -3, deltaMode 1) is one notch', near(zoomOf({ deltaY: -3, deltaMode: 1 }), NOTCH, 1e-12), '');
+check('one line (a wheel set to scroll one line a notch) is one notch too', near(zoomOf({ deltaY: 1, deltaMode: 1 }), 1 / NOTCH, 1e-12), '');
+check('a page (deltaMode 2) is three notches', near(zoomOf({ deltaY: -1, deltaMode: 2 }), NOTCH ** 3, 1e-12), '');
+check('in a browser with no wheelDeltaY, a 100 pixel step with nothing sideways is a notch', near(zoomOf(mouse(-100, undefined)), NOTCH, 1e-12), '');
 // A touchpad: wheelDeltaY three times the pixels the other way, or sideways movement, or small steps.
 const pad = (deltaX, deltaY) => ({ deltaX, deltaY, deltaMode: 0, ctrlKey: false, wheelDeltaY: -3 * deltaY });
 check('a touchpad scroll (deltaY 4, wheelDeltaY -12) pans the drawing up 4 pixels', JSON.stringify(wheelIntent(pad(0, 4))) === JSON.stringify({ pan: [-0, -4] }), JSON.stringify(wheelIntent(pad(0, 4))));
@@ -243,10 +245,11 @@ check(
   check('a swipe of a hundred small steps zooms not at all and pans by their sum', zoom === 1 && near(moved[0], -50) && near(moved[1], -224.75), `${zoom} ${moved}`);
 }
 check('a pinch (Ctrl, deltaY -5) scales by e^0.05, following the fingers', near(zoomOf({ deltaY: -5, deltaMode: 0, ctrlKey: true }), Math.exp(0.05), 1e-12), '');
+check('a fast pinch (Ctrl, deltaY -60) zooms at most a notch an event, whatever wheelDeltaY says', near(zoomOf({ deltaY: -60, deltaMode: 0, ctrlKey: true, wheelDeltaY: 72 }), NOTCH, 1e-12) && near(zoomOf({ deltaY: -20, deltaMode: 0, ctrlKey: true, wheelDeltaY: 120 }), NOTCH, 1e-12) && near(zoomOf({ deltaY: -10, deltaMode: 0, ctrlKey: true, wheelDeltaY: 120 }), Math.exp(0.1), 1e-12), '');
 check('a pinch apart and together undo each other', near(zoomOf({ deltaY: -7.5, deltaMode: 0, ctrlKey: true }) * zoomOf({ deltaY: 7.5, deltaMode: 0, ctrlKey: true }), 1, 1e-12), '');
 check(
-  'a mouse wheel notch with Ctrl held is one step, not a leap',
-  near(zoomOf({ deltaY: -100, deltaMode: 0, ctrlKey: true }), STEP, 1e-12) && near(zoomOf({ deltaY: 3, deltaMode: 1, ctrlKey: true }), 1 / STEP, 1e-12),
+  'a mouse wheel notch with Ctrl held is one notch, not a leap',
+  near(zoomOf({ deltaY: -100, deltaMode: 0, ctrlKey: true, wheelDeltaY: 120 }), NOTCH, 1e-12) && near(zoomOf({ deltaY: 3, deltaMode: 1, ctrlKey: true }), 1 / NOTCH, 1e-12),
   '',
 );
 {
@@ -286,26 +289,28 @@ check('two clicks 600 ms apart are not', !doubled({ at: 1000, x: 50, y: 50 }, { 
 check('two clicks 10 pixels apart are not', !doubled({ at: 1000, x: 50, y: 50 }, { at: 1100, x: 60, y: 50 }), '');
 check('a first click is not a double click', !doubled(null, { at: 1000, x: 50, y: 50 }), '');
 
-// --- A drag with Ctrl and the middle button: a step for every 100 pixels, up nearer ---
-check('100 pixels up is a step nearer', near(dragFactor(-100), STEP, 1e-12), '');
-check('100 pixels down is a step farther', near(dragFactor(100), 1 / STEP, 1e-12), '');
+// --- A drag with Ctrl and the middle button: about the middle of the view, down nearer, 1.2725 a 100 pixels ---
+check('100 pixels down is 1.2725 nearer, as the real program zooms', DRAG_PER_100_PX === 1.2725 && near(dragFactor(100), 1.2725, 1e-12), String(dragFactor(100)));
+check('100 pixels up is as much farther', near(dragFactor(-100), 1 / 1.2725, 1e-12), String(dragFactor(-100)));
+check('200 pixels down is about 1.62, 1.2725 squared (an exponential scale)', near(dragFactor(200), 1.2725 ** 2, 1e-12) && Math.abs(dragFactor(200) - 1.62) < 0.005, String(dragFactor(200)));
 check('no move up or down zooms not at all', dragFactor(0) === 1, '');
 check('a move that is no number zooms not at all', dragFactor(Number.NaN) === 1, '');
 {
   let factor = 1;
-  for (let i = 0; i < 10; i += 1) factor *= dragFactor(-10);
-  check('a drag of 100 pixels up in ten moves zooms as far as in one', near(factor, STEP, 1e-12), String(factor));
+  for (let i = 0; i < 10; i += 1) factor *= dragFactor(10);
+  check('a drag of 100 pixels down in ten moves zooms as far as in one', near(factor, 1.2725, 1e-12), String(factor));
   const fit = fits[0];
-  const [W, H] = panes[0];
-  const pressed = [W * 0.65, H * 0.4];
-  let place = { zoom: 1.3, zc: [7000, 2000] };
-  const about = fromScreen(pressed, viewBoxOf(place, fit), W, H);
-  for (const dy of [-12, -30, 7, -55, 21, -40]) place = zoomAbout(place, fit, about, dragFactor(dy));
+  const start = { zoom: 1.3, zc: [7000, 2000] };
+  const middle = middleOf(start, fit);
+  let place = start;
+  for (const dy of [12, 30, -7, 55, -21, 40]) place = zoomAbout(place, fit, middleOf(place, fit), dragFactor(dy));
   check(
-    'and the point pressed stays where it was on screen throughout',
-    nearPoint(toScreen(about, viewBoxOf(place, fit), W, H), pressed, 1e-9) && near(place.zoom, 1.3 * STEP ** 1.09, 1e-9),
+    'and the middle of the view stays where it was throughout',
+    nearPoint(middleOf(place, fit), middle, 1e-9) && near(place.zoom, 1.3 * 1.2725 ** 1.09, 1e-9),
     JSON.stringify(place),
   );
+  for (const dy of [-40, 21, -55, 7, -30, -12]) place = zoomAbout(place, fit, middleOf(place, fit), dragFactor(dy));
+  check('the same drag back puts the view back', near(place.zoom, 1.3, 1e-9) && nearPoint(middleOf(place, fit), middle, 1e-9), JSON.stringify(place));
 }
 
 // --- ZR: the box chosen is shown whole, at the middle of the view, as near as it can be ---
