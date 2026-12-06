@@ -14359,6 +14359,8 @@ const ribbonSays = async (page, when) => {
 await anna.evaluate(() => ACT.seltool());
 await anna.waitForFunction(() => S.tool === 'select');
 await ribbonSays(anna, 'with nothing selected in a plan');
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await shot(anna, 'anna-ribbon-architecture');
 const ribbonBuild = await anna.evaluate(() =>
   RB.cfg.tabs
     .find((tab) => tab.id === 'arch')
