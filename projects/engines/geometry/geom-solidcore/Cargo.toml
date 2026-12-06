@@ -22,17 +22,17 @@ description = "Spare Kit geometry kernel: solidcore, taken whole at one commit, 
 # They are not free of unsafe code: hashbrown, smallvec, allocator-api2 and foldhash (all through
 # spade) use it, among others.
 # The pin moves only through every case in tests/cases.rs passing first.
-solidcore = { git = "https://github.com/spareware-co-op/solidcore", rev = "92e610edfa458e7cf63e9cb9609c3a459607f461" }
+solidcore = { git = "https://github.com/spareware-co-op/solidcore", rev = "c92e8770501afe59931f1f23926884b7168b12e8" }
 # solidcore's own record of a body (solidcore-record, Apache-2.0) and its writer
 # (solidcore-convert, Apache-2.0), from the same repository at the same commit: the plain B-rep
 # this crate converts into the kernel's body. They add serde, serde_json and thiserror (each MIT
 # OR Apache-2.0), already in the tree.
-solidcore-convert = { git = "https://github.com/spareware-co-op/solidcore", rev = "92e610edfa458e7cf63e9cb9609c3a459607f461" }
-solidcore-record = { git = "https://github.com/spareware-co-op/solidcore", rev = "92e610edfa458e7cf63e9cb9609c3a459607f461" }
+solidcore-convert = { git = "https://github.com/spareware-co-op/solidcore", rev = "c92e8770501afe59931f1f23926884b7168b12e8" }
+solidcore-record = { git = "https://github.com/spareware-co-op/solidcore", rev = "c92e8770501afe59931f1f23926884b7168b12e8" }
 # solidcore's mesher (solidcore-tess, Apache-2.0), from the same repository at the same commit: its
 # planar triangulation fills each flat face of a display mesh (`engine`). It adds spade (MIT OR
 # Apache-2.0), its constrained Delaunay triangulation, and rayon (MIT OR Apache-2.0) off wasm32.
-solidcore-tess = { git = "https://github.com/spareware-co-op/solidcore", rev = "92e610edfa458e7cf63e9cb9609c3a459607f461" }
+solidcore-tess = { git = "https://github.com/spareware-co-op/solidcore", rev = "c92e8770501afe59931f1f23926884b7168b12e8" }
 # The kernel's own crates the converted body is made of and checked by (Apache-2.0, this
 # repository).
 geom-check = { path = "../crates/geom-check" }
@@ -83,4 +83,4 @@ geom-op = { path = "../crates/geom-op" }
 # the seam cut (src/seam_cut.rs) runs through them exactly as solidcore's own test runs it. It
 # adds no crate to the tree (solidcore, solidcore-record, solidcore-convert and serde, all there
 # already).
-solidcore-ops = { git = "https://github.com/spareware-co-op/solidcore", rev = "92e610edfa458e7cf63e9cb9609c3a459607f461" }
+solidcore-ops = { git = "https://github.com/spareware-co-op/solidcore", rev = "c92e8770501afe59931f1f23926884b7168b12e8" }

@@ -3158,7 +3158,7 @@
           "target": "lib"
         },
         {
-          "cost": "the sum of the groups run, each linear in the body's rows except group 3, quadratic in faces and in shells; it reserves [`crate::MAX_FAULTS`] faults and one scratch buffer of a few words per row (the larger of three per vertex and one per edge, and two of each), shared by every check.",
+          "cost": "the sum of the groups run, each linear in the body's rows except group 3, quadratic in faces (save on a body of many plain faces, whose pairs come from a box tree) and in shells; it reserves [`crate::MAX_FAULTS`] faults and one scratch buffer of a few words per row (the larger of three per vertex and one per edge, and two of each), shared by every check.",
           "does": "[`check`] runs, for each group of [`Group::ALL`] the [`Level`] asks for, the group's checks on the body and the exactness the body is recorded with, and reports every fault in the order found. A group the level asks for that this checker does not have yet is listed as missing in the report, never run and never counted as passed. An operation calls it on its result before returning it (8.3; principle 4): at [`Level::of_build`] where the result passes groups 2 and 3 by construction, at [`Level::Full`] where it does not, so that no build answers differently from another (decision 32.48). An import, and any caller who asks, call it at [`Level::Full`].",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-check/src/run.rs",
@@ -3182,7 +3182,7 @@
           "target": "lib"
         },
         {
-          "cost": "one meter unit per face, per pair of a face's edges and per pair of faces, and `crate::planar`'s; quadratic in a face's edges and in the faces. Recursion: none.",
+          "cost": "one meter unit per face, per pair of a face's edges and per pair of faces tested, and `crate::planar`'s; quadratic in a face's edges, and in the faces except on a body of many plain faces, where it is the tree's build and walk, about n log n, and a unit per pair of boxes that meet. Recursion: none.",
           "does": "[`check`] runs on a body groups 1 and 2 passed, so every face lies on a plane, cylinder, cone, sphere or ring torus and every edge is a line, a circle or an ellipse on its faces.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-check/src/self_intersection.rs",
@@ -3199,7 +3199,7 @@
               "https://doi.org/10.1007/PL00009321",
               "https://doi.org/10.1017/CBO9780511804120"
             ],
-            "text": "chapter 8.3's group 3 (`projects/engines/geometry/architecture/08-topology.md`), on J. R. Shewchuk's exact orientation predicates (\"Adaptive precision floating-point arithmetic and fast robust geometric predicates\", Discrete & Computational Geometry 18 (1997), <https://doi.org/10.1007/PL00009321>) and the segment tests built on them (J. O'Rourke, *Computational Geometry in C*, 2nd ed., Cambridge University Press 1998, <https://doi.org/10.1017/CBO9780511804120>)."
+            "text": "chapter 8.3's group 3 (`projects/engines/geometry/architecture/08-topology.md`), on J. R. Shewchuk's exact orientation predicates (\"Adaptive precision floating-point arithmetic and fast robust geometric predicates\", Discrete & Computational Geometry 18 (1997), <https://doi.org/10.1007/PL00009321>) and the segment tests built on them (J. O'Rourke, *Computational Geometry in C*, 2nd ed., Cambridge University Press 1998, <https://doi.org/10.1017/CBO9780511804120>). The pairs of a body of many plain faces come from the kernel's one box tree, `geom-bvh` (chapter 19.9), whose pairs are exactly those whose boxes meet, sorted, so the faults come in the order every pair gives."
           },
           "path": "geom_check::self_intersection",
           "provenance": [],
@@ -13985,7 +13985,7 @@
         },
         {
           "cost": "none; declarations only. Each engine states the cost of its own answers.",
-          "does": "[`Engine`] is the interface a program codes against for the first building operations: the extrusion of a flat profile with holes along a straight vector ([`Engine::extrude`]), one solid less another ([`Engine::subtract`]) and every piece that leaves ([`Engine::subtract_pieces`]), a loft through flat polygon sections ([`Engine::loft`]), two solids united ([`Engine::unite`]), a solid's volume ([`Engine::volume`]), a display mesh of it ([`Engine::mesh`]), the closed loops where a plane cuts it ([`Engine::section`]) and the engine's own record of what answers each of them ([`Engine::edition`]). Every argument and result is a kernel value or a plain number: grid points and steps of the engine's [`GridStep`] (chapter 6), exactness classes, and this module's [`Profile`], [`Section`], [`Volume`], [`DisplayMesh`], [`GridPlane`], [`Cut`], [`Edition`] and [`EngineError`]. Each engine keeps its own solid type behind [`Engine::Solid`]. The first engine is geom-solidcore's (decision 32.70), outside the kernel's workspace; an exact engine of the kernel's own takes its place by implementing the same trait.",
+          "does": "[`Engine`] is the interface a program codes against for the first building operations: the extrusion of a flat profile with holes along a straight vector ([`Engine::extrude`]), one solid less another ([`Engine::subtract`]) and every piece that leaves ([`Engine::subtract_pieces`]), a loft through flat polygon sections ([`Engine::loft`]), the solid a closed set of flat faces bounds ([`Engine::polyhedron`]), two solids united ([`Engine::unite`]), a solid's volume ([`Engine::volume`]), a display mesh of it ([`Engine::mesh`]), the closed loops where a plane cuts it ([`Engine::section`]) and the engine's own record of what answers each of them ([`Engine::edition`]). Every argument and result is a kernel value or a plain number: grid points and steps of the engine's [`GridStep`] (chapter 6), exactness classes, and this module's [`Profile`], [`Section`], [`Facet`], [`Volume`], [`DisplayMesh`], [`GridPlane`], [`Cut`], [`Edition`] and [`EngineError`]. Each engine keeps its own solid type behind [`Engine::Solid`]. The first engine is geom-solidcore's (decision 32.70), outside the kernel's workspace; an exact engine of the kernel's own takes its place by implementing the same trait.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-op/src/engine.rs",
           "guarantees": [
@@ -15869,7 +15869,7 @@
         },
         {
           "licence": "Apache-2.0",
-          "link": "https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461",
+          "link": "https://github.com/spareware-co-op/solidcore/tree/c92e8770501afe59931f1f23926884b7168b12e8",
           "manifest": "projects/engines/geometry/geom-solidcore/Cargo.toml",
           "method_note": null,
           "name": "solidcore",
@@ -15879,7 +15879,7 @@
         },
         {
           "licence": "Apache-2.0",
-          "link": "https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461",
+          "link": "https://github.com/spareware-co-op/solidcore/tree/c92e8770501afe59931f1f23926884b7168b12e8",
           "manifest": "projects/engines/geometry/geom-solidcore/Cargo.toml",
           "method_note": null,
           "name": "solidcore-convert",
@@ -15889,7 +15889,7 @@
         },
         {
           "licence": "Apache-2.0",
-          "link": "https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461",
+          "link": "https://github.com/spareware-co-op/solidcore/tree/c92e8770501afe59931f1f23926884b7168b12e8",
           "manifest": "projects/engines/geometry/geom-solidcore/Cargo.toml",
           "method_note": null,
           "name": "solidcore-record",
@@ -15899,7 +15899,7 @@
         },
         {
           "licence": "Apache-2.0",
-          "link": "https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461",
+          "link": "https://github.com/spareware-co-op/solidcore/tree/c92e8770501afe59931f1f23926884b7168b12e8",
           "manifest": "projects/engines/geometry/geom-solidcore/Cargo.toml",
           "method_note": null,
           "name": "solidcore-tess",
@@ -16056,7 +16056,7 @@
             "links": [
               "projects/engines/geometry/architecture/32-decisions.md"
             ],
-            "text": "solidcore at commit 92e610edfa458e7cf63e9cb9609c3a459607f461 of the project's fork of tangency-labs/solidcore (Apache-2.0), taken whole behind the kernel's interface as decision 32.70 sets out (`projects/engines/geometry/architecture/32-decisions.md`); its methods are SMLib's. Its record of a body is written by its own `solidcore-convert` and read here."
+            "text": "solidcore at commit c92e8770501afe59931f1f23926884b7168b12e8 of the project's fork of tangency-labs/solidcore (Apache-2.0), taken whole behind the kernel's interface as decision 32.70 sets out (`projects/engines/geometry/architecture/32-decisions.md`); its methods are SMLib's. Its record of a body is written by its own `solidcore-convert` and read here."
           },
           "path": "geom_solidcore",
           "provenance": [],
@@ -21287,7 +21287,7 @@
     },
     {
       "licence": "Apache-2.0",
-      "link": "https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461",
+      "link": "https://github.com/spareware-co-op/solidcore/tree/c92e8770501afe59931f1f23926884b7168b12e8",
       "method_note": null,
       "name": "solidcore",
       "pinned": false,

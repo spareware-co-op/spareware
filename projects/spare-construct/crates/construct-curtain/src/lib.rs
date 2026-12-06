@@ -135,4 +135,4 @@ pub use spec::{
     Crossing, CurtainSpec, DoorPanel, Infill, MOST_SIZE, MOST_TURN, Mullions, Panel, PanelKind,
     Profile, Slot,
 };
-pub use stored::{FORMAT_VERSION, OWNER, PROFILES_VERSION, TURNED_VERSION};
+pub use stored::{BORDERS_VERSION, FORMAT_VERSION, OWNER, PROFILES_VERSION, TURNED_VERSION};

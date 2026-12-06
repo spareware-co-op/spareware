@@ -88,7 +88,7 @@ function leaveView() {
 
 /** An entry of the log arrived for the open model: what it changes of views and of the plan. */
 function viewsChanged(entry) {
-  if (/^view\.|^level\.|^edit\.(undo|redo)$/.test(entry.cmd)) loadViews();
+  if (/^view\.|^level\.|^edit\.(undo|redo)$|^modify\.delete$/.test(entry.cmd)) loadViews();
   else if (!/^element\.(claim|release)$/.test(entry.cmd)) planChanged();
   if (!/^element[.](claim|release)$/.test(entry.cmd)) late.dimsChanged();
 }
@@ -153,7 +153,7 @@ function drawnPlan() {
 
 const DRAWN_TAGS = new Set(['g', 'path', 'line']);
 const DRAWN_ATTRS = new Set([
-  'd', 'x1', 'y1', 'x2', 'y2', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'opacity', 'data-element', 'data-role', 'data-material',
+  'd', 'x1', 'y1', 'x2', 'y2', 'fill', 'stroke', 'stroke-width', 'vector-effect', 'stroke-linecap', 'opacity', 'data-element', 'data-role', 'data-material',
 ]);
 
 /** The lines and hatches of the server's SVG document, and nothing else a document could carry. */

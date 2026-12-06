@@ -547,6 +547,7 @@ dependencies = [
  "construct-rooms",
  "construct-schedules",
  "construct-sheets",
+ "construct-site",
  "construct-slabs",
  "construct-stairs",
  "construct-styles",
@@ -932,6 +933,7 @@ dependencies = [
  "construct-rooms",
  "construct-schedules",
  "construct-sheets",
+ "construct-site",
  "construct-slabs",
  "construct-stairs",
  "construct-text",
@@ -1037,6 +1039,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "construct-site"
+version = "0.0.0"
+dependencies = [
+ "bolero",
+ "construct-categories",
+ "construct-materials",
+ "construct-model",
+ "construct-params",
+ "construct-solver",
+ "construct-types",
+ "kit-core",
+ "robust",
+ "serde_json",
+ "spade",
+]
+
+[[package]]
 name = "construct-slabs"
 version = "0.0.0"
 dependencies = [
@@ -1051,6 +1070,19 @@ dependencies = [
  "construct-walls",
  "kit-core",
  "num-bigint",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "construct-snap"
+version = "0.0.0"
+dependencies = [
+ "construct-dimensions",
+ "construct-grids",
+ "construct-params",
+ "num-bigint",
+ "num-integer",
  "serde",
  "serde_json",
 ]
@@ -1787,6 +1819,7 @@ name = "geom-check"
 version = "0.0.0"
 dependencies = [
  "cap",
+ "geom-bvh",
  "geom-curve",
  "geom-intersect",
  "geom-math",
@@ -3896,6 +3929,18 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
+name = "spade"
+version = "2.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9699399fd9349b00b184f5635b074f9ec93afffef30c853f8c875b32c0f8c7fa"
+dependencies = [
+ "hashbrown 0.16.1",
+ "num-traits",
+ "robust",
+ "smallvec",
+]
 
 [[package]]
 name = "stable_deref_trait"

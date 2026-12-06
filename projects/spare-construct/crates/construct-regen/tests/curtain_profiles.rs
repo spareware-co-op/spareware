@@ -31,7 +31,7 @@ use construct_regen::curtain_plan::{CurtainPlan, PlanSolid};
 use construct_regen::kernel::Kernel;
 use construct_regen::stand_in::Boxes;
 use engine_geometry::value::engine::{
-    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, GridPlane, Profile as Ring,
+    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, Facet, GridPlane, Profile as Ring,
     Section as Loft, Tolerance, Volume,
 };
 use engine_geometry::value::grid::GridStep;
@@ -116,12 +116,12 @@ fn spec(mullions: Mullions) -> CurtainSpec {
 /// The tee on the interior lines, the corner angle on the vertical borders, rectangles across the
 /// borders.
 fn tee_spec() -> CurtainSpec {
-    spec(Mullions {
-        interior_vertical: Some(made_from("tee-60")),
-        interior_horizontal: Some(made_from("tee-60")),
-        border_vertical: Some(made_from("corner-100")),
-        border_horizontal: Some(rectangle()),
-    })
+    spec(Mullions::paired(
+        Some(made_from("tee-60")),
+        Some(made_from("tee-60")),
+        Some(made_from("corner-100")),
+        Some(rectangle()),
+    ))
 }
 
 /// A free curtain wall from the origin to `end` (mm), 3 m high, of `spec`, as the regenerator hands
@@ -423,6 +423,10 @@ impl Engine for Sweeps {
 
     fn loft(&mut self, _: &[Loft]) -> Result<Boxed, EngineError> {
         Err(unsupported("loft"))
+    }
+
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Boxed, EngineError> {
+        Err(unsupported("polyhedron"))
     }
 
     fn unite(&mut self, _: &Boxed, _: &Boxed) -> Result<Boxed, EngineError> {

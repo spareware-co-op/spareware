@@ -89,6 +89,15 @@
 //! to is the same as building every room of the level would give: construct-api's
 //! `tests/replay_work.rs` holds each to its loop found among every wall after a run of edits.
 //!
+//! A site (job 14.16) has no shape but its tiles ([`crate::sites`]): its own record and the points
+//! of each of its cells are listed by kind and read, and each tile's `reads` row lists its site's
+//! record and every points record it was filled from. A command that changes a site writes many of
+//! its records in one entry, so its tiles are built again once that whole entry is in, never
+//! between two of its changes: once each, however many of the records it reads the entry changed,
+//! and not at all when the tile was built for its own change after the last of them (`Later`).
+//! One scan of the `reads` rows finds them for the whole entry, so making a site of thousands of
+//! cells scans once, not once a cell.
+//!
 //! The walls a wall's joints and a room's loop are found among are read from the kind index once
 //! for a pass and kept in step with every kind row the pass writes ([`Documents`]), so a build
 //! reads the walls near it and not every wall of the document; when a pass commits, they are kept
@@ -102,6 +111,7 @@ use crate::levels;
 use crate::parameters::{self, At};
 use crate::pass_plan::{Box2, Documents, Kept, Loop, Shape, boxes_meet};
 use crate::rooms;
+use crate::sites::Filled;
 use crate::turns::Turns;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::{Built, Edition, Geometry, GeometryError, Hosted, Recipe};
@@ -116,7 +126,7 @@ use kit_store::key::list as kit_list;
 use kit_store::{FileStore, Kv, Reader, Scope, StoreError, Txn, from_row, read_row, to_row};
 use kit_sync::read_log;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Entries taken in one transaction.
@@ -212,6 +222,8 @@ pub struct Regenerator<K: Kv, F: FileStore> {
     indexer: AtomicBool,
     /// Each project's turn: one pass of a project at a time ([`crate::turns`]).
     turns: Turns,
+    /// How many tiles it has built in runs together ([`Regenerator::built_together`]).
+    together: AtomicUsize,
 }
 
 impl<K: Kv, F: FileStore> Regenerator<K, F> {
@@ -227,7 +239,15 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             bounds: Bounds::NONE,
             indexer: AtomicBool::new(false),
             turns: Turns::default(),
+            together: AtomicUsize::new(0),
         }
+    }
+
+    /// How many of a site's tiles this regenerator has filled and built in runs together, side by
+    /// side (`Regenerator::tiles_built`), counting a step the store turned back: how a test or a
+    /// log sees that a run went together, the rows being the same either way.
+    pub fn built_together(&self) -> usize {
+        self.together.load(Ordering::Relaxed)
     }
 
     /// Takes the right to run this server's one task that builds display indexes
@@ -432,6 +452,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 &element,
                 &hosted,
                 &mut walls,
+                None,
             )
             .await
             .map_err(fault)?;
@@ -564,36 +585,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         wanted: &Edition,
         inputs: &Inputs,
     ) -> Result<(Built, Vec<(i64, i64)>), GeometryError> {
-        if *wanted != self.geometry.edition() {
-            return Err(GeometryError {
-                code: "EditionUnavailable".to_owned(),
-                message: format!(
-                    "this server can't build {} {}",
-                    wanted.engine, wanted.version
-                ),
-            });
-        }
-        let recipe = inputs.recipe.as_ref().map_err(Clone::clone)?;
-        let placement = *inputs.placement.as_ref().map_err(Clone::clone)?;
-        let hosted = inputs.hosted.as_ref().map_err(Clone::clone)?;
-        let built = if hosted.is_empty() {
-            self.geometry.build(recipe)?
-        } else {
-            let hosted: Vec<Hosted<'_>> = hosted
-                .iter()
-                .map(|h| Hosted {
-                    key: &h.key,
-                    recipe: &h.recipe,
-                    at: h.at,
-                })
-                .collect();
-            self.geometry.build_hosting(recipe, &hosted)?
-        };
-        let cells = occupied(placement, &built).ok_or_else(|| GeometryError {
-            code: "TooBig".to_owned(),
-            message: format!("an element may cover {MOST_CELLS} cells at most"),
-        })?;
-        Ok((built, cells))
+        build(&*self.geometry, wanted, inputs)
     }
 
     /// One batch of the log, in one transaction: [`Step::Done`] when there's nothing more to do.
@@ -686,10 +678,44 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         let to = head.min(through.saturating_add(BATCH));
         let entries = read_log(txn, &scope, through, to).await?;
         for entry in &entries {
-            for change in &entry.changes {
-                self.regenerate_with_readers(txn, project, &entry.target, change, built, walls)
-                    .await?;
+            let mut later = Later::default();
+            let mut rest = entry.changes.as_slice();
+            while let Some(change) = rest.first() {
+                // A run of a site's tiles written one after another is filled and built together.
+                let run = tile_run(txn, project, rest).await?;
+                if run.len() > 1 {
+                    // Each step boxed, so this pass's future holds a pointer to it, not its state.
+                    let done = Box::pin(self.tiles_built(txn, project, &entry.target, &run, walls))
+                        .await?;
+                    for (tile, (body, fed)) in run.iter().zip(done) {
+                        Box::pin(self.with_readers(
+                            txn,
+                            project,
+                            &entry.target,
+                            &tile.id,
+                            (body, fed),
+                            built,
+                            &mut later,
+                            walls,
+                        ))
+                        .await?;
+                    }
+                    rest = rest.get(run.len()..).unwrap_or_default();
+                    continue;
+                }
+                Box::pin(self.regenerate_with_readers(
+                    txn,
+                    project,
+                    &entry.target,
+                    change,
+                    built,
+                    &mut later,
+                    walls,
+                ))
+                .await?;
+                rest = rest.get(1..).unwrap_or_default();
             }
+            Box::pin(self.tiles_again(txn, project, &entry.target, &later, built, walls)).await?;
         }
         // The display index's marker moves with the cursor, in this transaction, when the index
         // was complete where the cursor stood: every built row this step wrote has its index rows.
@@ -700,8 +726,13 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
 
     /// Rebuilds the element a change names, and then what reads it: if it is a record with no
     /// shape (a type, the parameter table, a level), every element listed as reading it; if it has
-    /// a shape, the hosts it had and has, and the elements hosted on it. Each body built goes on
-    /// `built`.
+    /// a shape, the hosts it had and has, and the elements hosted on it. A site's record or a
+    /// cell's points go on `later`, their tiles built again once the whole entry is in
+    /// ([`Regenerator::tiles_again`]). Each body built goes on `built`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the change, and the pass's bodies, site records and walls"
+    )]
     async fn regenerate_with_readers(
         &self,
         txn: &mut K::Txn,
@@ -709,9 +740,10 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         document: &Id,
         change: &kit_ops::Change,
         built: &mut Vec<(Id, Id, Option<Id>)>,
+        later: &mut Later,
         walls: &mut Documents,
     ) -> Result<(), StoreError> {
-        let (body, fed) = self
+        let done = self
             .regenerate(
                 txn,
                 project,
@@ -722,7 +754,38 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 walls,
             )
             .await?;
-        built.push((document.clone(), change.piece.clone(), body));
+        self.with_readers(
+            txn,
+            project,
+            document,
+            &change.piece,
+            done,
+            built,
+            later,
+            walls,
+        )
+        .await
+    }
+
+    /// What [`Regenerator::regenerate_with_readers`] does once `piece` is built (`done`, its body
+    /// and what it feeds): its body listed on `built`, and what reads it built again.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the element built, and the pass's bodies, site records and walls"
+    )]
+    async fn with_readers(
+        &self,
+        txn: &mut K::Txn,
+        project: &Id,
+        document: &Id,
+        piece: &Id,
+        done: (Option<Id>, Option<Fed>),
+        built: &mut Vec<(Id, Id, Option<Id>)>,
+        later: &mut Later,
+        walls: &mut Documents,
+    ) -> Result<(), StoreError> {
+        let (body, fed) = done;
+        built.push((document.clone(), piece.clone(), body));
         let read = match fed {
             None => return Ok(()),
             Some(Fed::Shape {
@@ -742,7 +805,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                     RoomReach::Walls(own) => RoomReach::Walls(own.and(touched)),
                     other => other,
                 };
-                self.railings_on(txn, project, document, &change.piece, built, walls)
+                self.railings_on(txn, project, document, piece, built, walls)
                     .await?;
                 let rooms = Spaces {
                     levels: &spaces,
@@ -750,17 +813,12 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                     reach: &reach,
                 };
                 return self
-                    .rooms_around(
-                        txn,
-                        project,
-                        document,
-                        &change.piece,
-                        &rooms,
-                        areas,
-                        built,
-                        walls,
-                    )
+                    .rooms_around(txn, project, document, piece, &rooms, areas, built, walls)
                     .await;
+            }
+            Some(Fed::Site(read)) => {
+                later.add(&read, built.len());
+                return Ok(());
             }
             Some(Fed::Read(read)) => read,
         };
@@ -807,6 +865,151 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         };
         self.rooms_around(txn, project, document, &read, &rooms, false, built, walls)
             .await
+    }
+
+    /// Builds again, once and in key order, every element whose `reads` row lists one of the site
+    /// records the entry changed (`later`): only a site's tiles read them, and a tile feeds
+    /// nothing. Not one built for its own change after the last of them, from the whole entry
+    /// already.
+    async fn tiles_again(
+        &self,
+        txn: &mut K::Txn,
+        project: &Id,
+        document: &Id,
+        later: &Later,
+        built: &mut Vec<(Id, Id, Option<Id>)>,
+        walls: &mut Documents,
+    ) -> Result<(), StoreError> {
+        if later.reads.is_empty() {
+            return Ok(());
+        }
+        let fresh: BTreeSet<&Id> = built
+            .get(later.mark..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|(at, _, _)| at == document)
+            .map(|(_, element, _)| element)
+            .collect();
+        let mut again = Vec::new();
+        for (key, row) in txn.scan(&list::reads(project, document)).await? {
+            let Some(Place::Reads { element, .. }) = Place::parse(&key) else {
+                continue;
+            };
+            let reads: Reads = from_row(&row)?;
+            if !fresh.contains(&element) && reads.records.iter().any(|r| later.reads.contains(r)) {
+                again.push(element);
+            }
+        }
+        // Each built again from the record it was built from, as [`Regenerator::again`] builds
+        // one, in key order; a run of tiles one after another together.
+        let mut run = Vec::new();
+        for element in again {
+            if let Some(tile) = tile_again(txn, project, document, &element).await? {
+                run.push(tile);
+                continue;
+            }
+            self.run_built(txn, project, document, &mut run, built, walls)
+                .await?;
+            if let Some((body, _)) = self.again(txn, project, document, &element, walls).await? {
+                built.push((document.clone(), element, body));
+            }
+        }
+        self.run_built(txn, project, document, &mut run, built, walls)
+            .await
+    }
+
+    /// Builds the tiles of `run` again and empties it, listing each body on `built`: two or more
+    /// together ([`Regenerator::tiles_built`]), one alone ([`Regenerator::again`]).
+    async fn run_built(
+        &self,
+        txn: &mut K::Txn,
+        project: &Id,
+        document: &Id,
+        run: &mut Vec<Tile>,
+        built: &mut Vec<(Id, Id, Option<Id>)>,
+        walls: &mut Documents,
+    ) -> Result<(), StoreError> {
+        let tiles = std::mem::take(run);
+        if tiles.len() > 1 {
+            let done = self
+                .tiles_built(txn, project, document, &tiles, walls)
+                .await?;
+            for (tile, (body, _)) in tiles.into_iter().zip(done) {
+                built.push((document.clone(), tile.id, body));
+            }
+            return Ok(());
+        }
+        for tile in tiles {
+            if let Some((body, _)) = self.again(txn, project, document, &tile.id, walls).await? {
+                built.push((document.clone(), tile.id, body));
+            }
+        }
+        Ok(())
+    }
+
+    /// Builds `tiles` of `document` as [`Regenerator::regenerate`] builds each, in order, with the
+    /// work spread over the machine's cores: every tile's fill worked out together
+    /// ([`crate::sites::filled_together`]), then each read and listed in order
+    /// ([`Regenerator::begin`]), then every build side by side ([`crate::parallel::map`]), then
+    /// each written in order ([`Regenerator::end`]). So a run of tiles is built in about the time
+    /// of its slowest, and every row is what building them one after another writes: none reads
+    /// another tile's rows, and a tile feeds nothing. Each tile's body and what it feeds, in order.
+    async fn tiles_built(
+        &self,
+        txn: &mut K::Txn,
+        project: &Id,
+        document: &Id,
+        tiles: &[Tile],
+        walls: &mut Documents,
+    ) -> Result<Vec<(Option<Id>, Option<Fed>)>, StoreError> {
+        self.together.fetch_add(tiles.len(), Ordering::Relaxed);
+        let recipes: Vec<Recipe> = tiles.iter().map(|tile| tile.recipe.clone()).collect();
+        let fills =
+            crate::sites::filled_together(txn, project, document, &recipes, At::Regenerated)
+                .await?;
+        let mut begun = Vec::with_capacity(tiles.len());
+        for (tile, filled) in tiles.iter().zip(fills) {
+            let at = begin(
+                txn,
+                project,
+                document,
+                &tile.id,
+                tile.before.as_ref(),
+                Some(&tile.after),
+                walls,
+                Some(filled),
+            )
+            .await?;
+            begun.push(at);
+        }
+        let geometry: &dyn Geometry = &*self.geometry;
+        let made = {
+            let pending: Vec<&Pending> = begun
+                .iter()
+                .filter_map(|at| match at {
+                    Begun::Building(pending) => Some(&**pending),
+                    Begun::Done(_) => None,
+                })
+                .collect();
+            crate::parallel::map(&pending, |pending| {
+                build(geometry, &pending.edition, &pending.inputs)
+            })
+        };
+        let mut made = made.into_iter();
+        let mut out = Vec::with_capacity(begun.len());
+        for at in begun {
+            out.push(match at {
+                Begun::Done(done) => done,
+                Begun::Building(pending) => {
+                    // One for each pending; built here were it not.
+                    let made = made
+                        .next()
+                        .unwrap_or_else(|| build(geometry, &pending.edition, &pending.inputs));
+                    self.end(txn, project, document, *pending, made).await?
+                }
+            });
+        }
+        Ok(out)
     }
 
     /// Builds again, one step deep, in key order, every room other than `changed` that stands on
@@ -1016,11 +1219,11 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     }
 
     /// Rebuilds one element, returning its body if it has one, and what it feeds: for a record
-    /// with no shape, its readers; for an element with a shape, its hosts and what it hosts.
+    /// with no shape, its readers; for an element with a shape, its hosts and what it hosts. It is
+    /// read and listed ([`begin`]), built, and written ([`Regenerator::end`]).
     #[allow(
-        clippy::too_many_lines,
         clippy::too_many_arguments,
-        reason = "one element's derived rows, in the order a reader of them needs, and its plans"
+        reason = "one element's change, and the pass's plans"
     )]
     async fn regenerate(
         &self,
@@ -1032,180 +1235,49 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         after: Option<&Id>,
         walls: &mut Documents,
     ) -> Result<(Option<Id>, Option<Fed>), StoreError> {
-        // A wall's outline as a room read it before, if the pass holds it.
-        let held = walls
-            .read_plan(document)
-            .and_then(|plan| plan.outlines.get(element_id).cloned());
-        let reads = Place::Reads {
-            project: project.clone(),
-            document: document.clone(),
-            element: element_id.clone(),
-        };
-        // What is hosted on it is listed by what is hosted, so it stays through its own rebuild.
-        let kept: Option<Reads> = read_row(txn, &reads.key()).await?;
-        let (hosted, joined_before) = kept
-            .map(|kept| (kept.hosted, kept.joins))
-            .unwrap_or_default();
-        txn.delete(reads.key()).await?;
-        let place = Place::Built {
-            project: project.clone(),
-            document: document.clone(),
-            element: element_id.clone(),
-        };
-        let old: Option<BuiltElement> = read_row(txn, &place.key()).await?;
-        if let Some(old) = &old
-            && let Some(level) = &old.level
+        let pending = match begin(
+            txn, project, document, element_id, before, after, walls, None,
+        )
+        .await?
         {
-            for cell in area_of(project, document, level, &old.cells, element_id) {
-                txn.delete(cell.key()).await?;
-            }
-        }
-        // The display index goes with the row it lists: out here, and in again where the row is
-        // written below, so every path out of this function leaves the two in step.
-        if let Some(old) = &old {
-            display_index::clear(txn, project, document, element_id, old).await?;
-        }
-        // Records are never deleted, so the old one still says what kind it was. A record with no
-        // shape has no built row, so the change's own `before` names it.
-        let mut old_host = None;
-        let mut was_read = None;
-        let mut was_shaft = false;
-        let mut was_grid = false;
-        let mut spaces: Vec<Id> = Vec::new();
-        // Nothing stood here before: no outline, no point.
-        let mut was = Was::Nothing;
-        let mut areas = false;
-        if let Some(hash) = old.as_ref().map(|old| &old.input).or(before) {
-            let record = kit_store::Place::Record {
-                project: project.clone(),
-                hash: hash.clone(),
-            };
-            let before: Option<Element> = read_row(txn, &record.key()).await?;
-            let before = before.ok_or_else(|| damaged("an element's old record is missing"))?;
-            if let Some(kind) = kind_row(project, document, &before) {
-                let key = kind.key();
-                txn.delete(key.clone()).await?;
-                walls.unlisted(document, &before.id, &key);
-            }
-            old_host = hosting::host_of(&before);
-            was_shaft = is_shaft_record(&before);
-            was = Was::of(&before, held);
-            areas = rooms::is_area_spatial(&before.kind);
-            was_grid = before.kind == construct_grids::GRID_KIND;
-            if rooms::is_spatial(&before.kind)
-                && let Some(level) = old.as_ref().and_then(|old| old.level.clone())
-            {
-                spaces.push(level);
-            }
-            if !parameters::has_shape(&before) {
-                was_read = Some(before.id);
-            }
-        }
-        let Some(after) = after else {
-            txn.delete(place.key()).await?;
-            // Whatever read a record that is gone reads what stands in its place now.
-            if let Some(read) = was_read {
-                return Ok((None, Some(Fed::Read(read))));
-            }
-            if let Some(host) = &old_host {
-                list_hosted(txn, project, document, host, element_id, false).await?;
-            }
-            // What is still hosted on it stays listed, so it is cut again if it comes back.
-            let rest = Reads {
-                hosted: hosted.clone(),
-                ..Reads::default()
-            };
-            if !rest.is_empty() {
-                txn.put(reads.key(), to_row(&rest)?).await?;
-            }
-            let mut hosts: Vec<Id> = old_host.into_iter().collect();
-            if was_shaft {
-                hosts.extend(of_kind(txn, project, document, construct_slabs::FLOOR_KIND).await?);
-            }
-            // A column on a grid line that is gone builds again and says so.
-            if was_grid {
-                hosts.extend(readers_of(txn, project, document, element_id).await?);
-            }
-            return Ok((
-                None,
-                Some(Fed::Shape {
-                    hosts,
-                    hosted: ids(&hosted)?,
-                    spaces,
-                    areas,
-                    joined: ids(&joined_before.into_iter().collect::<Vec<_>>())?,
-                    reach: was.gone(),
-                    across: was.across_gone(old.as_ref()),
-                }),
-            ));
+            Begun::Done(done) => return Ok(done),
+            Begun::Building(pending) => pending,
         };
+        let made = self.make(&pending.edition, &pending.inputs);
+        self.end(txn, project, document, *pending, made).await
+    }
 
-        let record = kit_store::Place::Record {
-            project: project.clone(),
-            hash: after.clone(),
-        };
-        let element: Option<Element> = read_row(txn, &record.key()).await?;
-        let element = element.ok_or_else(|| damaged("an element's record is missing"))?;
-        if let Some(kind) = kind_row(project, document, &element) {
-            let key = kind.key();
-            txn.put(key.clone(), to_row(&after.as_str())?).await?;
-            walls.listed(document, &element, &key);
-        }
-        if !parameters::has_shape(&element) {
-            txn.delete(place.key()).await?;
-            return Ok((None, Some(Fed::Read(element.id.clone()))));
-        }
-        let new_host = hosting::host_of(&element);
-        if let Some(host) = &old_host
-            && old_host != new_host
-        {
-            list_hosted(txn, project, document, host, element_id, false).await?;
-        }
-        if let Some(host) = &new_host {
-            list_hosted(txn, project, document, host, element_id, true).await?;
-        }
-        let edition = edition_of(txn, project, document).await?;
-        let mut inputs = inputs(txn, project, document, &edition, &element, &hosted, walls).await?;
-        let elevation = stored_length(inputs.placed.elevation.as_ref());
-        let (now, point) = held_now(walls, document, &element, &inputs.recipe, elevation);
-        let mut records = reads_of(&element);
-        // A column reads the grid lines it stands on, from its own recipe, so that it builds
-        // again when one is made or moved even if it failed to build before.
-        records.extend(crate::columns::grids_read(&element.recipe));
-        // A room reads the walls its loop runs along, as its filled recipe names them; a member
-        // made from the document's profiles reads them, missing ones too.
-        if let Ok(recipe) = &inputs.recipe {
-            records.extend(rooms::walls_read(recipe));
-            records.extend(crate::profiles::read(recipe));
-        }
-        // A railing on a stair reads the stair and the stair's levels.
-        records.extend(
-            crate::railings::reads(txn, project, document, &element, At::Regenerated).await?,
-        );
-        // A stacked wall reads each of its parts' types.
-        records.extend(
-            crate::stack::fill::reads(txn, project, document, &element, At::Regenerated).await?,
-        );
-        let row = Reads {
-            records,
-            host: new_host.as_ref().map(ToString::to_string),
-            hosted: hosted.clone(),
-            joins: inputs.joins.clone(),
-        };
-        if !row.is_empty() {
-            txn.put(reads.key(), to_row(&row)?).await?;
-        }
-        if crate::floor_plan::is_floor(&element.recipe) {
-            let shafts = shafts_through(txn, project, document, &element, &inputs, walls).await?;
-            inputs.hosted = match (inputs.hosted, shafts) {
-                (Ok(mut found), Ok(shafts)) => {
-                    found.extend(shafts);
-                    Ok(found)
-                }
-                (Err(e), _) | (_, Err(e)) => Err(e),
-            };
-        }
-        let made = self.make(&edition, &inputs);
+    /// [`Regenerator::regenerate`] after the build: the element's body, its plan cells, built row
+    /// and display index written from what the build `made` of `pending`, and what it feeds.
+    async fn end(
+        &self,
+        txn: &mut K::Txn,
+        project: &Id,
+        document: &Id,
+        pending: Pending,
+        made: Result<(Built, Vec<(i64, i64)>), GeometryError>,
+    ) -> Result<(Option<Id>, Option<Fed>), StoreError> {
+        let Pending {
+            element_id,
+            after,
+            place,
+            old,
+            old_host,
+            new_host,
+            was,
+            was_shaft,
+            was_grid,
+            mut spaces,
+            areas,
+            hosted,
+            joined_before,
+            element,
+            edition,
+            inputs,
+            now,
+            point,
+        } = pending;
+        let (element_id, after) = (&element_id, &after);
         // Where regeneration seated it, kept in the row so that a view of the model need not
         // work it out again; an element that did not build has no seat.
         let seated = inputs
@@ -1368,6 +1440,9 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
 /// what is hosted on it.
 enum Fed {
     Read(Id),
+    /// A site's own record or the points of one of its cells: its tiles are built again once the
+    /// whole entry is in ([`Later`]).
+    Site(Id),
     Shape {
         /// The elements it was or is hosted on.
         hosts: Vec<Id>,
@@ -1388,6 +1463,26 @@ enum Fed {
         /// rooms of every level found at a height it stood or stands at are built again too.
         across: Across,
     },
+}
+
+/// The site records an entry changed (a site's own, a cell's points), whose tiles are built again
+/// once the whole entry is in: from it all, however the command ordered its changes, and once,
+/// however many of them a tile reads.
+#[derive(Default)]
+struct Later {
+    /// Their IDs.
+    reads: BTreeSet<String>,
+    /// How many bodies the pass had built when the last of them was changed: a tile built after
+    /// that for its own change was built from the whole entry already.
+    mark: usize,
+}
+
+impl Later {
+    /// Adds `read`, changed when the pass had built `mark` bodies.
+    fn add(&mut self, read: &Id, mark: usize) {
+        self.reads.insert(read.to_string());
+        self.mark = mark;
+    }
 }
 
 /// The levels a changed element's rooms are found again on: those it was and is on, and those
@@ -1770,6 +1865,377 @@ struct HostedInput {
     at: Placement,
 }
 
+/// [`Regenerator::regenerate`] up to the build: the element's old rows taken away and its new ones
+/// listed, and what it is built from read, a tile's fill being `filled` where it was worked out
+/// ahead ([`Regenerator::tiles_built`]). Done for an element that is gone or has no shape.
+#[allow(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "one element's derived rows, in the order a reader of them needs, and its plans"
+)]
+async fn begin<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    element_id: &Id,
+    before: Option<&Id>,
+    after: Option<&Id>,
+    walls: &mut Documents,
+    filled: Option<Filled>,
+) -> Result<Begun, StoreError> {
+    // A wall's outline as a room read it before, if the pass holds it.
+    let held = walls
+        .read_plan(document)
+        .and_then(|plan| plan.outlines.get(element_id).cloned());
+    let reads = Place::Reads {
+        project: project.clone(),
+        document: document.clone(),
+        element: element_id.clone(),
+    };
+    // What is hosted on it is listed by what is hosted, so it stays through its own rebuild.
+    let kept: Option<Reads> = read_row(txn, &reads.key()).await?;
+    let (hosted, joined_before) = kept
+        .map(|kept| (kept.hosted, kept.joins))
+        .unwrap_or_default();
+    txn.delete(reads.key()).await?;
+    let place = Place::Built {
+        project: project.clone(),
+        document: document.clone(),
+        element: element_id.clone(),
+    };
+    let old: Option<BuiltElement> = read_row(txn, &place.key()).await?;
+    if let Some(old) = &old
+        && let Some(level) = &old.level
+    {
+        for cell in area_of(project, document, level, &old.cells, element_id) {
+            txn.delete(cell.key()).await?;
+        }
+    }
+    // The display index goes with the row it lists: out here, and in again where the row is
+    // written below, so every path out of this function leaves the two in step.
+    if let Some(old) = &old {
+        display_index::clear(txn, project, document, element_id, old).await?;
+    }
+    // Records are never deleted, so the old one still says what kind it was. A record with no
+    // shape has no built row, so the change's own `before` names it.
+    let mut old_host = None;
+    let mut was_read = None;
+    let mut was_shaft = false;
+    let mut was_grid = false;
+    let mut spaces: Vec<Id> = Vec::new();
+    // Nothing stood here before: no outline, no point.
+    let mut was = Was::Nothing;
+    let mut areas = false;
+    if let Some(hash) = old.as_ref().map(|old| &old.input).or(before) {
+        let record = kit_store::Place::Record {
+            project: project.clone(),
+            hash: hash.clone(),
+        };
+        let before: Option<Element> = read_row(txn, &record.key()).await?;
+        let before = before.ok_or_else(|| damaged("an element's old record is missing"))?;
+        if let Some(kind) = kind_row(project, document, &before) {
+            let key = kind.key();
+            txn.delete(key.clone()).await?;
+            walls.unlisted(document, &before.id, &key);
+        }
+        old_host = hosting::host_of(&before);
+        was_shaft = is_shaft_record(&before);
+        was = Was::of(&before, held);
+        areas = rooms::is_area_spatial(&before.kind);
+        was_grid = before.kind == construct_grids::GRID_KIND;
+        if rooms::is_spatial(&before.kind)
+            && let Some(level) = old.as_ref().and_then(|old| old.level.clone())
+        {
+            spaces.push(level);
+        }
+        if !parameters::has_shape(&before) {
+            was_read = Some((crate::sites::is_part(&before), before.id));
+        }
+    }
+    let Some(after) = after else {
+        txn.delete(place.key()).await?;
+        // Whatever read a record that is gone reads what stands in its place now.
+        if let Some((site, read)) = was_read {
+            let fed = if site {
+                Fed::Site(read)
+            } else {
+                Fed::Read(read)
+            };
+            return Ok(Begun::Done((None, Some(fed))));
+        }
+        if let Some(host) = &old_host {
+            list_hosted(txn, project, document, host, element_id, false).await?;
+        }
+        // What is still hosted on it stays listed, so it is cut again if it comes back.
+        let rest = Reads {
+            hosted: hosted.clone(),
+            ..Reads::default()
+        };
+        if !rest.is_empty() {
+            txn.put(reads.key(), to_row(&rest)?).await?;
+        }
+        let mut hosts: Vec<Id> = old_host.into_iter().collect();
+        if was_shaft {
+            hosts.extend(of_kind(txn, project, document, construct_slabs::FLOOR_KIND).await?);
+        }
+        // A column on a grid line that is gone builds again and says so.
+        if was_grid {
+            hosts.extend(readers_of(txn, project, document, element_id).await?);
+        }
+        return Ok(Begun::Done((
+            None,
+            Some(Fed::Shape {
+                hosts,
+                hosted: ids(&hosted)?,
+                spaces,
+                areas,
+                joined: ids(&joined_before.into_iter().collect::<Vec<_>>())?,
+                reach: was.gone(),
+                across: was.across_gone(old.as_ref()),
+            }),
+        )));
+    };
+
+    let record = kit_store::Place::Record {
+        project: project.clone(),
+        hash: after.clone(),
+    };
+    let element: Option<Element> = read_row(txn, &record.key()).await?;
+    let element = element.ok_or_else(|| damaged("an element's record is missing"))?;
+    if let Some(kind) = kind_row(project, document, &element) {
+        let key = kind.key();
+        txn.put(key.clone(), to_row(&after.as_str())?).await?;
+        walls.listed(document, &element, &key);
+    }
+    if !parameters::has_shape(&element) {
+        txn.delete(place.key()).await?;
+        let read = element.id.clone();
+        let fed = if crate::sites::is_part(&element) {
+            Fed::Site(read)
+        } else {
+            Fed::Read(read)
+        };
+        return Ok(Begun::Done((None, Some(fed))));
+    }
+    let new_host = hosting::host_of(&element);
+    if let Some(host) = &old_host
+        && old_host != new_host
+    {
+        list_hosted(txn, project, document, host, element_id, false).await?;
+    }
+    if let Some(host) = &new_host {
+        list_hosted(txn, project, document, host, element_id, true).await?;
+    }
+    let edition = edition_of(txn, project, document).await?;
+    let (filled, asked) = match filled {
+        Some(Filled { recipe, asked }) => (Some(recipe), Some(asked)),
+        None => (None, None),
+    };
+    let mut inputs = inputs(
+        txn, project, document, &edition, &element, &hosted, walls, filled,
+    )
+    .await?;
+    let elevation = stored_length(inputs.placed.elevation.as_ref());
+    let (now, point) = held_now(walls, document, &element, &inputs.recipe, elevation);
+    let mut records = reads_of(&element);
+    // A column reads the grid lines it stands on, from its own recipe, so that it builds
+    // again when one is made or moved even if it failed to build before.
+    records.extend(crate::columns::grids_read(&element.recipe));
+    // A room reads the walls its loop runs along, as its filled recipe names them; a member
+    // made from the document's profiles reads them, missing ones too.
+    if let Ok(recipe) = &inputs.recipe {
+        records.extend(rooms::walls_read(recipe));
+        records.extend(crate::profiles::read(recipe));
+    }
+    // A site's tile reads its site's records round it, filled or not, and every record its
+    // fill read or asked for, missing ones too.
+    if crate::sites::is_tile(&element.recipe) {
+        match inputs.recipe.as_ref() {
+            Ok(full) => records.extend(crate::sites::read(&element.recipe, Some(full))),
+            Err(_) => records.extend(match asked {
+                Some(asked) => crate::sites::refused(&element.recipe, asked),
+                None => {
+                    crate::sites::refused_reads(
+                        txn,
+                        project,
+                        document,
+                        &element.recipe,
+                        At::Regenerated,
+                    )
+                    .await?
+                }
+            }),
+        }
+    }
+    // A railing on a stair reads the stair and the stair's levels.
+    records
+        .extend(crate::railings::reads(txn, project, document, &element, At::Regenerated).await?);
+    // A stacked wall reads each of its parts' types.
+    records.extend(
+        crate::stack::fill::reads(txn, project, document, &element, At::Regenerated).await?,
+    );
+    let row = Reads {
+        records,
+        host: new_host.as_ref().map(ToString::to_string),
+        hosted: hosted.clone(),
+        joins: inputs.joins.clone(),
+    };
+    if !row.is_empty() {
+        txn.put(reads.key(), to_row(&row)?).await?;
+    }
+    if crate::floor_plan::is_floor(&element.recipe) {
+        let shafts = shafts_through(txn, project, document, &element, &inputs, walls).await?;
+        inputs.hosted = match (inputs.hosted, shafts) {
+            (Ok(mut found), Ok(shafts)) => {
+                found.extend(shafts);
+                Ok(found)
+            }
+            (Err(e), _) | (_, Err(e)) => Err(e),
+        };
+    }
+    Ok(Begun::Building(Box::new(Pending {
+        element_id: element_id.clone(),
+        after: after.clone(),
+        place,
+        old,
+        old_host,
+        new_host,
+        was,
+        was_shaft,
+        was_grid,
+        spaces,
+        areas,
+        hosted,
+        joined_before,
+        element,
+        edition,
+        inputs,
+        now,
+        point,
+    })))
+}
+
+/// How far [`begin`] took an element: all the way (its body and what it feeds), or to its build,
+/// which [`Regenerator::end`] finishes.
+enum Begun {
+    Done((Option<Id>, Option<Fed>)),
+    Building(Box<Pending>),
+}
+
+/// An element read and listed as [`begin`] leaves it, and what [`Regenerator::end`] needs of that.
+struct Pending {
+    /// Its ID.
+    element_id: Id,
+    /// The record it is built from.
+    after: Id,
+    /// Its built row's place.
+    place: Place,
+    /// Its built row before.
+    old: Option<BuiltElement>,
+    /// The element it was hosted on.
+    old_host: Option<Id>,
+    /// The element it is hosted on.
+    new_host: Option<Id>,
+    /// What it was, for the rooms round it.
+    was: Was,
+    /// Whether it was a shaft.
+    was_shaft: bool,
+    /// Whether it was a grid line.
+    was_grid: bool,
+    /// The levels whose rooms or areas it was on.
+    spaces: Vec<Id>,
+    /// Whether it was an area or an area boundary line.
+    areas: bool,
+    /// What is hosted on it.
+    hosted: Vec<String>,
+    /// The walls its joints read before.
+    joined_before: BTreeSet<String>,
+    /// Its record.
+    element: Element,
+    /// The edition its document records.
+    edition: Edition,
+    /// What it is built from.
+    inputs: Inputs,
+    /// What the pass holds now of it, for the rooms round it ([`held_now`]).
+    now: Option<Shape>,
+    /// A room's point.
+    point: Option<[i64; 2]>,
+}
+
+/// A site's tile to build: its ID, the records it is built from before and after, and its record's
+/// recipe.
+struct Tile {
+    id: Id,
+    before: Option<Id>,
+    after: Id,
+    recipe: Recipe,
+}
+
+/// The tile `element` of `document` to build again from the record its built row names, as
+/// [`Regenerator::again`] would; none when it has no built row or is not a site's tile.
+async fn tile_again<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    element: &Id,
+) -> Result<Option<Tile>, StoreError> {
+    let place = Place::Built {
+        project: project.clone(),
+        document: document.clone(),
+        element: element.clone(),
+    };
+    let row: Option<BuiltElement> = read_row(reader, &place.key()).await?;
+    let Some(row) = row else { return Ok(None) };
+    let record = kit_store::Place::Record {
+        project: project.clone(),
+        hash: row.input.clone(),
+    };
+    let record: Option<Element> = read_row(reader, &record.key()).await?;
+    let record = record.ok_or_else(|| damaged("an element's old record is missing"))?;
+    Ok(crate::sites::is_tile(&record.recipe).then(|| Tile {
+        id: element.clone(),
+        before: Some(row.input.clone()),
+        after: row.input,
+        recipe: record.recipe,
+    }))
+}
+
+/// The run of changes at the start of `changes` that each write a site's tile (none taken away),
+/// as tiles to build together; empty when the first does not.
+async fn tile_run<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    changes: &[kit_ops::Change],
+) -> Result<Vec<Tile>, StoreError> {
+    let mut run = Vec::new();
+    for change in changes {
+        // A tile's ID is `<site>.t.<i>_<j>` (construct-site's `tile_id`): no other change's
+        // record is read here.
+        let Some(after) = change
+            .after
+            .as_ref()
+            .filter(|_| change.piece.as_str().contains(".t."))
+        else {
+            break;
+        };
+        let record = kit_store::Place::Record {
+            project: project.clone(),
+            hash: after.clone(),
+        };
+        let record: Option<Element> = read_row(reader, &record.key()).await?;
+        let Some(record) = record.filter(|record| crate::sites::is_tile(&record.recipe)) else {
+            break;
+        };
+        run.push(Tile {
+            id: change.piece.clone(),
+            before: change.before.clone(),
+            after: after.clone(),
+            recipe: record.recipe,
+        });
+    }
+    Ok(run)
+}
+
 /// What an element is built from: its recipe, the elements hosted on it, where it sits, the
 /// level and base height its built row records, and the walls its joints read.
 struct Inputs {
@@ -1784,7 +2250,11 @@ struct Inputs {
 /// with its joints with the walls it meets ([`joins::fill_among`], among the pass's `walls`),
 /// where it sits (its own placement, or for an element hosted on a face, read from its host),
 /// each element `hosted` lists as hosted on it, and its level. A failure of any is the element's
-/// build failure.
+/// build failure. A tile's fill worked out ahead is `filled` ([`input_of`]).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the element, what is hosted on it, the pass's plans and a fill worked out ahead"
+)]
 async fn inputs<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -1793,8 +2263,9 @@ async fn inputs<R: Reader>(
     element: &Element,
     hosted: &[String],
     walls: &mut Documents,
+    filled: Option<Result<Recipe, GeometryError>>,
 ) -> Result<Inputs, StoreError> {
-    let (recipe, placed) = input_of(reader, project, document, element, walls).await?;
+    let (recipe, placed) = input_of(reader, project, document, element, walls, filled).await?;
     let (mut recipe, joins) = match recipe {
         Ok(recipe) if crate::arc::is_wall(&recipe) => {
             let elevation = stored_length(placed.elevation.as_ref());
@@ -1927,7 +2398,10 @@ async fn placement_of<R: Reader>(
             ),
         }));
     };
-    let host_recipe = match input_of(reader, project, document, &host, walls).await?.0 {
+    let host_recipe = match input_of(reader, project, document, &host, walls, None)
+        .await?
+        .0
+    {
         Ok(recipe) => recipe,
         Err(e) => {
             return Ok(Err(GeometryError {
@@ -1991,7 +2465,10 @@ async fn hosted_in<R: Reader>(
             Ok(Some(hosting)) if *hosting.host() == host.id => hosting,
             _ => continue,
         };
-        let recipe = match input_of(reader, project, document, &record, walls).await?.0 {
+        let recipe = match input_of(reader, project, document, &record, walls, None)
+            .await?
+            .0
+        {
             Ok(recipe) => recipe,
             Err(e) => {
                 return Ok(Err(GeometryError {
@@ -2101,7 +2578,8 @@ async fn shafts_through<R: Reader>(
         let Some(record) = built_record(reader, project, document, &id).await? else {
             continue;
         };
-        let (Ok(own), placed) = input_of(reader, project, document, &record, walls).await? else {
+        let (Ok(own), placed) = input_of(reader, project, document, &record, walls, None).await?
+        else {
             continue;
         };
         let (Ok(shaft), Some(base)) = (
@@ -2183,17 +2661,22 @@ struct Placed {
 /// What an element is built from and where it stands, as of how far regeneration has got: its
 /// recipe with every argument that names a parameter or a tie filled, and its level and base
 /// height. A failure to read its levels is its shape's failure; its level is then still the one
-/// its tie names, where that can be read.
+/// its tie names, where that can be read. A recipe worked out ahead (a site's tile filled with
+/// others, [`crate::sites::filled_together`]) is `filled`, as [`recipe_of`] would give it.
 async fn input_of<R: Reader>(
     reader: &mut R,
     project: &Id,
     document: &Id,
     element: &Element,
     walls: &mut Documents,
+    filled: Option<Result<Recipe, GeometryError>>,
 ) -> Result<(Result<Recipe, GeometryError>, Placed), StoreError> {
     let at = parameters::At::Regenerated;
     let placed = levels::placed(reader, project, document, element, at).await?;
-    let recipe = recipe_of(reader, project, document, element).await?;
+    let recipe = match filled {
+        Some(recipe) => recipe,
+        None => recipe_of(reader, project, document, element).await?,
+    };
     Ok(match placed {
         Ok(placed) => {
             let recipe = recipe
@@ -2352,6 +2835,45 @@ fn occupied(at: Placement, built: &Built) -> Option<Vec<(i64, i64)>> {
         .then(|| cells_between(x0, y0, x1, y1))
 }
 
+/// What `inputs` build into on `geometry`, for the edition `wanted`: its built shape and the plan
+/// cells it covers, or why it did not build. Any thread may call it ([`Regenerator::tiles_built`]).
+fn build(
+    geometry: &dyn Geometry,
+    wanted: &Edition,
+    inputs: &Inputs,
+) -> Result<(Built, Vec<(i64, i64)>), GeometryError> {
+    if *wanted != geometry.edition() {
+        return Err(GeometryError {
+            code: "EditionUnavailable".to_owned(),
+            message: format!(
+                "this server can't build {} {}",
+                wanted.engine, wanted.version
+            ),
+        });
+    }
+    let recipe = inputs.recipe.as_ref().map_err(Clone::clone)?;
+    let placement = *inputs.placement.as_ref().map_err(Clone::clone)?;
+    let hosted = inputs.hosted.as_ref().map_err(Clone::clone)?;
+    let built = if hosted.is_empty() {
+        geometry.build(recipe)?
+    } else {
+        let hosted: Vec<Hosted<'_>> = hosted
+            .iter()
+            .map(|h| Hosted {
+                key: &h.key,
+                recipe: &h.recipe,
+                at: h.at,
+            })
+            .collect();
+        geometry.build_hosting(recipe, &hosted)?
+    };
+    let cells = occupied(placement, &built).ok_or_else(|| GeometryError {
+        code: "TooBig".to_owned(),
+        message: format!("an element may cover {MOST_CELLS} cells at most"),
+    })?;
+    Ok((built, cells))
+}
+
 #[cfg(test)]
 mod tests {
     //! What [`inputs`] reads (job 14.1c, review 2): an element that is neither a wall nor a free
@@ -2402,6 +2924,7 @@ mod tests {
             element,
             &[],
             walls,
+            None,
         )
         .await?;
         Ok((counted.reads, got))
