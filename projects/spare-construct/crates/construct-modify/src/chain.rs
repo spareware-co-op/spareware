@@ -211,39 +211,39 @@ fn new_ends(
             p[1].checked_add(v[1]).ok_or(ModifyError::TooLarge)?,
         ])
     };
-    let n = links.len();
-    let mut out = Vec::with_capacity(n);
+    let count = links.len();
+    let mut out = Vec::with_capacity(count);
     for (k, link) in links.iter().enumerate() {
         let [a, b] = link.along();
-        let v = *moves.get(k).ok_or(ModifyError::NoDirection)?;
-        let d = minus(&big(a), &big(b));
+        let moved = *moves.get(k).ok_or(ModifyError::NoDirection)?;
+        let direction = minus(&big(a), &big(b));
         // The corner with the wall before and after it, where the chain joins them.
         let corner = |other: usize, at: Steps| -> Result<Steps, ModifyError> {
             let link_o = links.get(other).ok_or(ModifyError::NoDirection)?;
             let [oa, ob] = link_o.along();
             let ov = *moves.get(other).ok_or(ModifyError::NoDirection)?;
             let od = minus(&big(oa), &big(ob));
-            match meeting(shifted(a, v)?, &d, shifted(oa, ov)?, &od)? {
+            match meeting(shifted(a, moved)?, &direction, shifted(oa, ov)?, &od)? {
                 Some(p) => Ok(p),
-                None => shifted(at, v),
+                None => shifted(at, moved),
             }
         };
         let start = if k == 0 && !closed {
-            shifted(a, v)?
+            shifted(a, moved)?
         } else {
-            corner(if k == 0 { n - 1 } else { k - 1 }, a)?
+            corner(if k == 0 { count - 1 } else { k - 1 }, a)?
         };
-        let end = if k + 1 == n && !closed {
-            shifted(b, v)?
+        let end = if k + 1 == count && !closed {
+            shifted(b, moved)?
         } else {
-            corner(if k + 1 == n { 0 } else { k + 1 }, b)?
+            corner(if k + 1 == count { 0 } else { k + 1 }, b)?
         };
         let ends = if link.reversed {
             [end, start]
         } else {
             [start, end]
         };
-        out.push((ends, v));
+        out.push((ends, moved));
     }
     Ok(out)
 }
