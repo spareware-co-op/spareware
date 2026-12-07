@@ -1,0 +1,875 @@
+//! Property lines: bearings read and written, a surveyor's table worked into corners, sketched
+//! sides, their area and misclosure, every refusal, and the record in its one spelling.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::cast_precision_loss,
+    reason = "test code; the rules are for the crate's own code"
+)]
+
+use construct_params::{Area, Length};
+use construct_site::{
+    Arc, Bearing, Form, MOST_LENGTH, MOST_SIDES, Point, PropertyError, PropertyLine, Row, Side,
+    Turn, property_of, property_recipe, property_record,
+};
+use construct_solver::COORD_LIMIT;
+use kit_core::Id;
+use serde_json::json;
+
+/// Grid steps in a millimetre.
+const MM: i64 = 6_400;
+/// Angle units in a degree, a minute and a second.
+const DEG: i64 = 9_000_000;
+const MIN: i64 = 150_000;
+const SEC: i64 = 2_500;
+
+fn m(metres: i64) -> Length {
+    Length::from_steps(metres * 1000 * MM)
+}
+
+fn at(x_m: i64, y_m: i64) -> Point {
+    Point {
+        x: x_m * 1000 * MM,
+        y: y_m * 1000 * MM,
+    }
+}
+
+fn bearing(text: &str) -> Bearing {
+    Bearing::parse(text).unwrap()
+}
+
+fn row(distance_m: i64, b: &str) -> Row {
+    Row {
+        distance: m(distance_m),
+        bearing: bearing(b),
+        arc: None,
+    }
+}
+
+fn line(to: Point) -> Side {
+    Side { to, arc: None }
+}
+
+fn arc(to: Point, radius_m: i64, turn: Turn, large: bool) -> Side {
+    Side {
+        to,
+        arc: Some(Arc {
+            radius: m(radius_m),
+            turn,
+            large,
+        }),
+    }
+}
+
+fn square_metres(area: Area) -> f64 {
+    area.half_square_steps() as f64 / 2.0 / (MM * MM) as f64 / 1e6
+}
+
+#[test]
+fn a_bearing_reads_in_the_quadrant_form_and_as_an_azimuth() {
+    let units = |text: &str| bearing(text).units();
+    assert_eq!(units("N 45°30'15\" E"), 45 * DEG + 30 * MIN + 15 * SEC);
+    assert_eq!(units("n45-30-15e"), 45 * DEG + 30 * MIN + 15 * SEC);
+    assert_eq!(units("S 12°30' E"), 180 * DEG - 12 * DEG - 30 * MIN);
+    assert_eq!(units("S12-30W"), 180 * DEG + 12 * DEG + 30 * MIN);
+    assert_eq!(units("N 10 W"), 350 * DEG);
+    assert_eq!(units("N 0 E"), 0);
+    assert_eq!(units("N 0 W"), 0);
+    assert_eq!(units("S 90 W"), 270 * DEG);
+    assert_eq!(units("123.5"), 123 * DEG + DEG / 2);
+    assert_eq!(units("123°30′"), 123 * DEG + 30 * MIN);
+    assert_eq!(units("12d 0' 0.25\""), 12 * DEG + SEC / 4);
+    assert_eq!(units("0.000001"), 9);
+    assert_eq!(units("  N45E  "), 45 * DEG);
+}
+
+#[test]
+fn a_bearing_that_does_not_read_says_why() {
+    let why = |text: &str| match Bearing::parse(text) {
+        Err(PropertyError::Bearing { why, .. }) => why,
+        other => panic!("{text}: {other:?}"),
+    };
+    assert_eq!(why("N 45"), "it starts N or S, so it ends E or W");
+    assert_eq!(why("45 E"), "it ends E or W, so it starts N or S");
+    assert_eq!(why("N E"), "it has no angle");
+    assert_eq!(why(""), "it has no angle");
+    assert_eq!(why("N 91 E"), "an angle from north or south is at most 90°");
+    assert_eq!(why("360"), "an azimuth is below 360°");
+    assert_eq!(why("N 45 60 E"), "minutes and seconds are below 60");
+    assert_eq!(why("N 45 30 60 E"), "minutes and seconds are below 60");
+    assert_eq!(
+        why("1 2 3 4"),
+        "an angle is degrees, minutes and seconds at most"
+    );
+    assert_eq!(why("N 4x E"), "an angle is written in digits");
+    assert_eq!(why("N 4. E"), "an angle is written in digits");
+    assert_eq!(
+        why("N 45.5 30 E"),
+        "only the last part of an angle has decimals"
+    );
+    assert_eq!(why("1234567"), "the angle is too large or too fine");
+    assert_eq!(why("1.0000001"), "the angle is too large or too fine");
+    assert_eq!(
+        why("0 0 0.00001"),
+        "it is finer than the 1/2,500 of a second an angle is kept to"
+    );
+    let words = Bearing::parse("N 91 E").unwrap_err().to_string();
+    assert_eq!(
+        words,
+        "the bearing \"N 91 E\" does not read: an angle from north or south is at most 90°"
+    );
+}
+
+#[test]
+fn a_bearing_is_written_in_the_quadrant_form() {
+    let text = |units: i64| Bearing::from_units(units).to_string();
+    assert_eq!(text(0), "N 0°00'00\" E");
+    assert_eq!(text(45 * DEG + 30 * MIN + 15 * SEC), "N 45°30'15\" E");
+    assert_eq!(text(90 * DEG), "N 90°00'00\" E");
+    assert_eq!(text(90 * DEG + 1), "S 89°59'59.9996\" E");
+    assert_eq!(text(180 * DEG), "S 0°00'00\" E");
+    assert_eq!(text(200 * DEG + SEC / 4), "S 20°00'00.25\" W");
+    assert_eq!(text(270 * DEG), "S 90°00'00\" W");
+    assert_eq!(text(350 * DEG), "N 10°00'00\" W");
+    assert_eq!(text(-10 * DEG), "N 10°00'00\" W");
+    for units in [
+        0,
+        1,
+        25,
+        45 * DEG + 7,
+        179 * DEG,
+        271 * DEG + 3 * SEC,
+        360 * DEG - 1,
+    ] {
+        let b = Bearing::from_units(units);
+        assert_eq!(Bearing::parse(&b.to_string()).unwrap(), b, "{b}");
+        assert_eq!(Bearing::from_stored(&b.stored()), Some(b));
+    }
+    assert_eq!(Bearing::from_stored("angle:3240000000"), None);
+    assert_eq!(Bearing::from_stored("angle:-1"), None);
+    assert_eq!(Bearing::from_stored("length:q0:5"), None);
+}
+
+#[test]
+fn a_bearing_is_found_from_a_vector() {
+    let of = |v: [i64; 2]| Bearing::of_vector(v).map(Bearing::units);
+    assert_eq!(of([0, 5]), Some(0));
+    assert_eq!(of([5, 0]), Some(90 * DEG));
+    assert_eq!(of([0, -5]), Some(180 * DEG));
+    assert_eq!(of([-5, 0]), Some(270 * DEG));
+    assert_eq!(of([3, 3]), Some(45 * DEG));
+    assert_eq!(of([0, 0]), None);
+}
+
+#[test]
+fn a_table_of_rows_closed_by_a_last_side_works_out_its_corners_and_area() {
+    let form = Form::Table {
+        rows: vec![row(30, "N 0 E"), row(20, "N 90 E"), row(30, "S 0 E")],
+        close: true,
+    };
+    let lot = PropertyLine::new(at(0, 0), form, vec![]).unwrap();
+    assert!(lot.closed());
+    assert_eq!(lot.corners(), [at(0, 0), at(0, 30), at(20, 30), at(20, 0)]);
+    assert_eq!(lot.sides().len(), 4);
+    assert_eq!(
+        lot.area(),
+        Some(Area::from_square_steps(600 * 1_000_000 * MM * MM))
+    );
+    let gap = lot.gap();
+    assert_eq!(gap.vector, [0, 0]);
+    assert_eq!(gap.distance, Length::from_steps(0));
+    assert_eq!(gap.bearing, None);
+    assert_eq!(gap.perimeter, m(100));
+}
+
+#[test]
+fn rows_that_end_at_the_start_close_without_a_last_side_and_refuse_one() {
+    let rows = vec![
+        row(10, "N 90 E"),
+        row(10, "N 0 E"),
+        row(10, "S 90 W"),
+        row(10, "S 0 E"),
+    ];
+    let lot = PropertyLine::new(
+        at(5, 5),
+        Form::Table {
+            rows: rows.clone(),
+            close: false,
+        },
+        vec![],
+    )
+    .unwrap();
+    assert!(lot.closed());
+    assert_eq!(
+        lot.area(),
+        Some(Area::from_square_steps(100 * 1_000_000 * MM * MM))
+    );
+    assert_eq!(
+        PropertyLine::new(at(5, 5), Form::Table { rows, close: true }, vec![]),
+        Err(PropertyError::ClosedAlready)
+    );
+}
+
+#[test]
+fn an_open_table_has_no_area_and_shows_its_misclosure() {
+    // Three sides of a 3-4-5 triangle, each rounded on its own: the last falls short of the start.
+    let lot = PropertyLine::new(
+        at(0, 0),
+        Form::Table {
+            rows: vec![row(4, "N 90 E"), row(3, "N 0 E")],
+            close: false,
+        },
+        vec![],
+    )
+    .unwrap();
+    assert!(!lot.closed());
+    assert_eq!(lot.area(), None);
+    assert_eq!(lot.corners(), [at(0, 0), at(4, 0), at(4, 3)]);
+    let gap = lot.gap();
+    assert_eq!(gap.vector, [-4000 * MM, -3000 * MM]);
+    assert_eq!(gap.distance, m(5));
+    // atan(4/3) from south towards west, 53°07'48.36847", to the nearest 1/2,500 of a second.
+    assert_eq!(gap.bearing.unwrap().to_string(), "S 53°07'48.3684\" W");
+    assert_eq!(gap.perimeter, m(7));
+}
+
+#[test]
+fn a_leg_off_the_axes_is_the_nearest_step_on_every_machine() {
+    let lot = PropertyLine::new(
+        at(0, 0),
+        Form::Table {
+            rows: vec![row(10, "N 45 E"), row(10, "S 45 E")],
+            close: true,
+        },
+        vec![],
+    )
+    .unwrap();
+    // 10 m at 45°: 10,000 mm / sqrt 2 = 7,071.0678 mm, 45,254,833.99 steps, to the nearest step.
+    assert_eq!(
+        lot.corners(),
+        [
+            at(0, 0),
+            Point {
+                x: 45_254_834,
+                y: 45_254_834
+            },
+            Point {
+                x: 90_509_668,
+                y: 0
+            }
+        ]
+    );
+    // Twice the triangle's area is 90,509,668 x 45,254,834 square steps: exact from its corners.
+    assert_eq!(
+        lot.area(),
+        Some(Area::from_half_square_steps(90_509_668 * 45_254_834))
+    );
+}
+
+#[test]
+fn an_arc_row_takes_its_chord_and_turns_the_short_way() {
+    // A half circle of radius 10 m on a 20 m chord, turning left from east to west back home.
+    let lot = PropertyLine::new(
+        at(0, 0),
+        Form::Table {
+            rows: vec![
+                row(20, "N 90 E"),
+                Row {
+                    distance: m(20),
+                    bearing: bearing("S 90 W"),
+                    arc: Some((m(10), Turn::Left)),
+                },
+            ],
+            close: false,
+        },
+        vec![],
+    )
+    .unwrap();
+    assert!(lot.closed());
+    let half = std::f64::consts::PI * 100.0 / 2.0;
+    assert!((square_metres(lot.area().unwrap()) - half).abs() < 1e-9);
+    assert_eq!(
+        lot.sides()[1].arc,
+        Some(Arc {
+            radius: m(10),
+            turn: Turn::Left,
+            large: false
+        })
+    );
+    // Its length: the straight 20 m and the half circle, 10 pi m, each the nearest step.
+    let perimeter = lot.gap().perimeter.steps() as f64;
+    let expected = (20_000.0 + 10_000.0 * std::f64::consts::PI) * MM as f64;
+    assert!(
+        (perimeter - expected).abs() <= 1.0,
+        "{perimeter} {expected}"
+    );
+}
+
+#[test]
+fn an_arc_that_turns_right_takes_its_segment_away() {
+    // A 20 m square whose top side bows in by a quarter circle's segment of radius 20 m... no:
+    // the top side, run west, turns right (clockwise), so it bows down into the square.
+    let lot = PropertyLine::new(
+        at(0, 0),
+        Form::Sketch(vec![
+            line(at(20, 0)),
+            line(at(20, 20)),
+            arc(at(0, 20), 20, Turn::Right, false),
+            line(at(0, 0)),
+        ]),
+        vec![],
+    )
+    .unwrap();
+    // The segment of a 20 m circle on a 20 m chord: r²(θ - sin θ)/2 with θ = 60°.
+    let theta = std::f64::consts::PI / 3.0;
+    let segment = 400.0 * (theta - theta.sin()) / 2.0;
+    let area = square_metres(lot.area().unwrap());
+    assert!((area - (400.0 - segment)).abs() < 1e-9, "{area}");
+    // Turned left, it bows out and adds the same.
+    let out = PropertyLine::new(
+        at(0, 0),
+        Form::Sketch(vec![
+            line(at(20, 0)),
+            line(at(20, 20)),
+            arc(at(0, 20), 20, Turn::Left, false),
+            line(at(0, 0)),
+        ]),
+        vec![],
+    )
+    .unwrap();
+    let area = square_metres(out.area().unwrap());
+    assert!((area - (400.0 + segment)).abs() < 1e-9, "{area}");
+}
+
+#[test]
+fn a_long_arc_sweeps_the_rest_of_its_circle() {
+    // Two corners 20 m apart on a 10 m... a 20 m chord and a 20 m radius, the long way round:
+    // the circle less the short segment, both sides with the chord, run back along the chord.
+    let lot = PropertyLine::new(
+        at(0, 0),
+        Form::Sketch(vec![line(at(20, 0)), arc(at(0, 0), 20, Turn::Right, true)]),
+        vec![],
+    )
+    .unwrap();
+    let theta = std::f64::consts::PI / 3.0;
+    let short = 400.0 * (theta - theta.sin()) / 2.0;
+    let circle = std::f64::consts::PI * 400.0;
+    let area = square_metres(lot.area().unwrap());
+    assert!((area - (circle - short)).abs() < 1e-8, "{area}");
+}
+
+#[test]
+fn every_side_is_checked_in_order() {
+    let new = |sides: Vec<Side>| PropertyLine::new(at(0, 0), Form::Sketch(sides), vec![]);
+    assert_eq!(new(vec![]), Err(PropertyError::SideCount { count: 0 }));
+    assert_eq!(
+        new(vec![line(at(1, 0)); MOST_SIDES + 1]),
+        Err(PropertyError::SideCount {
+            count: MOST_SIDES + 1
+        })
+    );
+    assert_eq!(
+        new(vec![line(at(1, 0)), line(at(1, 0))]),
+        Err(PropertyError::NoLength { side: 2 })
+    );
+    assert_eq!(
+        new(vec![line(at(0, 0))]),
+        Err(PropertyError::NoLength { side: 1 })
+    );
+    assert_eq!(
+        new(vec![arc(at(30, 0), 10, Turn::Left, false)]),
+        Err(PropertyError::RadiusShort { side: 1 })
+    );
+    assert_eq!(
+        new(vec![Side {
+            to: at(1, 0),
+            arc: Some(Arc {
+                radius: Length::from_steps(0),
+                turn: Turn::Left,
+                large: false
+            })
+        }]),
+        Err(PropertyError::Length {
+            side: 1,
+            what: "radius"
+        })
+    );
+    let far = Point {
+        x: COORD_LIMIT + 1,
+        y: 0,
+    };
+    assert_eq!(
+        new(vec![line(at(1, 0)), line(far)]),
+        Err(PropertyError::Far { corner: 2 })
+    );
+    assert_eq!(
+        PropertyLine::new(far, Form::Sketch(vec![line(at(0, 0))]), vec![]),
+        Err(PropertyError::Far { corner: 0 })
+    );
+    // A radius of exactly half the chord is a half circle.
+    assert!(new(vec![arc(at(20, 0), 10, Turn::Left, false)]).is_ok());
+}
+
+#[test]
+fn straight_sides_that_cross_touch_or_fold_back_are_refused() {
+    let new = |sides: Vec<Side>| PropertyLine::new(at(0, 0), Form::Sketch(sides), vec![]);
+    // A bow tie.
+    assert_eq!(
+        new(vec![
+            line(at(10, 10)),
+            line(at(10, 0)),
+            line(at(0, 10)),
+            line(at(0, 0))
+        ]),
+        Err(PropertyError::Cross {
+            first: 1,
+            second: 3
+        })
+    );
+    // A side that ends on another, away from their corners.
+    assert_eq!(
+        new(vec![line(at(10, 0)), line(at(10, 10)), line(at(5, 0))]),
+        Err(PropertyError::Cross {
+            first: 1,
+            second: 3
+        })
+    );
+    // Back along the side before.
+    assert_eq!(
+        new(vec![line(at(10, 0)), line(at(5, 0))]),
+        Err(PropertyError::FoldsBack { side: 2 })
+    );
+    // Along the same line, on: allowed (a corner on a straight boundary).
+    assert!(new(vec![line(at(10, 0)), line(at(20, 0))]).is_ok());
+    // A closed line whose last side runs back over its first.
+    assert_eq!(
+        new(vec![
+            line(at(10, 0)),
+            line(at(10, 10)),
+            line(at(5, 0)),
+            line(at(0, 0))
+        ]),
+        Err(PropertyError::Cross {
+            first: 1,
+            second: 3
+        })
+    );
+    assert_eq!(
+        new(vec![line(at(10, 0)), line(at(0, 0))]),
+        Err(PropertyError::FoldsBack { side: 2 })
+    );
+    // The last side runs back over the first from the start: found before it crosses side 2.
+    assert_eq!(
+        new(vec![
+            line(at(10, 0)),
+            line(at(10, 10)),
+            line(at(20, 0)),
+            line(at(0, 0))
+        ]),
+        Err(PropertyError::FoldsBack { side: 1 })
+    );
+    // Closed, the first side folding back over the last at the start.
+    assert_eq!(
+        new(vec![
+            line(at(-5, 0)),
+            line(at(-5, 5)),
+            line(at(-10, 0)),
+            line(at(0, 0))
+        ]),
+        Err(PropertyError::FoldsBack { side: 1 })
+    );
+    // A square: no crossing.
+    assert!(
+        new(vec![
+            line(at(10, 0)),
+            line(at(10, 10)),
+            line(at(0, 10)),
+            line(at(0, 0))
+        ])
+        .is_ok()
+    );
+    // An arc is not yet checked against the others.
+    assert!(new(vec![line(at(10, 0)), arc(at(0, 0), 5, Turn::Left, false)]).is_ok());
+}
+
+#[test]
+fn a_table_checks_each_row() {
+    let new =
+        |rows: Vec<Row>| PropertyLine::new(at(0, 0), Form::Table { rows, close: false }, vec![]);
+    assert_eq!(new(vec![]), Err(PropertyError::SideCount { count: 0 }));
+    assert_eq!(
+        new(vec![row(0, "N 0 E")]),
+        Err(PropertyError::Length {
+            side: 1,
+            what: "distance"
+        })
+    );
+    assert_eq!(
+        new(vec![Row {
+            distance: Length::from_steps(MOST_LENGTH.steps() + 1),
+            bearing: bearing("N 0 E"),
+            arc: None
+        }]),
+        Err(PropertyError::Length {
+            side: 1,
+            what: "distance"
+        })
+    );
+    assert_eq!(
+        new(vec![
+            row(1, "N 0 E"),
+            Row {
+                distance: m(20),
+                bearing: bearing("N 0 E"),
+                arc: Some((m(9), Turn::Right))
+            }
+        ]),
+        Err(PropertyError::RadiusShort { side: 2 })
+    );
+    assert_eq!(
+        new(vec![Row {
+            distance: m(20),
+            bearing: bearing("N 0 E"),
+            arc: Some((Length::from_steps(-1), Turn::Right))
+        }]),
+        Err(PropertyError::Length {
+            side: 1,
+            what: "radius"
+        })
+    );
+    let rows = vec![row(1, "N 0 E"); MOST_SIDES];
+    assert_eq!(
+        PropertyLine::new(at(0, 0), Form::Table { rows, close: true }, vec![]),
+        Err(PropertyError::SideCount {
+            count: MOST_SIDES + 1
+        })
+    );
+    // The last row may reach past the grid's reach.
+    let far = PropertyLine::new(
+        Point {
+            x: COORD_LIMIT - 1,
+            y: 0,
+        },
+        Form::Table {
+            rows: vec![row(1, "N 90 E")],
+            close: false,
+        },
+        vec![],
+    );
+    assert_eq!(far, Err(PropertyError::Far { corner: 1 }));
+}
+
+#[test]
+fn a_half_circle_row_whose_ends_round_apart_keeps_its_arc() {
+    // A chord along 45°, both ends rounded to steps: they can stand a hair further apart than the
+    // radius allows, and the arc is then the half circle on them.
+    let lot = PropertyLine::new(
+        at(0, 0),
+        Form::Table {
+            rows: vec![Row {
+                distance: Length::from_steps(2 * 7_000_001),
+                bearing: bearing("N 45 E"),
+                arc: Some((Length::from_steps(7_000_001), Turn::Left)),
+            }],
+            close: false,
+        },
+        vec![],
+    )
+    .unwrap();
+    let side = lot.sides()[0];
+    let radius = side.arc.unwrap().radius.steps();
+    let c2 = i128::from(side.to.x).pow(2) + i128::from(side.to.y).pow(2);
+    assert!(4 * i128::from(radius).pow(2) >= c2);
+    assert!((radius - 7_000_001).abs() <= 1);
+}
+
+#[test]
+fn setbacks_are_one_for_each_side_of_a_closed_line() {
+    let square = || {
+        Form::Sketch(vec![
+            line(at(20, 0)),
+            line(at(20, 30)),
+            line(at(0, 30)),
+            line(at(0, 0)),
+        ])
+    };
+    let lot = PropertyLine::new(
+        at(0, 0),
+        square(),
+        vec![m(6), m(1), m(3), Length::from_steps(0)],
+    )
+    .unwrap();
+    assert_eq!(lot.setbacks(), [m(6), m(1), m(3), Length::from_steps(0)]);
+    assert_eq!(
+        PropertyLine::new(at(0, 0), square(), vec![m(6)]),
+        Err(PropertyError::Setbacks {
+            why: "a closed line has one setback for each side"
+        })
+    );
+    assert_eq!(
+        PropertyLine::new(at(0, 0), Form::Sketch(vec![line(at(20, 0))]), vec![m(1)]),
+        Err(PropertyError::Setbacks {
+            why: "only a line that closes has setbacks"
+        })
+    );
+    assert_eq!(
+        PropertyLine::new(
+            at(0, 0),
+            square(),
+            vec![m(1), Length::from_steps(-1), m(1), m(1)]
+        ),
+        Err(PropertyError::Length {
+            side: 2,
+            what: "setback"
+        })
+    );
+    assert_eq!(
+        PropertyLine::new(
+            at(0, 0),
+            square(),
+            vec![
+                m(1),
+                m(1),
+                Length::from_steps(MOST_LENGTH.steps() + 1),
+                m(1)
+            ]
+        ),
+        Err(PropertyError::Length {
+            side: 3,
+            what: "setback"
+        })
+    );
+}
+
+#[test]
+fn a_record_is_written_and_read_in_its_one_spelling() {
+    let id = Id::parse("PL-1").unwrap();
+    let doc = Id::parse("doc").unwrap();
+    let table = PropertyLine::new(
+        at(1, 2),
+        Form::Table {
+            rows: vec![
+                row(30, "N 0 E"),
+                Row {
+                    distance: m(20),
+                    bearing: bearing("N 90 E"),
+                    arc: Some((m(15), Turn::Right)),
+                },
+                row(30, "S 0 E"),
+            ],
+            close: true,
+        },
+        vec![m(6), m(1), m(3), m(1)],
+    )
+    .unwrap();
+    let record = property_record(&id, &doc, "Lot 1", &table);
+    assert_eq!(record.kind, "property.line");
+    assert_eq!(record.props["@category"], "3100");
+    let text = serde_json::to_string(&record.recipe.args).unwrap();
+    assert_eq!(
+        text,
+        concat!(
+            r#"{"close":true,"rows":[{"bearing":"angle:0","distance":"length:q0:192000000"},"#,
+            r#"{"bearing":"angle:810000000","distance":"length:q0:128000000","#,
+            r#""radius":"length:q0:96000000","turn":"right"},"#,
+            r#"{"bearing":"angle:1620000000","distance":"length:q0:192000000"}],"#,
+            r#""setbacks":["length:q0:38400000","length:q0:6400000","length:q0:19200000","#,
+            r#""length:q0:6400000"],"start":[6400000,12800000]}"#
+        )
+    );
+    assert_eq!(property_of(&record).unwrap(), table);
+
+    let sketch = PropertyLine::new(
+        at(0, 0),
+        Form::Sketch(vec![line(at(20, 0)), arc(at(0, 0), 20, Turn::Left, true)]),
+        vec![],
+    )
+    .unwrap();
+    let record = property_record(&id, &doc, "Lot 2", &sketch);
+    assert_eq!(
+        serde_json::to_string(&record.recipe.args).unwrap(),
+        concat!(
+            r#"{"setbacks":[],"sides":[{"to":[128000000,0]},"#,
+            r#"{"large":true,"radius":"length:q0:128000000","to":[0,0],"turn":"left"}],"#,
+            r#""start":[0,0]}"#
+        )
+    );
+    assert_eq!(property_of(&record).unwrap(), sketch);
+    assert_eq!(property_recipe(&sketch), record.recipe);
+}
+
+#[test]
+fn a_record_not_in_its_one_spelling_is_refused() {
+    let id = Id::parse("PL-1").unwrap();
+    let doc = Id::parse("doc").unwrap();
+    let lot = PropertyLine::new(at(0, 0), Form::Sketch(vec![line(at(1, 0))]), vec![]).unwrap();
+    let good = property_record(&id, &doc, "Lot", &lot);
+    let refused = |change: &dyn Fn(&mut serde_json::Map<String, serde_json::Value>)| {
+        let mut record = good.clone();
+        let mut args: serde_json::Map<String, serde_json::Value> =
+            record.recipe.args.clone().into_iter().collect();
+        change(&mut args);
+        record.recipe.args = args.into_iter().collect();
+        property_of(&record).unwrap_err().to_string()
+    };
+    let words = |why: &str| format!("the property line's stored form does not read: {why}");
+    assert_eq!(
+        refused(&|a| {
+            a.insert("extra".into(), json!(1));
+        }),
+        words("the property line's recipe is not in its one spelling")
+    );
+    assert_eq!(
+        refused(&|a| {
+            a.insert("start".into(), json!([0]));
+        }),
+        words("its start is not [x, y]")
+    );
+    assert_eq!(
+        refused(&|a| {
+            a.insert("start".into(), json!([0, "1"]));
+        }),
+        words("its start is not [x, y]")
+    );
+    assert_eq!(
+        refused(&|a| {
+            a.remove("sides");
+        }),
+        words("the recipe has no list of rows")
+    );
+    assert_eq!(
+        refused(&|a| {
+            a.remove("setbacks");
+        }),
+        words("the recipe has no list of setbacks")
+    );
+    assert_eq!(
+        refused(&|a| {
+            a.insert(
+                "sides".into(),
+                json!([{"to": [6400, 0], "radius": "length:q0:6400"}]),
+            );
+        }),
+        words("a turn is left or right")
+    );
+    assert_eq!(
+        refused(&|a| {
+            a.insert(
+                "sides".into(),
+                json!([{"to": [6400, 0], "radius": "length:q0:6400", "turn": "left"}]),
+            );
+        }),
+        words("an arc's large is true or false")
+    );
+    assert_eq!(
+        refused(&|a| {
+            a.insert(
+                "sides".into(),
+                json!([{"to": [6400, 0], "radius": "6400", "turn": "left", "large": false}]),
+            );
+        }),
+        words("its radius is not a stored length")
+    );
+    assert_eq!(
+        refused(&|a| {
+            a.remove("sides");
+            a.insert(
+                "rows".into(),
+                json!([{"distance": "length:q0:6400", "bearing": "N 0 E"}]),
+            );
+            a.insert("close".into(), json!(false));
+        }),
+        words("a bearing is not a stored angle")
+    );
+    assert_eq!(
+        refused(&|a| {
+            a.remove("sides");
+            a.insert(
+                "rows".into(),
+                json!([{"distance": "length:q0:6400", "bearing": "angle:0"}]),
+            );
+        }),
+        words("its close is true or false")
+    );
+    assert_eq!(
+        refused(&|a| {
+            a.insert("sides".into(), json!([{"to": [0, 0]}]));
+        }),
+        "side 1 ends where it starts"
+    );
+}
+
+#[test]
+fn a_record_of_another_version_or_kind_is_refused() {
+    let id = Id::parse("PL-1").unwrap();
+    let doc = Id::parse("doc").unwrap();
+    let lot = PropertyLine::new(at(0, 0), Form::Sketch(vec![line(at(1, 0))]), vec![]).unwrap();
+    let good = property_record(&id, &doc, "Lot", &lot);
+    let words = |why: &str| format!("the property line's stored form does not read: {why}");
+    let mut other = good.clone();
+    other.recipe.op_version = 2;
+    assert_eq!(
+        property_of(&other).unwrap_err().to_string(),
+        words("a property.line recipe of version 2 is not a property.line recipe of version 1")
+    );
+    let mut wall = good;
+    wall.kind = "wall.straight".into();
+    assert_eq!(
+        property_of(&wall).unwrap_err().to_string(),
+        "Lot is a wall.straight, not a property line"
+    );
+}
+
+#[test]
+fn every_refusal_is_in_words() {
+    let said = [
+        (
+            PropertyError::SideCount { count: 0 },
+            "a property line has from 1 to 1000 sides, and this one has 0",
+        ),
+        (
+            PropertyError::NoLength { side: 2 },
+            "side 2 ends where it starts",
+        ),
+        (
+            PropertyError::RadiusShort { side: 3 },
+            "side 3's radius is shorter than half its chord, so no arc joins its ends",
+        ),
+        (
+            PropertyError::Far { corner: 1 },
+            "corner 1 is too far from the origin for the model's grid",
+        ),
+        (
+            PropertyError::Cross {
+                first: 1,
+                second: 3,
+            },
+            "sides 1 and 3 cross",
+        ),
+        (
+            PropertyError::FoldsBack { side: 2 },
+            "side 2 runs back along the side before it",
+        ),
+        (
+            PropertyError::ClosedAlready,
+            "the rows end at the start already, so no side is needed to close them",
+        ),
+        (
+            PropertyError::Setbacks { why: "why" },
+            "the setbacks do not fit: why",
+        ),
+    ];
+    for (error, words) in said {
+        assert_eq!(error.to_string(), words);
+    }
+    assert!(
+        PropertyError::Length {
+            side: 1,
+            what: "distance"
+        }
+        .to_string()
+        .starts_with("side 1's distance must be above zero and at most ")
+    );
+}

@@ -16,13 +16,17 @@
 //! - [`Site`], its records (the site, its outline, its summary, a block, a cell's points, a
 //!   tile), and the recipe the builder takes for a tile ([`site`]).
 //! - [`SiteError`]: every refusal, in words a person can act on.
+//! - [`PropertyLine`]: a lot's boundary, sketched or from a surveyor's table of distances and
+//!   bearings ([`Bearing`]), with its area, its misclosure and a setback for each side; its record
+//!   and its refusals ([`PropertyError`]) ([`mod@property`], job 28.31).
 //!
 //! What it promises: exact (every corner a grid point at a whole grid step of elevation, every
 //! decision a sign of a whole number), deterministic (the same points give the same bytes in any
 //! order, on every machine), and nothing panics: a refusal is a value. Nothing stored is a float.
 //!
 //! Depends on construct-model (records and recipes), construct-params (lengths), construct-solver
-//! (points), construct-categories, construct-materials, construct-types and kit-core; the spade
+//! (points), construct-categories, construct-materials, construct-types and kit-core,
+//! construct-dimensions (its whole-number trigonometry, for bearings) and num-bigint; the spade
 //! crate triangulates and the robust crate decides four points on one circle (their use and why
 //! are in [`surface`]). Wiring into the commands is construct-api's (`cloud/site.rs`), building is
 //! construct-regen's (`sites.rs`, `site_plan.rs`, `kernel/site.rs`). The stored forms are in
@@ -35,6 +39,7 @@ pub mod error;
 mod exact;
 pub mod hull;
 pub mod points;
+pub mod property;
 pub mod site;
 pub mod surface;
 pub mod tile;
@@ -56,6 +61,11 @@ pub use contours::{
 pub use error::SiteError;
 pub use hull::hull;
 pub use points::{ELEVATION_LIMIT, Points, SitePoint, place};
+pub use property::{
+    Arc, Bearing, Form, Gap, MOST_LENGTH, MOST_SIDES, PROPERTY_KIND, PROPERTY_OP, PropertyError,
+    PropertyLine, Row, Side, Turn, is_property, line_of, property_of, property_recipe,
+    property_record,
+};
 pub use site::{
     BOTTOM_ARG, Base, CELL_ARG, CONTOURS_ARG, DEFAULT_MATERIAL, DEFAULT_THICKNESS, FACES_ARG, Fill,
     HELD_ARG, HIGH_ARG, LOW_ARG, Loaded, MATERIAL_ARG, MOST_IN_CELL, MOST_THICKNESS, MOST_TILES,
