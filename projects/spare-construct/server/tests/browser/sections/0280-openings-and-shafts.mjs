@@ -283,7 +283,17 @@ await opPick(anna, opId, 'input[data-key="opening-along"]');
 const opAlong = '#pv-side input[data-key="opening-along"]';
 await anna.locator(opAlong).fill('4000 mm');
 await anna.locator(opAlong).press('Enter');
-await anna.waitForSelector(`#pv-side [data-problem="opening:${opId}"]`);
+await anna.waitForSelector(`#pv-side [data-problem="opening:${opId}"]`).catch(async () => {
+  const seen = await anna.evaluate(
+    ([o, w]) => ({
+      along: window.spare.elements.get(o)?.el.props['@host.along'],
+      wall: window.spare.elements.get(w)?.el.recipe.args,
+      toast: document.getElementById('toast-m')?.textContent ?? '',
+    }),
+    [opId, opWall],
+  );
+  check(false, `4000 mm along is refused under the field: no refusal came (${JSON.stringify(seen)})`);
+});
 const opWords = await anna.locator(`#pv-side [data-problem="opening:${opId}"]`).textContent();
 check(opWords === `opening ${opId}: it lies outside its wall: an opening is cut inside the wall that hosts it`, `the refusal reads: ${opWords}`);
 check(
