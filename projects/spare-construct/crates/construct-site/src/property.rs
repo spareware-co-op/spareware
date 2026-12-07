@@ -44,8 +44,7 @@
 
 #![allow(
     clippy::arithmetic_side_effects,
-    reason = "the arc areas are worked on whole numbers of any size (num-bigint), which cannot \
-              overflow, and every divisor is above zero; fixed-width arithmetic here is checked"
+    reason = "the arcs' areas and lengths are worked on whole numbers of any size (num-bigint, as               construct-dimensions' trigonometry is), which cannot overflow, every divisor above               zero; the fixed-width values here are angles within one turn (below 2^32 angle               units) and corners within the grid's reach (2^40 steps), whose sums and products               fit 64 and 128 bits"
 )]
 
 use crate::points::{read_length, write_length};

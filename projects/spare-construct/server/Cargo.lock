@@ -1161,12 +1161,14 @@ name = "construct-site"
 version = "0.0.0"
 dependencies = [
  "construct-categories",
+ "construct-dimensions",
  "construct-materials",
  "construct-model",
  "construct-params",
  "construct-solver",
  "construct-types",
  "kit-core",
+ "num-bigint",
  "robust",
  "serde_json",
  "spade",
