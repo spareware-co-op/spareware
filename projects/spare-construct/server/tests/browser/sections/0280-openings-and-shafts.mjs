@@ -113,6 +113,9 @@ const opMiddleDrag = async (page, from, to) => {
   await page.mouse.up({ button: 'middle' });
 };
 const opZoomIn = async (page, [x, y]) => {
+  // Off the field typed in last (the shaft's offset), as a person's move to the plan is: a middle
+  // press must not reach a field.
+  await page.evaluate(() => document.activeElement?.blur());
   const pane = await page.locator('#pv-canvas').boundingBox();
   const middle = { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 };
   const from = await onPlan(page, x, y);
