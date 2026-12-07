@@ -97,6 +97,32 @@ await anna.evaluate((grids) => {
 }, opGrids);
 for (const page of [anna, ben]) await page.waitForFunction(opGridShown, opGrids);
 await anna.waitForFunction(() => window.spare.pending.length === 0);
+// The opening and the shaft are small beside the floor: at the plan's zoom the floor's own edge is
+// within a snap's reach of their corners, and the snaps take the hovered floor's points first. So
+// each person zooms in about the outline with the wheel, as an architect does to draw a small thing,
+// until a pixel is 3 mm or less (a snap's reach, 10 pixels, is then well inside the 100 mm between
+// crossings), and zooms back out by as many notches once it is drawn.
+const opPixel = (page) => page.evaluate(() => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a));
+const opZoomIn = async (page, [x, y]) => {
+  const at = await onPlan(page, x, y);
+  await page.mouse.move(at.x, at.y);
+  let notches = 0;
+  while ((await opPixel(page)) > 3 && notches < 40) {
+    const was = await opPixel(page);
+    await page.mouse.wheel(0, -100);
+    await page.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) < before, was);
+    notches += 1;
+  }
+  return { at, notches };
+};
+const opZoomOut = async (page, { at, notches }) => {
+  await page.mouse.move(at.x, at.y);
+  for (let i = 0; i < notches; i += 1) {
+    const was = await opPixel(page);
+    await page.mouse.wheel(0, 100);
+    await page.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) > before, was);
+  }
+};
 const opFloorTypeField = '#pv-side select[data-key="floor-type"]';
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 await anna.waitForSelector(`${opFloorTypeField} option[value="floor-concrete-150-screed-50"]`, { state: 'attached' });
@@ -132,10 +158,12 @@ pass("Anna's floor, 5 m by 1.8 m, is in the plan with its area, 9.00 m²");
 
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor-opening"]');
 await anna.waitForSelector('#pv-side [data-opening-sketch="empty"]');
+const opNearOpening = await opZoomIn(anna, [1500, -1750]);
 await opClicks(anna, [[1000, -2000], [2000, -1500]]);
 const opFloorOpening = () => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'opening.floor')?.el.id;
 await ben.waitForFunction(opFloorOpening).catch(async () => check(false, await opSay('no floor opening was made')));
 await anna.keyboard.press('Escape');
+await opZoomOut(anna, opNearOpening);
 await opFloorHoles(ben, 1);
 await opFloorHoles(anna, 1);
 await until(opAreaShown, (shown) => shown === '8.50 m²', 'the floor reads its area after the opening');
@@ -160,11 +188,13 @@ check(
 );
 await ben.locator('#pv-side input[data-key="shaft-tool-offset"]').fill('-500 mm');
 await ben.locator('#pv-side input[data-key="shaft-tool-offset"]').press('Enter');
+const opNearShaft = await opZoomIn(ben, [3900, -1500]);
 await opClicks(ben, [[3500, -1900], [4300, -1100]]);
 const opShaftOf = () => [...window.spare.elements.values()].find((p) => p.el.kind === 'shaft')?.el.id;
 await anna.waitForFunction(opShaftOf);
 const opShaft = await anna.evaluate(opShaftOf);
 await ben.keyboard.press('Escape');
+await opZoomOut(ben, opNearShaft);
 await anna.evaluate((grids) => {
   for (const [grid] of grids) window.spare.edit('grid.delete', { grid });
 }, opGrids);
