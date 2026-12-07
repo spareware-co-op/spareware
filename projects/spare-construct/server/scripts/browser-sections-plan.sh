@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # The plan of the workflow's browser sections (construct-server.yml, job `sections-plan`, which says
 # what they are for): for each engine, the saved states its run starts from and the run itself, from
-# the first section this change reaches to the end of the test (tests/browser/select.mjs chooses).
+# the sections this change reaches, targeted (tests/browser/select.mjs chooses; its TARGETED_STACK
+# says why): each stretch of them from the state saved before it through its last section, `stop`,
+# in turn, on a push as on a pull request. Run by hand, or with no states saved, every section from
+# the seed.
 # Writes to $GITHUB_OUTPUT: jobs (the runs as a matrix, JSON, at most one an engine), count,
 # states-commit-<engine> (the commit the engine's saved states were made at, or none) and save
 # (whether the runs save the states they leave: on a push, and when run by hand). Puts what each
@@ -58,26 +61,29 @@ for engine in default kernel; do
     if [ "$run" != none ]; then base=$commit; else base="$(git merge-base "origin/$LANDS_ON" "$head")"; fi
     git diff --name-only --no-renames "$base" "$head" >"$work/changed-$engine.txt"
     list="$(node "$browser/select.mjs" --base "$base" --changed "$work/changed-$engine.txt" \
-      --metadata "$METADATA" --states "$states")"
+      --metadata "$METADATA" --states "$states" --targeted)"
   fi
 
-  # What the run starts from, for its job: nothing on the seed; else its start state, or, when it
-  # saves, every state.
+  # What the runs start from, for their jobs: nothing on the seed; else each run's start state, or,
+  # when it saves, every state.
   start="$RUNNER_TEMP/start-$engine"
   rm -rf "$start"
   mkdir -p "$start"
-  state="$(jq -r '.[0].state // empty' <<<"$list")"
-  if [ -n "$state" ] && [ "$save" = true ]; then
+  if [ "$save" = true ] && [ -n "$(jq -r '.[0].state // empty' <<<"$list")" ]; then
     cp -r "$states"/. "$start/"
-  elif [ -n "$state" ]; then
-    cp -r "$states/$state" "$start/"
+  else
+    for state in $(jq -r '.[].state // empty' <<<"$list"); do cp -r "$states/$state" "$start/"; done
   fi
 
-  all="$(jq -c --arg engine "$engine" --arg base "$base" --argjson list "$list" '. + [$list[] | . + {
+  # One job of the engine, which runs the stretches in turn (the workflow's job `sections`).
+  all="$(jq -c --arg engine "$engine" --arg base "$base" --argjson list "$list" 'if ($list | length) == 0 then . else . + [{
       engine: $engine,
       base: $base,
-      name: "Browser sections from \(.start) to the end (\($engine))"
-    }]' <<<"$all")"
+      runs: $list,
+      states: ([$list[] | select(.state)] | length > 0),
+      name: (if ($list | length) == 1 and ($list[0].stop | not) then "Browser sections from \($list[0].start) to the end (\($engine))"
+        else "Browser sections: \($list | map(.sections) | add) in \($list | length) stretch(es) from \($list[0].start) (\($engine))" end)
+    }] end' <<<"$all")"
   echo "states-commit-$engine=$commit" >>"$GITHUB_OUTPUT"
 done
 
@@ -86,4 +92,4 @@ done
   echo "count=$(jq length <<<"$all")"
   echo "save=$save"
 } >>"$GITHUB_OUTPUT"
-echo "Runs: $(jq -r '.[].name' <<<"$all")"
+echo "Runs: $(jq -r '.[] | .name, (.runs[] | "  \(.start) through \(.stop // "the end")")' <<<"$all")"
