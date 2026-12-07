@@ -20,7 +20,7 @@ await anna.waitForFunction(
   (level) => window.spare.level === level && [...document.querySelectorAll('#pv-canvas g.element[data-id]')].every((g) => window.spare.elements.has(g.dataset.id)),
   tsLevel,
 );
-// The walls, each drawn on its centreline, 3000 mm high.
+// The walls, each drawn on its centreline, of the seed's Concrete 200 type, 3000 mm high.
 const tsWalls = {
   'W-tsc1': [[1000, 1000], [4000, 1000]],
   'W-tsc2': [[5000, 2000], [5000, 4000]],
@@ -35,17 +35,20 @@ const tsWalls = {
 await anna.evaluate(
   ([walls, level]) => {
     for (const [element, [start, end]] of Object.entries(walls)) {
-      window.spare.edit('wall.draw', { element, start: start.map((v) => `${v} mm`), end: end.map((v) => `${v} mm`), level, height: '3000 mm' });
+      window.spare.edit('wall.draw', { element, type: 'wall-concrete-200', start: start.map((v) => `${v} mm`), end: end.map((v) => `${v} mm`), level, height: '3000 mm' });
     }
   },
   [tsWalls, tsLevel],
 );
-await anna.waitForFunction(
-  (ids) => ids.every((id) => window.spare.elements.get(id)?.fill?.recipe?.args?.layers) && window.spare.pending.length === 0,
-  Object.keys(tsWalls),
-  { timeout: 30000 },
-);
-pass('nine walls stand on the tool deck');
+const tsStand = await anna
+  .waitForFunction(
+    (ids) => ids.every((id) => window.spare.elements.get(id)?.fill?.recipe?.args?.layers) && window.spare.pending.length === 0,
+    Object.keys(tsWalls),
+    { timeout: 30000 },
+  )
+  .then(() => true, () => false);
+const tsCame = await anna.evaluate((ids) => ids.filter((id) => window.spare.elements.has(id)), Object.keys(tsWalls));
+check(tsStand, `nine walls stand on the tool deck (${tsCame.length} came; the page says ${await anna.evaluate(() => document.querySelector('#toast-m')?.textContent || 'nothing')})`);
 // A wall's ends as its record holds them, in millimetres.
 const tsEnds = (id) =>
   anna.evaluate((w) => {
