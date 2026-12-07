@@ -64,44 +64,36 @@ async function loadManage() {
       if (!shown()) return; // the dialog was closed while it came: nothing more is read for it
     }
     const own = registered('dialogs', m.which);
-    // The answer is kept only while it is the newest one asked for: a load that comes back after a
-    // newer one (the first load on a page loaded afresh reads the catalog first, so it can) would
-    // otherwise leave its older answer in the dialog, and the next drawing would show it.
-    let data;
-    let graphics;
     if (own?.load) {
-      data = await own.load(modelUrl(model), api); // a tool's dialog reads its own data (register.dialogs)
+      m.data = await own.load(modelUrl(model), api); // a tool's dialog reads its own data (register.dialogs)
     } else if (m.which === 'families') {
-      data = { families: await api(`${modelUrl(model)}/families`) };
+      m.data = { families: await api(`${modelUrl(model)}/families`) };
     } else if (m.which === 'types') {
       if (m.category === null) m.category = topLevel(C.catalog)[0]?.id ?? null;
-      data = await api(`${modelUrl(model)}/types${m.category === null ? '' : `?category=${m.category}`}`);
+      m.data = await api(`${modelUrl(model)}/types${m.category === null ? '' : `?category=${m.category}`}`);
     } else if (m.which === 'graphics') {
-      data = await api(`${modelUrl(model)}/${late.ownerPath(m)}/graphics`);
+      m.data = await api(`${modelUrl(model)}/${late.ownerPath(m)}/graphics`);
+      if (m.category === null) m.category = m.data.looks[0]?.category ?? null;
     } else if (m.which === 'crop') {
-      data = {}; // read from the list of views, which this page keeps live
+      m.data = {}; // read from the list of views, which this page keeps live
       late.modelLevels();
     } else if (m.which === 'templates') {
-      data = { templates: await api(`${modelUrl(model)}/view-templates`) };
+      m.data = { templates: await api(`${modelUrl(model)}/view-templates`) };
     } else if (m.which === 'filters') {
-      data = await api(`${modelUrl(model)}/${late.ownerPath(m)}/filters`);
+      m.data = await api(`${modelUrl(model)}/${late.ownerPath(m)}/filters`);
     } else if (m.which === 'overrides') {
-      data = await api(`${modelUrl(model)}/views/${encodeURIComponent(m.view)}/overrides`);
-      graphics = await api(`${modelUrl(model)}/views/${encodeURIComponent(m.view)}/graphics`);
+      m.data = await api(`${modelUrl(model)}/views/${encodeURIComponent(m.view)}/overrides`);
+      m.graphics = await api(`${modelUrl(model)}/views/${encodeURIComponent(m.view)}/graphics`);
     } else if (m.which === 'levels') {
-      data = { levels: await api(`${modelUrl(model)}/levels`) };
+      m.data = { levels: await api(`${modelUrl(model)}/levels`) };
       if (openKey() !== open) return; // the left model's levels: not known as the open one's
-      late.knowLevels(`${open}/${C.paramsEpoch}`, data.levels);
+      late.knowLevels(`${open}/${C.paramsEpoch}`, m.data.levels);
     } else {
-      data = await api(`${modelUrl(model)}/project-parameters`);
+      m.data = await api(`${modelUrl(model)}/project-parameters`);
     }
-    if (m.seq !== seq) return;
-    m.data = data;
-    if (graphics !== undefined) m.graphics = graphics;
-    if (m.which === 'graphics' && m.category === null) m.category = data.looks[0]?.category ?? null;
     m.error = null;
   } catch (error) {
-    if (m.seq === seq) m.error = error.message;
+    m.error = error.message;
   }
   if (C.manage === m && m.seq === seq) renderManage();
 }
