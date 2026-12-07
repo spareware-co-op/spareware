@@ -9,7 +9,7 @@
 )]
 
 use construct_modify::ModifyError;
-use construct_modify::align::{TOLERANCE, aligned, offset};
+use construct_modify::align::{TOLERANCE, aligned, end_onto, offset};
 
 /// Grid steps to the millimetre.
 const MM: i64 = 6400;
@@ -127,6 +127,45 @@ fn an_offset_at_an_angle_is_the_nearest_step_on_each_axis() {
     assert_eq!(offset(diagonal, 1000, [5, 0]), Ok([707, -707]));
     // 3 steps at 45 degrees is 2.12 each way: 2.
     assert_eq!(offset(diagonal, 3, [0, 5]), Ok([-2, 2]));
+}
+
+/// A wall's end aligned on its own goes along the wall's line onto the reference (piece A212).
+#[test]
+fn a_walls_end_goes_along_its_line_onto_the_reference() {
+    // An 8 m wall along x: its end onto a line across it at 9.5 m grows it to 9.5 m; its start onto
+    // one at -1 m moves only the start.
+    let wall = [at(0, 0), at(8000, 0)];
+    let across = |x: i64| [at(x, -500), at(x, 500)];
+    assert_eq!(end_onto(across(9500), wall, 1), Ok(at(9500, 0)));
+    assert_eq!(end_onto(across(-1000), wall, 0), Ok(at(-1000, 0)));
+    // Back short of where it was: the wall shrinks.
+    assert_eq!(end_onto(across(5000), wall, 1), Ok(at(5000, 0)));
+    // A 3:4:5 wall's end onto the line square to it through twice its end: exactly there.
+    let slanted = [at(0, 0), at(3000, 4000)];
+    let square_to = [at(6000, 8000), at(6000 - 4000, 8000 + 3000)];
+    assert_eq!(end_onto(square_to, slanted, 1), Ok(at(6000, 8000)));
+}
+
+/// A wall's end face must be parallel to the reference, and off it; the end is 0 or 1.
+#[test]
+fn a_walls_end_not_square_to_the_reference_is_refused() {
+    let wall = [at(0, 0), at(8000, 0)];
+    assert_eq!(
+        end_onto([at(9000, 0), at(10000, 1000)], wall, 1),
+        Err(ModifyError::NotParallel)
+    );
+    assert_eq!(
+        end_onto([at(8000, -500), at(8000, 500)], wall, 1),
+        Err(ModifyError::AlreadyThere)
+    );
+    assert_eq!(
+        end_onto([at(9000, -500), at(9000, 500)], wall, 2),
+        Err(ModifyError::NoDirection)
+    );
+    assert_eq!(
+        end_onto([at(9000, -500), at(9000, 500)], [at(1, 1), at(1, 1)], 1),
+        Err(ModifyError::NoDirection)
+    );
 }
 
 /// What cannot be offset is refused by name.
