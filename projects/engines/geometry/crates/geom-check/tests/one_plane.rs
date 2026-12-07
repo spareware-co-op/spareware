@@ -21,7 +21,7 @@ mod common;
 use common::{Rows, faces_into, ix, polyhedron};
 use geom_check::{Entity, Fault, FaultKind, Level, check};
 use geom_num::Exactness;
-use geom_run::{Budget, WorkMeter};
+use geom_run::{Budget, BudgetKind, Stop, Stopped, WorkMeter};
 use geom_topo::{BodyKind, RegionKind};
 
 /// The faults of a full check of `rows` as an exact solid, the work it charged and the logical
@@ -66,12 +66,8 @@ fn prism(plan: &[[i64; 2]], top: &[&[u32]], outline: &[u32]) -> Rows {
     polyhedron(&points, &faces)
 }
 
-#[test]
-fn a_strip_of_level_triangles_on_one_line_passes_by_signs() {
-    // Along y = 0 lie the corners A, B, C and D. Above the line, A B E, B C E and C D E; below
-    // it, A H B, B H F, B F C, C F G and C G D. A B E and C G D both hold a side of the line, A B
-    // and C D, apart along it, and their boxes meet along C D: the line parts them though
-    // neither reaches it only at what they share.
+/// The level top cut into triangles along the line y = 0 that the strip test below describes.
+fn strip() -> Rows {
     let plan = [
         [0, 0],
         [2, 0],
@@ -93,10 +89,41 @@ fn a_strip_of_level_triangles_on_one_line_passes_by_signs() {
         &[c, f, g],
         &[c, g, d],
     ];
-    let (faults, work, bytes) = used(&prism(&plan, &top, &[a, h, f, g, d, e]));
+    prism(&plan, &top, &[a, h, f, g, d, e])
+}
+
+#[test]
+fn a_strip_of_level_triangles_on_one_line_passes_by_signs() {
+    // Along y = 0 lie the corners A, B, C and D. Above the line, A B E, B C E and C D E; below
+    // it, A H B, B H F, B F C, C F G and C G D. A B E and C G D both hold a side of the line, A B
+    // and C D, apart along it, and their boxes meet along C D: the line parts them though
+    // neither reaches it only at what they share.
+    let (faults, work, bytes) = used(&strip());
     assert_eq!(faults, vec![]);
     // Cutting the lines of the pairs on the top instead cost 3,708 work and 307,096 bytes.
     assert_eq!((work, bytes), (1_779, 21_784));
+}
+
+#[test]
+fn a_budget_short_of_the_strip_s_work_stops_its_check_wherever_it_runs_out() {
+    // Every unit of work short of the whole check's need, the signs against each side's line and
+    // the corners each face holds of it among the places it runs out, stops the check for its
+    // work; the whole need lets it pass.
+    let body = strip().body(BodyKind::Solid);
+    let run_with = |work: u64| {
+        let mut meter = WorkMeter::new(Budget::new(work, u64::MAX));
+        check(&body, Exactness::Exact, Level::Full, &mut meter)
+            .map(|report| report.passed())
+            .map_err(Stopped::reason)
+    };
+    assert_eq!(run_with(1_779), Ok(true));
+    for short in 0..1_779 {
+        assert_eq!(
+            run_with(short),
+            Err(Stop::OverBudget(BudgetKind::Work)),
+            "{short} of 1,779 work"
+        );
+    }
 }
 
 #[test]

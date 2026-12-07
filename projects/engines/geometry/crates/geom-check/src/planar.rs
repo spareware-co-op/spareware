@@ -1172,10 +1172,10 @@ where
     I: Iterator<Item = Result<Round<C>, Stuck>>,
     J: Iterator<Item = Result<Round<D>, Stuck>>,
 {
+    // A side left undecided is no side: the pair goes to the line cut.
     let side = |found: Result<Option<Sign>, Stuck>| match found {
-        Ok(sign) => Ok(sign),
-        Err(Stuck::Undecided) => Ok(None),
         Err(Stuck::Stopped(stop)) => Err(stop),
+        found => Ok(found.ok().flatten()),
     };
     // Which side each lies on, whatever it holds of the line.
     let any = || (|_| true, |_| true);
@@ -1189,31 +1189,34 @@ where
     {
         return Ok(true);
     }
+    // Each holds a corner on the line here, or it would reach the line only at what they
+    // share; a reach left undecided goes to the line cut.
     let held = |found: Result<Option<[Reach; 2]>, Stuck>| match found {
-        Ok(reach) => Ok(Some(reach)),
-        Err(Stuck::Undecided) => Ok(None),
         Err(Stuck::Stopped(stop)) => Err(stop),
+        found => Ok(found.ok().flatten()),
     };
-    let Some(own) = held(reach(first.0(), line, sink))? else {
+    let own = held(reach(first.0(), line, sink))?;
+    let theirs = held(reach(second.0(), line, sink))?;
+    let (Some([first, last]), Some([start, end])) = (own, theirs) else {
         return Ok(false);
     };
-    let Some(theirs) = held(reach(second.0(), line, sink))? else {
-        return Ok(false);
-    };
-    let shared = |one: Reach, other: Reach| one.1.is_some() && one.1 == other.1;
-    Ok(match (own, theirs) {
-        (None, _) | (_, None) => true,
-        (Some([first, last]), Some([start, end])) => {
-            last.0 < start.0 || end.0 < first.0 || shared(last, start) || shared(end, first)
-        }
-    })
+    Ok(last.0 < start.0 || end.0 < first.0 || last.1 == start.1 || end.1 == first.1)
 }
 
 /// A corner of a face on a line: its coordinates, and its vertex.
-type Reach = ([i64; 3], Option<Ix<Vertex>>);
+type Reach = ([i64; 3], Ix<Vertex>);
+
+/// The grid point `c` is, if it is one.
+fn grid_point(c: &Corner) -> Option<P3> {
+    match c {
+        Corner::Grid(p) => Some(*p),
+        _ => None,
+    }
+}
 
 /// The first and the last along `line` of the corners on it of a face whose sides are `rounds`,
-/// or `None` if it has none on it. A corner on it that is not a grid point is undecided.
+/// or `None` if it has none on it. A corner on it that is not a grid point of a vertex is
+/// undecided.
 ///
 /// Points of one line come along it in the order of their coordinates read as one word, x first:
 /// a coordinate that changes along the line changes the same way all along it, so the first that
@@ -1231,10 +1234,10 @@ fn reach<C: Borrow<Corner>>(
         if known(corner.side(line).ok())? != Sign::Zero {
             continue;
         }
-        let Corner::Grid(p) = corner else {
+        let (Some(p), Some(vertex)) = (grid_point(corner), round.vertex) else {
             return Err(Stuck::Undecided);
         };
-        let here = ([p.x.get(), p.y.get(), p.z.get()], round.vertex);
+        let here = ([p.x.get(), p.y.get(), p.z.get()], vertex);
         found = Some(found.map_or([here, here], |[first, last]| {
             [first.min(here), last.max(here)]
         }));
@@ -1448,18 +1451,13 @@ pub(crate) fn look(
         })(),
         Pair::Apart => Ok(Look::Found(Meet::Apart)),
         _ => (|| -> Result<Look, Stuck> {
-            for round in fin_rounds(a, f).chain(fin_rounds(a, g)) {
-                let Ok(Round {
-                    start: Corner::Grid(from),
-                    end: Corner::Grid(to),
-                    ..
-                }) = round
-                else {
-                    continue;
-                };
-                let Some(line) = stood_on(plane, from, to) else {
-                    continue;
-                };
+            let lines = fin_rounds(a, f)
+                .chain(fin_rounds(a, g))
+                .filter_map(|round| {
+                    let round = round.ok()?;
+                    stood_on(plane, grid_point(&round.start)?, grid_point(&round.end)?)
+                });
+            for line in lines {
                 let first = (|| fin_rounds(a, f), has(a, g));
                 let second = (|| fin_rounds(a, g), has(a, f));
                 if parted(&line, first, second, sink)? {
