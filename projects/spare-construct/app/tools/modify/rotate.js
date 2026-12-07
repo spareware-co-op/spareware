@@ -5,7 +5,7 @@
 import { register } from '../../core/registry.js';
 import { say } from '../../core/state.js';
 import { hint } from '../../core/plan.js';
-import { APPLY, V, check, choose, chosen, copyKey, degreesOf, describe, field, hintOf, leave, mm, modifyRibbon, panel, pointOf, send, serverAngle } from './common.js';
+import { APPLY, check, choose, chosen, copyKey, degreesOf, describe, field, hintOf, leave, mm, modifyRibbon, modifyTab, panel, pointOf, send, serverAngle, V } from './common.js';
 
 describe('rotate', 'turned', 'a turn');
 
@@ -64,7 +64,7 @@ hintOf('rotate', () =>
         : '<b>Rotate:</b> pick the end ray. Esc to stop.',
 );
 
-register.tools({ id: 'rotate', discipline: 'architecture', order: 160, place, commands: ['modify.rotate'] });
+register.tools({ id: 'rotate', discipline: 'architecture', order: 160, place, tab: modifyTab('rotate'), commands: ['modify.rotate'] });
 register.ribbons({ id: 'rotate', order: 1120, ribbon: (config) => modifyRibbon(config, 'rotate') });
 register.palettes({
   id: 'rotate',

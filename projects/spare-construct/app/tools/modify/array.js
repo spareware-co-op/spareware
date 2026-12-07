@@ -6,7 +6,7 @@
 import { register } from '../../core/registry.js';
 import { say } from '../../core/state.js';
 import { hint } from '../../core/plan.js';
-import { APPLY, V, choose, choose_, chosen, copyKey, degreesOf, describe, displacement, field, hintOf, leave, lengthOf, mm, modifyRibbon, panel, pointOf, send, serverAngle } from './common.js';
+import { APPLY, choose, choose_, chosen, copyKey, degreesOf, describe, displacement, field, hintOf, leave, lengthOf, mm, modifyRibbon, modifyTab, panel, pointOf, send, serverAngle, V } from './common.js';
 
 describe('array', 'arrayed', 'an array');
 
@@ -90,7 +90,7 @@ hintOf('array', () =>
         : '<b>Array:</b> pick a base point, or type a distance and an angle.',
 );
 
-register.tools({ id: 'array', discipline: 'architecture', order: 180, place, commands: ['modify.array'] });
+register.tools({ id: 'array', discipline: 'architecture', order: 180, place, tab: modifyTab('array'), commands: ['modify.array'] });
 register.ribbons({ id: 'array', order: 1140, ribbon: (config) => modifyRibbon(config, 'array') });
 register.palettes({
   id: 'array',
