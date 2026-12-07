@@ -405,6 +405,14 @@ pub async fn apply<T: Txn>(
         )
         .await;
     }
+    // `end` is the align's own: every other command refuses it, as it refused any field it does
+    // not take before the align of an end shared these arguments.
+    if args.end.is_some() {
+        return Ok(Err(format!(
+            "{} takes no end: only {ALIGN} moves a wall's end on its own.",
+            edit.cmd
+        )));
+    }
     let request = match request(&edit.cmd, &args) {
         Ok(request) => request,
         Err(refusal) => return Ok(Err(refusal)),
