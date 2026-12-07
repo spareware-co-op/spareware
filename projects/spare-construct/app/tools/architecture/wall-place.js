@@ -15,8 +15,12 @@ import { register } from '../../core/registry.js';
 import { C, inThisPlan } from '../../core/state.js';
 import { ARC, LAYERED, STEPS_PER_MM, arcOf, lineOf } from '../../core/shapes.js';
 import { queueDraw, toModel } from '../../core/plan.js';
-import { isRoom } from './room.js';
 import * as shapes from './wall-shapes.js';
+
+// A room is a record of kind `room` (room.js). It is read here by its kind, not by importing room.js,
+// which would load the room tool ahead of the tools index.js lists before it and change the order
+// they register their buttons and layers in.
+const isRoom = (record) => record?.kind === 'room';
 
 // The two ways, as the Draw panel's: the way's key, its name, and the ribbon's icon for it.
 const PLACEMENTS = [
