@@ -27,6 +27,7 @@ import { C, say } from '../../core/state.js';
 import { hint, snap } from '../../core/plan.js';
 import { LAYERED } from '../../core/shapes.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
+import { refreshSide } from '../../core/parameters.js';
 import { drawOptionsBar } from '../../core/options-bar.js';
 import { LABELS, V, describe, hintOf, lengthOf, modifyRibbon, modifyTab } from './common.js';
 import { idUnder, lineAt, typedLine, typedPoint } from './lines.js';
@@ -47,6 +48,8 @@ const held = () => (TRIMS.includes(S.tool) || SPLITS.includes(S.tool) ? (S.pend?
 const hold = (what) => {
   S.pend = what ? { trim: what } : null;
   $('#hint').innerHTML = hint();
+  // The panel says what is held: drawn again now, not at the next thing that redraws it.
+  refreshSide();
 };
 
 /** The straight wall a press landed on, or the words saying why there is none. */
