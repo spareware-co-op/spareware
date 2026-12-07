@@ -34,13 +34,16 @@ const wtPoints = [
 ];
 const wtTaken = await anna.evaluate((points) => {
   const svg = document.querySelector('#pv-canvas svg');
-  return points.filter(([x, y]) => {
+  // Each place taken, with what is there: its tag, class and the ID of the element it is part of.
+  return points.flatMap(([x, y]) => {
     const point = svg.createSVGPoint();
     point.x = x;
     point.y = y;
     const at = point.matrixTransform(svg.getScreenCTM());
     const hit = document.elementFromPoint(at.x, at.y);
-    return !hit || !svg.contains(hit) || Boolean(hit.closest('g.element, g.datum, g.dim, g.spot-mark'));
+    if (hit && svg.contains(hit) && !hit.closest('g.element, g.datum, g.dim, g.spot-mark')) return [];
+    const what = hit ? `${hit.localName}.${String(hit.className?.baseVal ?? hit.className)}${hit.closest('[data-id]') ? ` in ${hit.closest('[data-id]').dataset.id}` : ''}` : 'nothing';
+    return [[x, y, what]];
   });
 }, wtPoints);
 check(wtTaken.length === 0, `every place Anna picks on the tool deck is empty and in view (${JSON.stringify(wtTaken)})`);
