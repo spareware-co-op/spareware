@@ -444,6 +444,15 @@ mod tests {
         vec![[x, y], [x + side, y], [x + side, y + side], [x, y + side]]
     }
 
+    /// Two segments touch where an end of one lies on the other and nothing else does: the second
+    /// end of the first on the second, and the first end of the second on the first.
+    #[test]
+    fn a_segment_touches_where_one_end_lies_on_the_other() {
+        assert!(touch(([0, 0], [5, 0]), ([5, -5], [5, 5])));
+        assert!(touch(([5, -5], [5, 5]), ([5, 0], [10, 0])));
+        assert!(!touch(([0, 0], [4, 0]), ([5, -5], [5, 5])));
+    }
+
     /// Two outlines meet when they share any point, a corner, a side or an area, or one holds the
     /// other; apart, they do not. An outline drawn either way round is the same outline.
     #[test]
