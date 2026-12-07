@@ -260,6 +260,58 @@ pass("Ben's dialog shows the rectangle as she left it");
 const muNarrow = await muBuiltAsServer(muRectBuilt, 'the wall again, with its narrower rectangles moved across it,');
 await muSettled('interior-vertical', muOther, 'material');
 
+// An answer that comes back after a newer one is not kept: Anna's dialog reads the types again after
+// each change, and the read her 30 mm offset asks for is held until the one her 40 mm offset asks
+// for has come and been drawn. The dialog then holds the 40 mm it was last told, as it would if the
+// reads came in order (core/dialogs.js, loadManage; a page loaded afresh reads the catalog first, so
+// its first read came back last, and the dialog showed a listing from before Anna's change).
+let muRelease = () => {};
+const muGate = new Promise((done) => {
+  muRelease = done;
+});
+let muHeldRead = null;
+let muArmed = true;
+const muHold = async (route) => {
+  if (!muArmed || route.request().method() !== 'GET') return route.fallback();
+  muArmed = false;
+  const response = await route.fetch();
+  muHeldRead = new Promise((done) => {
+    muGate.then(() => route.fulfill({ response }).then(done, done));
+  });
+};
+await anna.route(/\/curtain-types(\?|$)/, muHold);
+const muOffsetHeld = async () =>
+  anna.evaluate(
+    ([type, place, pair]) => {
+      const listed = window.spare.manage?.data?.types?.types?.find((t) => t.id === type);
+      const mullions = listed?.spec?.mullions ?? {};
+      return (mullions[place] ?? mullions[pair] ?? null)?.offset ?? null;
+    },
+    [muType.type, 'interior-vertical', muPair['interior-vertical'] ?? 'interior-vertical'],
+  );
+await anna.locator(muKey('offset', 'interior-vertical')).fill('30 mm');
+await anna.locator(muKey('offset', 'interior-vertical')).press('Enter');
+await until(async () => !muArmed, (held) => held, "Anna's dialog asks for the types after her 30 mm offset, and that read is held");
+await muUntilHeld('interior-vertical', (held) => held?.offset === '30 mm', 'the server holds the 30 mm offset');
+await anna.locator(muKey('offset', 'interior-vertical')).fill('40 mm');
+await anna.locator(muKey('offset', 'interior-vertical')).press('Enter');
+await muUntilHeld('interior-vertical', (held) => held?.offset === '40 mm', 'the server holds the 40 mm offset');
+await until(muOffsetHeld, (offset) => offset === '40 mm', "Anna's dialog has the 40 mm offset from its newer read");
+muRelease();
+await muHeldRead;
+await anna.unroute(/\/curtain-types(\?|$)/, muHold);
+await anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+const muAfterOld = await muOffsetHeld();
+check(
+  muAfterOld === '40 mm',
+  `the read held since her 30 mm offset, let through after the newer one, leaves Anna's dialog at 40 mm (${muAfterOld})`,
+);
+// Back to the 20 mm the steps after this one start from.
+await anna.locator(muKey('offset', 'interior-vertical')).fill('20 mm');
+await anna.locator(muKey('offset', 'interior-vertical')).press('Enter');
+await muUntilHeld('interior-vertical', (held) => held?.offset === '20 mm', 'the server holds the 20 mm offset again');
+await muSettled('interior-vertical', '20 mm', 'offset');
+
 // Each border is its own. A rectangle at the start alone, where nothing stood: the server's default
 // mullion for that place, and none at the end.
 const muEndDefault = muDefault('border-start');
