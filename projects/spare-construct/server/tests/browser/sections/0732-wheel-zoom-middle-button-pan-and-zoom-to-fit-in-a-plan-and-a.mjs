@@ -636,7 +636,7 @@ check(nvSameBox(await nvBox(anna), nvFit), 'and ZP still goes back past the turn
 // ZR is heard before every tool: while the floor tool sketches, a box dragged for ZR is zoomed to and
 // places no corner (the floor tool hears presses on the document, before the plan does).
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 await anna.waitForSelector('#pv-side [data-floor-sketch="empty"]');
 await nvType('zr');
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
@@ -703,7 +703,7 @@ check(
 // A wall started, the plan panned with the middle button mid-draw, and the wall finished: the drag
 // moves the view and not the wall, and the wall runs between the two points of the model clicked.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForFunction(() => S.tool === 'wall');
 const nvWallsBefore = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const nvWallFrom = await nvOnPlan(anna, 2500, 2500);
@@ -722,7 +722,9 @@ check(
 await nvFrame(anna);
 const nvWallTo = await nvOnPlan(anna, 5500, 2500);
 await anna.mouse.click(nvWallTo.x, nvWallTo.y);
-// What the wall tool holds once the click is heard: the wall is sent, or why not.
+// What the wall tool holds once the click is heard: the wall is sent, or why not. With Chain ticked
+// (the options bar's default) the wall's end is held as the next wall's start; without, nothing is.
+const nvDone = (held) => !held.pend || (Math.abs(held.pend[0] - 5500) <= 5 && Math.abs(held.pend[1] - 2500) <= 5);
 let nvEnded = null;
 for (let tries = 0; tries < 40; tries += 1) {
   nvEnded = await anna.evaluate(([x, y]) => {
@@ -736,10 +738,10 @@ for (let tries = 0; tries < 40; tries += 1) {
       under: under ? `${under.localName}#${under.id}.${String(under.className?.baseVal ?? under.className)}` : null,
     };
   }, [nvWallTo.x, nvWallTo.y]);
-  if (!nvEnded.pend && nvEnded.pending === 0) break;
+  if (nvDone(nvEnded) && nvEnded.pending === 0) break;
   await anna.waitForTimeout(250);
 }
-check(!nvEnded.pend && nvEnded.problem === '', `the click after the pan ends the wall, and the server takes it (${JSON.stringify(nvEnded)})`);
+check(nvDone(nvEnded) && nvEnded.problem === '', `the click after the pan ends the wall, and the server takes it (${JSON.stringify(nvEnded)})`);
 const nvWallId = await until(
   () => anna.evaluate((before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && window.spare.elements.get(id).el.kind === 'wall') ?? null, nvWallsBefore),
   (id) => id !== null,

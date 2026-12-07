@@ -96,7 +96,7 @@ const [stX, stY] = await anna.evaluate(() => {
 const stCorners = [[stX - 3000, stY - 3000], [stX + 3000, stY - 3000], [stX + 3000, stY + 3000], [stX - 3000, stY + 3000]];
 
 await anna.locator('#ribbon [role="tab"]', { hasText: /^Site$/ }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:site"]');
+await anna.click('#ribbon [data-rb-body="topo"] [data-act="dtool"][data-a="architecture:site"]');
 await anna.waitForSelector(stField('site-tool-elevation'));
 await stType('site-tool-name', 'Ground');
 await stType('site-tool-major', '2');
