@@ -160,9 +160,10 @@ const opClicks = async (page, corners) => {
 };
 // The snap marked at each corner clicked, said if an outline is not made.
 const opMarks = [];
-const opSay = async (what) => {
-  const toast = await anna.evaluate(() => document.getElementById('toast-m')?.textContent ?? '');
-  return `${what}: the snaps marked at the corners were ${opMarks.join('; ')}; Anna's page last said "${toast}"`;
+const opSay = async (what, page = anna, who = 'Anna') => {
+  const toast = await page.evaluate(() => document.getElementById('toast-m')?.textContent ?? '');
+  const tool = await page.evaluate(() => `${S.tool}, pixel ${(1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a)).toFixed(2)} mm`);
+  return `${what}: the snaps marked at the corners were ${opMarks.join('; ')}; ${who}'s page (tool ${tool}) last said "${toast}"`;
 };
 const opFloorEdge = [[500, -2200], [5500, -2200], [5500, -400], [500, -400]];
 await opClicks(anna, [...opFloorEdge, opFloorEdge[0]]);
@@ -211,9 +212,10 @@ check(
 await ben.locator('#pv-side input[data-key="shaft-tool-offset"]').fill('-500 mm');
 await ben.locator('#pv-side input[data-key="shaft-tool-offset"]').press('Enter');
 const opNearShaft = await opZoomIn(ben, [3900, -1500]);
+opMarks.length = 0;
 await opClicks(ben, [[3500, -1900], [4300, -1100]]);
 const opShaftOf = () => [...window.spare.elements.values()].find((p) => p.el.kind === 'shaft')?.el.id;
-await anna.waitForFunction(opShaftOf);
+await anna.waitForFunction(opShaftOf).catch(async () => check(false, await opSay('no shaft was made', ben, 'Ben')));
 const opShaft = await anna.evaluate(opShaftOf);
 await ben.keyboard.press('Escape');
 await opZoomOut(ben, opNearShaft);
