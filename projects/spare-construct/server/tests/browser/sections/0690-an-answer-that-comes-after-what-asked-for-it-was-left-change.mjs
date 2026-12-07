@@ -711,6 +711,16 @@ try {
   try {
     await anna.evaluate((p) => window.spare.edit('element.move', { element: 'LA-W', placement: { ...p, y: p.y + 100 } }), laPlaced);
     await until(async () => laRecord.asked(), (n) => n >= 1, "Anna's move is turned back, and her page asks for the wall's last record");
+    // What Ben's page asks the server for, in order, from his move on.
+    await ben.evaluate(() => {
+      const asks = (window.laAsks = []);
+      const was = window.fetch;
+      window.laFetchWas = was;
+      window.fetch = (...args) => {
+        asks.push(String(args[0]?.url ?? args[0]));
+        return was(...args);
+      };
+    });
     await ben.evaluate((p) => window.spare.edit('element.move', { element: 'LA-W', placement: { ...p, y: p.y + 500 } }), laPlaced);
     await ben.waitForFunction(() => window.spare.pending.length === 0);
     check(
@@ -718,6 +728,17 @@ try {
       "the server has taken Ben's move, and his page, its filling of the wall still held, holds nothing of it yet",
     );
     await laBenFill.whenAsked(2, "Ben's page applies his move, and the load of the record it made asks for the wall's filling");
+    // His move has every wall that reads records filled again; those asks wait for the load of the
+    // record the move made, so it is not queued behind them (it once waited past 15 s on a shared
+    // runner: core/shapes.js, fillAgain's `first`).
+    const laBenAsked = await ben.evaluate(() => {
+      window.fetch = window.laFetchWas;
+      return window.laAsks.map((url) => url.match(/\/filled\/([^/?]+)/)?.[1]).filter(Boolean);
+    });
+    check(
+      laBenAsked.length >= 1 && laBenAsked.every((id) => id === 'LA-W'),
+      `Ben's page asks for no other element's filling before the moved wall's (${JSON.stringify(laBenAsked.slice(0, 5))}, ${laBenAsked.length} in all)`,
+    );
     laBenFill.letThrough(2);
     // Ben's page holds the record his move made: a record of the wall that is not the one it was drawn as.
     await ben.waitForFunction(
