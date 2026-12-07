@@ -39,8 +39,10 @@ function place(at, event) {
   }
   const chain = chainOn() ? chainOf(picked.id) : null;
   const elements = chain ? [picked.id, ...chain.filter((id) => id !== picked.id)] : [picked.id];
-  const args = { elements, line: typedLine(picked.points), distance: V.offsetDistance, toward: typedPoint(at) };
-  if (chain) args.chain = true;
+  // A chain is offset from each wall's own line: the server is given none.
+  const args = chain
+    ? { elements, chain: true, distance: V.offsetDistance, toward: typedPoint(at) }
+    : { elements, line: typedLine(picked.points), distance: V.offsetDistance, toward: typedPoint(at) };
   manage('modify.offset', V.offsetCopy ? { ...args, copy: copyKey() } : args, WHERE);
   $('#hint').innerHTML = hint();
 }
