@@ -271,3 +271,139 @@ fn a_loop_with_a_tail_is_not_one_chain() {
     let got = offset_chain(&model, &SENSE, &i("W-a"), &walls, MM, at(600, 300), None);
     assert!(matches!(got, Err(ModifyError::Refused { why, .. }) if why.contains("not one chain")));
 }
+
+/// A door hosted by where it was placed, as older doors were, cannot be kept on a wall the chain
+/// moves: refused by name, moved or copied, as a move refuses it; nothing is left off its wall.
+#[test]
+fn a_door_hosted_by_its_position_is_refused() {
+    let mut model = the_l();
+    model.insert(i("D-9"), old_door("D-9", "W-1"));
+    let walls = [i("W-1"), i("W-2")];
+    for copy in [None, Some("K")] {
+        let got = offset_chain(
+            &model,
+            &SENSE,
+            &i("W-1"),
+            &walls,
+            1000 * MM,
+            at(4000, 3000),
+            copy,
+        );
+        assert_eq!(
+            got,
+            Err(ModifyError::ByPosition {
+                element: "D-9".to_owned()
+            }),
+            "{copy:?}"
+        );
+    }
+}
+
+/// A wall named twice is the one wall: the same as naming it once, not a closed chain of two.
+#[test]
+fn a_wall_named_twice_is_the_one_wall() {
+    let model = the_l();
+    let once = offset_chain(
+        &model,
+        &SENSE,
+        &i("W-1"),
+        &[i("W-1")],
+        1000 * MM,
+        at(4000, 3000),
+        None,
+    )
+    .unwrap();
+    let twice = offset_chain(
+        &model,
+        &SENSE,
+        &i("W-1"),
+        &[i("W-1"), i("W-1")],
+        1000 * MM,
+        at(4000, 3000),
+        None,
+    )
+    .unwrap();
+    assert_eq!(twice, once);
+    assert_eq!(ends(&twice.changed[0]), [at(0, 1000), at(8000, 1000)]);
+}
+
+/// A U 500 mm across offset 1000 mm inside: its middle wall would come back the other way along
+/// its line, and its two sides pass each other. Refused by name; 200 mm inside is a U still.
+#[test]
+fn an_offset_that_turns_a_wall_over_is_refused() {
+    let model = document(vec![
+        wall("W-1", [0, 2000], [0, 0]),
+        wall("W-2", [0, 0], [500, 0]),
+        wall("W-3", [500, 0], [500, 2000]),
+    ]);
+    let walls = [i("W-1"), i("W-2"), i("W-3")];
+    let far = offset_chain(
+        &model,
+        &SENSE,
+        &i("W-2"),
+        &walls,
+        1000 * MM,
+        at(250, 1000),
+        None,
+    );
+    assert!(
+        matches!(&far, Err(ModifyError::Refused { element, why }) if element == "W-2" && why.contains("turns this wall over")),
+        "{far:?}"
+    );
+    let near = offset_chain(
+        &model,
+        &SENSE,
+        &i("W-2"),
+        &walls,
+        200 * MM,
+        at(250, 1000),
+        None,
+    )
+    .unwrap();
+    let got: Vec<[[i64; 2]; 2]> = near.changed.iter().map(ends).collect();
+    assert_eq!(
+        got,
+        [
+            [at(200, 2000), at(200, 200)],
+            [at(200, 200), at(300, 200)],
+            [at(300, 200), at(300, 2000)],
+        ]
+    );
+}
+
+/// A door 500 mm from the corner on W-2, whose start moves 1000 mm along it: it would be left off
+/// the wall's end, so the offset is refused by name, moved or copied; at 1500 mm it is kept, at
+/// 500 mm from the new corner.
+#[test]
+fn a_door_the_offset_would_leave_off_its_wall_is_refused() {
+    let mut model = the_l();
+    model.insert(i("D-2"), door("D-2", "W-2", 500));
+    let walls = [i("W-1"), i("W-2")];
+    for copy in [None, Some("K")] {
+        let got = offset_chain(
+            &model,
+            &SENSE,
+            &i("W-1"),
+            &walls,
+            1000 * MM,
+            at(4000, 3000),
+            copy,
+        );
+        assert!(
+            matches!(&got, Err(ModifyError::Refused { element, why }) if element.starts_with("D-2") && why.contains("off its wall's end")),
+            "{copy:?}: {got:?}"
+        );
+    }
+    model.insert(i("D-2"), door("D-2", "W-2", 1500));
+    let kept = offset_chain(
+        &model,
+        &SENSE,
+        &i("W-1"),
+        &walls,
+        1000 * MM,
+        at(4000, 3000),
+        None,
+    )
+    .unwrap();
+    assert_eq!(on(&kept.changed[0]), (i("W-2"), 500 * MM));
+}

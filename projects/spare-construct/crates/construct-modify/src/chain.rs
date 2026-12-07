@@ -15,8 +15,12 @@
 //!
 //! Every move is [`crate::align::offset`]'s, the nearest whole step on each axis; each corner is
 //! where the two moved lines meet, the nearest whole step to it, so a corner is within a step of
-//! the exact one. Refused by name: a record that is not a straight wall, walls that are not one
-//! chain, a side point on the picked wall's line, and what [`crate::align::offset`] and
+//! the exact one. A wall named twice is the one wall. Refused by name: a record that is not a
+//! straight wall (a curved wall is not offset as a concentric arc yet), walls that are not one
+//! chain (no point where more than two meet: the chain stops at a T), a side point on the picked
+//! wall's line, an offset that turns a wall over (its new ends running the other way), something
+//! hosted by its position rather than by an offset along its wall, something hosted that the
+//! offset would leave off its wall's end, and what [`crate::align::offset`] and
 //! [`crate::select::plan`] refuse.
 
 #![allow(
@@ -264,8 +268,9 @@ fn along_shift(was: [Steps; 2], now_start: Steps, moved: Steps) -> Result<i64, M
     i64::try_from(nearest_over_root(&dot, &length)).map_err(|_| ModifyError::TooLarge)
 }
 
-/// `record`, hosted on a face of `host` at an offset along it, with that offset less `shift`.
-fn shifted_along(record: &Element, shift: i64) -> Result<Element, ModifyError> {
+/// `record`, hosted on a face of a wall at an offset along it, with that offset less `shift`:
+/// refused when that would put it off the wall, before its start or past its end at `ends`.
+fn shifted_along(record: &Element, shift: i64, ends: [Steps; 2]) -> Result<Element, ModifyError> {
     let Ok(Some(Hosting::OnFace { along, .. })) = hosting::read(record) else {
         return Ok(record.clone());
     };
@@ -273,12 +278,65 @@ fn shifted_along(record: &Element, shift: i64) -> Result<Element, ModifyError> {
         .steps()
         .checked_sub(shift)
         .ok_or(ModifyError::TooLarge)?;
+    let [start, end] = ends;
+    let length = square(&minus(&big(start), &big(end)));
+    if along < 0 || BigInt::from(along).pow(2) > length {
+        return Err(ModifyError::Refused {
+            element: record.name.clone(),
+            why: "the offset would leave it off its wall's end: offset the chain by less, or \
+                  move it along its wall first"
+                .to_owned(),
+        });
+    }
     let mut out = record.clone();
     out.props.insert(
         ALONG_KEY.to_owned(),
         Value::Length(Length::from_steps(along)).stored(),
     );
     Ok(out)
+}
+
+/// Refused when the chain's offset turns a wall over: its new ends run the other way along its
+/// line, or meet (an offset past where the walls beside it cross).
+fn not_turned(
+    links: &[Link],
+    ends: &[([Steps; 2], Steps)],
+    document: &BTreeMap<Id, Element>,
+) -> Result<(), ModifyError> {
+    for (link, (now, _)) in links.iter().zip(ends) {
+        let [s, e] = link.ends;
+        let [ns, ne] = *now;
+        let [dx, dy] = minus(&big(s), &big(e));
+        let [nx, ny] = minus(&big(ns), &big(ne));
+        if (dx * nx + dy * ny).is_positive() {
+            continue;
+        }
+        let name = document
+            .get(&link.id)
+            .map_or_else(|| link.id.to_string(), |record| record.name.clone());
+        return Err(ModifyError::Refused {
+            element: name,
+            why: "offsetting the chain that far turns this wall over, past where the walls beside \
+                  it meet: offset it by less"
+                .to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// What is hosted on `wall` by its position, not by an offset along it, refused by name as a move
+/// refuses it ([`crate::plan`]): the chain cannot keep it on its wall.
+fn none_by_position(document: &BTreeMap<Id, Element>, wall: &Id) -> Result<(), ModifyError> {
+    for record in document.values() {
+        if let Ok(Some(hosting @ Hosting::ByPosition { .. })) = hosting::read(record)
+            && hosting.host() == wall
+        {
+            return Err(ModifyError::ByPosition {
+                element: record.name.clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// The host a record is on a face of, if any.
@@ -304,11 +362,19 @@ pub fn offset_chain(
     toward: Steps,
     copy: Option<&str>,
 ) -> Result<Plan, ModifyError> {
-    if walls.is_empty() {
+    // A wall named twice is the one wall.
+    let mut named: Vec<Id> = Vec::with_capacity(walls.len());
+    for id in walls {
+        if !named.contains(id) {
+            named.push(id.clone());
+        }
+    }
+    if named.is_empty() {
         return Err(ModifyError::Nothing);
     }
-    let (links, closed) = ordered(document, walls)?;
+    let (links, closed) = ordered(document, &named)?;
     let ends = new_ends(&links, closed, picked, distance, toward)?;
+    not_turned(&links, &ends, document)?;
     let mut out = Plan::default();
     for (k, (link, (now, moved))) in links.iter().zip(&ends).enumerate() {
         let record = document
@@ -318,11 +384,12 @@ pub fn offset_chain(
         let shift = along_shift(link.ends, now_start, *moved)?;
         match copy {
             None => {
+                none_by_position(document, &link.id)?;
                 out.changed.push(with_ends(record, *now)?);
                 if shift != 0 {
                     for on in document.values() {
                         if host_of(on).as_ref() == Some(&link.id) {
-                            out.changed.push(shifted_along(on, shift)?);
+                            out.changed.push(shifted_along(on, shift, *now)?);
                         }
                     }
                 }
@@ -345,7 +412,7 @@ pub fn offset_chain(
                     if record.id == copy_id {
                         out.made.push(with_ends(&record, *now)?);
                     } else if host_of(&record).as_ref() == Some(&copy_id) {
-                        out.made.push(shifted_along(&record, shift)?);
+                        out.made.push(shifted_along(&record, shift, *now)?);
                     } else {
                         out.made.push(record);
                     }
