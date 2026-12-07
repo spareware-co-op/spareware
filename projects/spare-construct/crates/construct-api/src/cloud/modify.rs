@@ -11,16 +11,22 @@
 //! | `modify.rotate` | `elements`, `about`, `angle`, or `from` and `to`; `copy` | Each turned about `about`; with `copy`, a turned copy of each instead |
 //! | `modify.mirror` | `elements`, `line`; `copy` | Each mirrored about `line`; with `copy`, a mirrored copy of each instead |
 //! | `modify.array` | `elements`, `copy`, `count`, and `spacing` or `span` (linear), or `about` with `angle` or `sweep` (radial) | `count - 1` copies of each, every one a plain element |
+//! | `modify.align` | `elements`, `reference`, `line` | Each moved square to `reference` by what takes `line` onto it |
+//! | `modify.offset` | `elements`, `line`, `distance`, `toward`; `copy` | Each moved square to `line` by `distance`, to the side `toward` is on; with `copy`, a copy of each there instead |
 //!
 //! `elements` is a list of element IDs. A point (`by`, `about`, `spacing`, `span`, `from`, `to`)
 //! is `[x, y]` as typed lengths (`["1200 mm", "0"]`); `line` is two points; `angle` and `sweep`
 //! are typed angles, any angle (`90°`, `37.5°`); `from` and `to` are two directions, the turn
 //! taking the first to the second; `count` is how many in all, the originals counted (a `sweep` of
-//! a full turn spreads them evenly round); `copy` is a key the copies' IDs are made from
+//! a full turn spreads them evenly round); `reference` is a line, and `line` the line of what moves
+//! that is to lie on it (parallel to it within the model's tolerance, 0.01 mm, over its length: a
+//! wall's face, its centre line or a grid line, as the page picks it); `distance` is a typed length
+//! above zero and `toward` a point on the side to offset to; `copy` is a key the copies' IDs are made from
 //! (`<copy>.<n>`; an array's `<copy>.<k>.<n>`), fresh for each command, as a new element's ID is.
 //!
 //! Every point written is the nearest grid step to where the motion takes it, rounded once
-//! (construct-modify's `exact`): exact for a move, a quarter turn, a 3:4:5 turn or a mirror that
+//! (construct-modify's `exact`; an align's or an offset's move is itself the nearest whole step to
+//! its exact value, construct-modify's `align`): exact for a move, a quarter turn, a 3:4:5 turn or a mirror that
 //! lands it, within half a step and 2^-94 of a step of the exact turn for any other angle.
 //!
 //! Refused, as the result and in words, writing nothing: what construct-modify refuses (an
@@ -43,7 +49,8 @@
 //!
 //! Geometry only through the kernel's interface as it stands: nothing here builds a shape; the
 //! fit is the builder's rules asked without the engine. Nothing reads a clock or a random number:
-//! the claim's time is the orderer's. Not here yet (the second half): the page's tools.
+//! the claim's time is the orderer's. Not here yet: the page's Align and Offset tools (their own
+//! piece), and a lock that keeps two aligned lines together when one moves later.
 
 use crate::cloud::curtains;
 use crate::cloud::elements::write_record;
@@ -53,8 +60,8 @@ use crate::cloud::tool::Tool;
 use construct_model::element::Element;
 use construct_model::keys::Place as ModelPlace;
 use construct_model::rows::Model;
-use construct_modify::array;
 use construct_modify::{Copies, Hand, Motion, Plan, Request, Sense, Steps, Turn, hands_of, plan};
+use construct_modify::{align, array};
 use construct_params::{Angle, Definition, Holder, Kind, Units, Value};
 use construct_regen::families::{self as placed, FamilySource, Instance};
 use construct_regen::hosting::{self as seated, Hosting};
@@ -77,8 +84,12 @@ pub const ROTATE: &str = "modify.rotate";
 pub const MIRROR: &str = "modify.mirror";
 /// Copies a selection in a row or round a point.
 pub const ARRAY: &str = "modify.array";
+/// Moves a selection so a line of it lies on a reference line.
+pub const ALIGN: &str = "modify.align";
+/// Moves a selection, or a copy of it, square to a line by a distance.
+pub const OFFSET: &str = "modify.offset";
 /// Every command here.
-pub const COMMANDS: [&str; 5] = [MOVE, COPY, ROTATE, MIRROR, ARRAY];
+pub const COMMANDS: [&str; 7] = [MOVE, COPY, ROTATE, MIRROR, ARRAY, ALIGN, OFFSET];
 
 /// Whether a command is one of these.
 #[must_use]
@@ -122,6 +133,9 @@ struct Args {
     spacing: Option<[String; 2]>,
     span: Option<[String; 2]>,
     sweep: Option<String>,
+    reference: Option<[[String; 2]; 2]>,
+    distance: Option<String>,
+    toward: Option<[String; 2]>,
 }
 
 /// The part of a person's row a claim needs.
@@ -208,6 +222,27 @@ fn array_motions(args: &Args) -> Result<Vec<Motion>, String> {
     }
 }
 
+/// A typed line: two points.
+fn line_of(sent: Option<&[[String; 2]; 2]>, what: &str) -> Result<[Steps; 2], String> {
+    let [a, b] = sent.ok_or_else(|| format!("This command needs {what}."))?;
+    Ok([point(Some(a), what)?, point(Some(b), what)?])
+}
+
+/// The move an offset asks for: square to `line` by `distance`, to the side `toward` is on.
+fn offset_by(args: &Args) -> Result<Steps, String> {
+    let typed = args
+        .distance
+        .as_ref()
+        .ok_or_else(|| "This command needs a distance.".to_owned())?;
+    let distance = hosting::length("The distance", typed)?.steps();
+    align::offset(
+        line_of(args.line.as_ref(), "the line to offset")?,
+        distance,
+        point(args.toward.as_ref(), "a point on the side to offset to")?,
+    )
+    .map_err(why)
+}
+
 /// What a command asks for.
 fn request(cmd: &str, args: &Args) -> Result<Request, String> {
     let copies = |motions: Vec<Motion>| -> Result<Request, String> {
@@ -249,6 +284,18 @@ fn request(cmd: &str, args: &Args) -> Result<Request, String> {
             one(mirror)
         }
         ARRAY => copies(array_motions(args)?),
+        ALIGN => {
+            if args.copy.is_some() {
+                return Err(format!("{ALIGN} moves: it makes no copy."));
+            }
+            let by = align::aligned(
+                line_of(args.reference.as_ref(), "a reference line")?,
+                line_of(args.line.as_ref(), "the line to align")?,
+            )
+            .map_err(why)?;
+            Ok(Request::Move(Motion::by(by)))
+        }
+        OFFSET => one(Motion::by(offset_by(args)?)),
         other => Err(format!("Unknown command {other}.")),
     }
 }

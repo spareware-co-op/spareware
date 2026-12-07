@@ -157,12 +157,14 @@ fn steps(w: &Yaml) -> Vec<(String, Yaml)> {
     out
 }
 
-/// Every `uses:` of a workflow, as action and pinned revision.
+/// Every `uses:` of a workflow, as action and pinned revision. An action without one, such as a
+/// local action (`./...`, from a repository a step checked out: kernel.yml's goldens jobs use
+/// solidcore's), stands with an empty revision, which is no full commit.
 fn action_pins(w: &Yaml) -> BTreeMap<String, Vec<String>> {
     let mut pins: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (_, step) in steps(w) {
         if let Some(uses) = step["uses"].as_str() {
-            let (action, rev) = uses.split_once('@').expect("an action without a pin");
+            let (action, rev) = uses.split_once('@').unwrap_or((uses, ""));
             pins.entry(action.to_owned())
                 .or_default()
                 .push(rev.to_owned());

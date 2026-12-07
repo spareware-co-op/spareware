@@ -30,6 +30,10 @@
 //
 // The selection keeps what is chosen whatever the plan shows (an element on another level stays
 // chosen), until it is deleted: an element deleted, by anyone, leaves it.
+//
+// The 3D view chooses into the same selection (core/view3d/pick.js): it hands what it finds to
+// `changeBy`, offers what Tab offers with `offersOf`, and names what is under its pointer with
+// `wordsOf` and `nameInStatus`, so a click there and a click in the plan are the same choice.
 
 import { C, api, modelUrl, openKey, say } from './state.js';
 import { entries, firstAnswer, register } from './registry.js';
@@ -210,15 +214,16 @@ const capital = (words) => words.charAt(0).toUpperCase() + words.slice(1);
 /**
  * What one thing is called: an element's category and type as the server reads them (its
  * parameters, as the palette reads them), else its kind and its name. Asked once for each version of
- * the element's record.
+ * the element's record and of the types and parameters. `kind` is given for an element the page does
+ * not hold (one the 3D view shows on another level), which the server is asked about too.
  */
-async function wordsFor(id) {
+async function wordsFor(id, kind = null) {
   const piece = C.elements.get(id);
-  const version = `${openKey()}/${piece?.hash ?? ''}`;
+  const version = `${openKey()}/${piece?.hash ?? ''}/${C.paramsEpoch}`;
   const known = NAMES.get(id);
   if (known?.version === version) return known.words;
   let words = '';
-  if (piece && C.model) {
+  if ((piece || kind) && C.model) {
     try {
       const view = await api(`${modelUrl(C.model.id)}/parameters/${encodeURIComponent(id)}`);
       words = [view.category?.name, view.type?.name].filter(Boolean).join(' : ');
@@ -226,22 +231,30 @@ async function wordsFor(id) {
       // Named by its kind and name, below.
     }
   }
-  if (!words) words = [capital(kindNamed(id)), recordOf(id)?.name].filter(Boolean).join(' : ');
+  if (!words) words = [capital(kind ?? kindNamed(id)), recordOf(id)?.name].filter(Boolean).join(' : ');
   NAMES.set(id, { version, words });
   return words;
 }
 
-/** Names what is lit, `ids` (one thing, or a chain led by the first), if it is still lit when the words come. */
+/** The words for what is lit, `ids`: one thing, or a chain led by the first (of `kind`, when the page does not hold it). */
+async function wordsOf(ids, kind = null) {
+  const first = await wordsFor(ids[0], kind);
+  return ids.length > 1 ? `${first}, and the chain it is joined in: ${ids.length} in all` : first;
+}
+
+/** Names what is lit, `ids`, if it is still lit when the words come. */
 async function nameLit(ids) {
-  const first = await wordsFor(ids[0]);
-  const words = ids.length > 1 ? `${first}, and the chain it is joined in: ${ids.length} in all` : first;
+  const words = await wordsOf(ids);
   if (same(ids, lit)) nameInStatus(words);
 }
 
-/** The status bar's prompt and a tooltip over the plan say `words`; null puts the prompt back, unless something else has written there since. */
-function nameInStatus(words) {
+/**
+ * The status bar's prompt and a tooltip over `surface` (the plan, or the 3D view) say `words`; null
+ * puts the prompt back, unless something else has written there since.
+ */
+function nameInStatus(words, surface = $('#pv-canvas')) {
   const prompt = $('#hint');
-  const canvas = $('#pv-canvas');
+  const canvas = surface;
   if (words === null) {
     if (naming && prompt?.textContent === naming.words) prompt.innerHTML = naming.prompt;
     naming = null;
@@ -398,13 +411,19 @@ function chainOf(id) {
   return Array.isArray(chain) && new Set(chain).size > 1 ? [...new Set(chain)] : null;
 }
 
-/** What Tab offers under a point, in turn: each thing under it, and after each the chain it is joined in. */
-function offers(x, y) {
+/** What Tab offers under a point of the plan, in turn: each thing under it, and after each the chain it is joined in. */
+const offers = (x, y) => offersOf(under(x, y));
+
+/**
+ * What Tab offers for `found` (`{ id, kind }` of each thing under the pointer, the nearest first), in
+ * turn: each thing, and after each the chain it is joined in: `{ kinds, primary }` each.
+ */
+function offersOf(found) {
   const list = [];
   const offer = (kinds, primary) => {
     if (!list.some((one) => same([...one.kinds.keys()], [...kinds.keys()]))) list.push({ kinds, primary });
   };
-  for (const { id, kind } of under(x, y)) {
+  for (const { id, kind } of found) {
     offer(new Map([[id, kind]]), id);
     const chain = chainOf(id);
     if (chain) offer(new Map(chain.map((other) => [other, other === id ? kind : kindNamed(other)])), id);
@@ -590,7 +609,7 @@ ACT.stackselectprevious = choosePrevious;
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'ArrowLeft' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
-  if (S.screen !== 'plan' || event.target.closest?.('input,textarea,select')) return;
+  if (!['plan', '3d'].includes(S.screen) || event.target.closest?.('input,textarea,select')) return;
   event.preventDefault();
   choosePrevious();
 });
@@ -650,10 +669,15 @@ CHG.stackselectionfilter = (input) => {
   quietly(() => choose(now.filter((id) => !out.includes(id)), S.sel));
 };
 
-/** Deletes everything chosen in one step; one thing is deleted as its own tool deletes it. */
+/**
+ * Deletes everything chosen in one step. One thing the page holds or the plan draws is deleted as its
+ * own tool deletes it; one it does not (an element of another level, chosen in the 3D view) is sent as
+ * a selection of one, which the server deletes by its own kind's command.
+ */
 function deleteChosen() {
   const ids = selected();
-  if (ids.length < 2) {
+  if (!ids.length) return;
+  if (ids.length === 1 && (recordOf(ids[0]) || drawnMarks().has(ids[0]))) {
     ACT.stackdelete();
     return;
   }
@@ -708,4 +732,7 @@ register.ribbons({ id: 'selection', order: 1090, ribbon });
 register.logs({ id: 'selection', entry: forgetDeleted });
 register.models({ id: 'selection', forget: forgetModel });
 
-export { deleteChosen, followSelect, many, markChosen, selected };
+export {
+  DRAG_PX, REST_MS, changeBy, deleteChosen, followSelect, kindNamed, many, markChosen, nameInStatus, offersOf, selected,
+  wordsOf,
+};

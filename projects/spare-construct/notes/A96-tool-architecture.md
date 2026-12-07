@@ -55,6 +55,8 @@ The core is what every tool needs and no tool owns:
 | `parameters.js`, `problems.js`, `dialogs.js` | The side panel host's own rows, problems and what a palette or dialog sends, the dialog frame and the Types and Project parameters dialogs |
 | `plan.js` | The drawing surface: the plan viewport, its redraw, picking and dragging, claims held, the properties palette, the hint line |
 | `viewport3d.js` | The 3D viewport, loaded only when the view opens |
+| `nav2d.js` | Moving around every 2D view (plan job 11.1b): the wheel, a touchpad, a pinch, the middle button, the zoom buttons and the zoom shortcuts; each view tab's own place and way back, drawn once a frame |
+| `shortcuts.js` | Keyboard shortcuts: letters typed at the page, matched against the `shortcuts` registry and run, with no Enter |
 
 ### The contract a tool module meets
 
@@ -89,6 +91,8 @@ register.layers({ id: 'floor-sketch', order: 50, over: () => floorSketch() });
 | `logs` | `entry(entry)` | each entry of the log for the open model |
 | `dialogs` | `html(m)` by the dialog's name | the Manage tab's dialog frame |
 | `holds` | `where` (the names its panel's commands are sent with), `reread()` | held values, below |
+| `views2d` | `shows()`, `host()`, `svg()`, `fit()`, `box()` | navigation (`nav2d.js`): which 2D view is on screen, the element its events are heard on, its drawing, the box zoom to fit shows and the viewBox its place draws; the plan pane registers in `plan.js` |
+| `shortcuts` | `label`, `keys` (its letters, one to three each), `run()`, `when()` | `shortcuts.js`: a command run when its letters are typed, while `when()` says it can run |
 | `accountParts` | `html()` | Your account, under who is signed in: every answer |
 
 A hook that has nothing to say returns `undefined`; for a question one tool answers, the core takes the first answer that is not `undefined`. Every registration names its `order`, unique in its kind: the place the core asked it in before the cut (the if-chain's position, by tens), so the order the files load in never decides anything. A new tool picks the number that puts it where it belongs.

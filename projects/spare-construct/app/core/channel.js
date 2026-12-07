@@ -5,7 +5,7 @@ import { entries } from './registry.js';
 import { C, api, modelUrl, named, say, spent } from './state.js';
 import { setStatus } from './frame.js';
 import {
-  applying, buildHostAgain, compareCheckpoint, cutsIn, fillAgain, hostIdOf, loadPiece, noteChange,
+  applying, buildHostAgain, compareCheckpoint, cutsIn, fillAgain, hostIdOf, loadPiece, noteChange, outOfView,
 } from './shapes.js';
 import { UNDOING, loadSteps } from './undo.js';
 import { refreshSide } from './parameters.js';
@@ -150,6 +150,9 @@ function apply(entry, sent, got) {
     if (late.datumChange(entry, change)) continue; // a grid or a plane this page holds
     const piece = into.get(change.piece);
     if (piece && piece.seq >= entry.seq) continue;
+    // A piece this page does not hold and that cannot be in its view (register.elements, `near`: a
+    // site's tile far off) is not loaded: a site of thousands of cells costs the page what it shows.
+    if (!piece && change.after && outOfView(change.piece)) continue;
     noteChange(entry.target, change.piece, entry.seq); // a load of an older record of it, still on its way, is dropped
     const stillMine = C.pending.some((edit) => edit.args.element === change.piece);
     // A host is built with what is hosted in it: while what it hosts changes here, it is not
@@ -220,8 +223,8 @@ function apply(entry, sent, got) {
 /** The commands that can change where walls meet: a wall made, moved, retyped, changed, flipped or deleted. */
 const MEETS_WALLS = /^(element\.(create|move|set|type|delete)|wall\.(draw|ends|flip|join|join\.end|wrap)|modify\.(move|copy|rotate|mirror|array|delete))$/;
 
-/** The commands that change a type, a parameter or a level: what a recipe that reads records reads. */
-const READ_BY_RECIPES = /^(type|parameter|level|wall\.type|floor\.type|ceiling\.type|roof\.type|curtain\.type|opening|shaft)\.|^(floor|ceiling|roof|curtain)\.defaults$/;
+/** The commands that change a type, a parameter, a level or a profile: what a recipe that reads records reads. */
+const READ_BY_RECIPES = /^(type|parameter|level|wall\.type|floor\.type|ceiling\.type|roof\.type|curtain\.type|opening|shaft|profile)\.|^(floor|ceiling|roof|curtain)\.defaults$/;
 
 const WORDS = {
   'element.create': 'added',

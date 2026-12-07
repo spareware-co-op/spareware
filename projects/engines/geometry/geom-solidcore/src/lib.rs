@@ -47,7 +47,7 @@
 //! prism does not, lofting flat walls as rows of its own, and subtracting and uniting flat-faced
 //! solids by the kernel's own `geom-bool`.
 //!
-//! Method: solidcore at commit 92e610edfa458e7cf63e9cb9609c3a459607f461 of the project's fork of
+//! Method: solidcore at commit c92e8770501afe59931f1f23926884b7168b12e8 of the project's fork of
 //! tangency-labs/solidcore (Apache-2.0), taken whole behind the kernel's interface as decision
 //! 32.70 sets out (`projects/engines/geometry/architecture/32-decisions.md`); its methods are
 //! SMLib's. Its record of a body is written by its own `solidcore-convert` and read here.
