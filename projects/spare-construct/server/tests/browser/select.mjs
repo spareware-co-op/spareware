@@ -11,8 +11,8 @@
 //                       server is built from (MANIFESTS), one a line: the crates, and what each
 //                       depends on (--write-metadata writes it)
 //     --states          the folder of saved states the run starts from (sections.mjs names them)
-//     --targeted        a pull request's plan: only what the change reaches, each stretch of it
-//                       alone (TARGETED_STACK says how)
+//     --targeted        a pull request's plan: each stretch of the chosen sections alone, on the
+//                       state main saved before it (jobs)
 //     --every           every section, from the seed (the states made anew)
 //     --state-names     the names of every state the test can start from now, one a line (the
 //                       states of sections no longer in the test are pruned by these)
@@ -34,18 +34,21 @@
 //   - touches a page module that a module its Covers lines name imports, at any depth (moduleImports
 //     says which imports count).
 // Every section is chosen when the change touches the stack, STACK below, which every section runs
-// on (the test's prelude and runners, what starts the server and makes its first data, the
-// workflow, the server, and the page's core), or a crate that reaches a crate any STACK path is in
-// (as the server's own crate is, every crate built into the server reaches it), or a page module a
-// STACK module imports (as the frame imports the 3D view), or a path the workflow runs for that
-// nothing here names: code no section claims runs every section, never none. Words and tests
-// (NO_SECTION) run none.
+// on (the test's runners, what starts the server and makes its first data, the workflow, the
+// server's start-up and routing, the command layer's shared files, the store and its sync, and the
+// page's core), or a page module a STACK module imports (as the frame imports the 3D view), or a
+// path the workflow runs for that no Covers line reaches: code no section claims runs every
+// section, never none. A crate's reach stops at the crates of the stack (those holding a STACK
+// path, the server's among them), so a crate is not every section because the server is built
+// from it (A223). A change made only of one tool's lines in the command layer's list (cloud/mod.rs)
+// is that tool's module's change, unless the tool guards other commands (toolLinesOf). Words and
+// tests (NO_SECTION) run none.
 //
 // The chosen sections run in one process, from the first of them to the end of the test, so what a
 // section changes reaches every section after it; a pull request's targeted plan runs each stretch
-// of them alone (TARGETED_STACK says why that is enough there). A run could stop early once a section hands on
-// the same state as the saved one; that needs the server's rows compared with ids and times made
-// alike, which is not done, so a run always goes on to the end.
+// of them alone, on the state main saved before it (jobs). A run could stop early once a section
+// hands on the same state as the saved one; that needs the server's rows compared with ids and
+// times made alike, which is not done, so a push's run always goes on to the end.
 //
 // Packages: acorn (MIT) reads the test; es-module-lexer (MIT) reads the page modules' imports; yaml
 // (ISC) reads the workflow's paths; picomatch (MIT) matches them. All pinned in package.json.
@@ -108,23 +111,59 @@ export function testTextAt(commit) {
   }
 }
 
-// Every section runs on these. Paths as a Covers line writes them (from projects/spare-construct/; a
-// leading '/' is from the repository's root; a trailing '/' is a folder).
+// Every section runs on these, whatever it does, so a change to one runs every section (A223, its
+// note notes/A223-each-crate-runs-its-sections.md). Paths as a Covers line writes them (from
+// projects/spare-construct/; a leading '/' is from the repository's root; a trailing '/' is a
+// folder). A crate that holds one of these is a crate of the stack: a change elsewhere in it runs
+// the sections whose Covers lines name it, and a change to a crate it depends on is followed no
+// further than it (`choose`). What makes and draws elements (the records, the regeneration, the
+// shapes) is not here: a change there runs the sections that name it, and code no section names
+// runs every section, never none.
 export const STACK = [
-  // the test's runners and packages (its prelude is read from the test itself)
+  // the test's runners and packages (its prelude is read from the test itself), what starts the
+  // stack for it, the data it starts from, and the workflow that runs it
   'server/tests/browser/',
-  // what starts the stack for it, the data it starts from, and the workflow that runs it
   'server/scripts/',
   'server/config/',
   'server/src/seed.rs',
   'server/examples/',
   'server/build.rs',
   '/.github/workflows/construct-server.yml',
-  // the server, one program every section talks to
-  'server/src/',
+  // the server's start-up, settings, store, routing, sign-in and live channel
+  'server/src/main.rs',
+  'server/src/lib.rs',
+  'server/src/http.rs',
+  'server/src/service.rs',
+  'server/src/settings.rs',
+  'server/src/store.rs',
+  'server/src/ws.rs',
+  'server/src/directory.rs',
+  'server/src/local_accounts.rs',
+  'server/src/geometry.rs',
   'server/Cargo.toml',
   'server/Cargo.lock',
   'server/shapes-kernel/',
+  // the command layer every edit passes through: its tool list and contract, the orderer, the
+  // transaction, access, and its wire types (cloud/mod.rs's own lines for one tool are that tool's:
+  // toolLinesOf)
+  'crates/construct-api/src/lib.rs',
+  'crates/construct-api/src/error.rs',
+  'crates/construct-api/src/schema.rs',
+  'crates/construct-api/src/transport/',
+  'crates/construct-api/src/cloud/mod.rs',
+  'crates/construct-api/src/cloud/tool.rs',
+  'crates/construct-api/src/cloud/commands.rs',
+  'crates/construct-api/src/cloud/transaction.rs',
+  'crates/construct-api/src/cloud/access.rs',
+  'crates/construct-api/src/cloud/directory.rs',
+  'crates/construct-transport/',
+  // the store, the edit log and its sync
+  '/projects/kit/crates/kit-core/',
+  '/projects/kit/crates/kit-ops/',
+  '/projects/kit/crates/kit-store/',
+  '/projects/kit/crates/kit-sync/',
+  '/projects/kit/services/',
+  '/Cargo.lock',
   // the page's frame and core, and the ribbon, libraries and shapes package every page loads
   'app/head.html',
   'app/body.html',
@@ -136,44 +175,6 @@ export const STACK = [
   'app/pkg/',
   '/design/ribbon/',
   '/design/vendor/',
-  // the records every edit writes and reads, the edit path, the regeneration every element passes
-  // through, the shapes built from it, and the store under them
-  'crates/construct-model/',
-  'crates/construct-elements/',
-  'crates/construct-categories/',
-  'crates/construct-params/',
-  'crates/construct-types/',
-  'crates/construct-transport/',
-  'crates/construct-shapes/',
-  'crates/construct-wasm/',
-  'crates/construct-api/',
-  'crates/construct-regen/',
-  '/projects/engines/',
-  '/projects/kit/crates/kit-core/',
-  '/projects/kit/crates/kit-ops/',
-  '/projects/kit/crates/kit-store/',
-  '/projects/kit/crates/kit-sync/',
-  '/projects/kit/services/',
-  '/Cargo.lock',
-];
-// A pull request's run is targeted (--targeted): every section runs only for a change to what
-// starts and drives the test itself, this list. Any other path runs the sections whose Covers lines
-// name it, and a crate the sections that name that crate or a crate that depends on it, followed no
-// further than a crate of the stack (STACK's crates: the edit path, the regeneration, the server,
-// which every crate is built into; a change in one of those runs the sections that name the file
-// changed). A path no Covers line names runs no section there: it is named in the plan's words, and
-// main's run on the push that lands it goes over the test from the first section it reaches to the
-// end, as before. Each chosen section runs on the state main saved before it, and stops after the
-// last chosen section of its stretch (jobs, below), so a pull request runs what it changes, not the
-// test after it.
-export const TARGETED_STACK = [
-  'server/tests/browser/',
-  'server/scripts/',
-  'server/config/',
-  'server/src/seed.rs',
-  'server/examples/',
-  'server/build.rs',
-  '/.github/workflows/construct-server.yml',
 ];
 // At most this many runs of one engine in a targeted plan: past it, the two nearest stretches are
 // joined (with the sections between them), so a wide change costs a few long runs, not many builds.
@@ -471,10 +472,38 @@ export function workflowPaths(text) {
 // ([{ dir, deps }]), the files crates compile in ({ file: [dir] }), the page modules' imports
 // ({ file: [module] }, moduleImports) and the workflow's paths (a matcher): see the header for the
 // rules.
+// The command layer's list of tools, whose lines for one tool are that tool's (toolLinesOf).
+export const TOOL_LIST = `${CONSTRUCT}crates/construct-api/src/cloud/mod.rs`;
+
+/**
+ * The tool modules a change to the command layer's list is the change of, when every line it
+ * changed (`lines`, without their + or -) is a tool's `pub mod <tool>;` or its `<tool>::<Name>,`
+ * in `tools!`, and no such tool guards other commands (its module's GUARDS, read by `readText`):
+ * a guard is asked before the commands it names in any section, and the list's order is the order
+ * guards are asked in. Otherwise null: the change is the stack's. A module not there to read is
+ * not known to guard nothing, so null too.
+ */
+export function toolLinesOf(lines, readText) {
+  if (!Array.isArray(lines) || lines.length === 0) return null;
+  const names = new Set();
+  for (const line of lines) {
+    const found = line.trim().match(/^pub mod (\w+);$/) ?? line.trim().match(/^(\w+)::\w+,$/);
+    if (!found) return null;
+    names.add(found[1]);
+  }
+  const modules = [];
+  for (const name of names) {
+    const file = `${CONSTRUCT}crates/construct-api/src/cloud/${name}.rs`;
+    const text = readText?.(file);
+    if (typeof text !== 'string') return null;
+    if (/const GUARDS\b[^=]*=\s*&\[\s*[^\]\s]/.test(text)) return null;
+    modules.push(file);
+  }
+  return modules;
+}
+
 export function choose(base, head, changed, context = {}) {
-  const { crates = [], included = {}, imports = {}, inWorkflow = () => true, targeted = false } = context;
-  const stack = targeted ? TARGETED_STACK : STACK;
-  const uncovered = [];
+  const { crates = [], included = {}, imports = {}, inWorkflow = () => true, readText, changedLines = () => null } = context;
   const links = [];
   const why = new Map();
   const add = (s, words) => {
@@ -485,37 +514,35 @@ export function choose(base, head, changed, context = {}) {
   const noSection = picomatch(NO_SECTION, { dot: true });
   const stackCrates = new Set();
   for (const c of crates) if (STACK.some((p) => reaches(p, c.dir))) stackCrates.add(c.dir);
-  // Targeted, the stack's crates are where a crate's reach stops (TARGETED_STACK's words).
-  const reachOf = (file) =>
-    targeted ? dependents(holdingCrates(file, crates, included), crates, stackCrates).filter((d) => !stackCrates.has(d)) : cratesReached(file, crates, included);
+  // A crate's reach: the crates that hold the file and those that depend on them, followed no
+  // further than a crate of the stack (STACK's words).
+  const reachOf = (file) => dependents(holdingCrates(file, crates, included), crates, stackCrates).filter((d) => !stackCrates.has(d));
   const byPath = new Map();
   for (const file of changed) {
     if (file.startsWith(SECTIONS) || !inWorkflow(file) || noSection(file)) continue;
-    if (stack.some((p) => touches(file, p))) {
+    const tools = file === TOOL_LIST ? toolLinesOf(changedLines(file), readText) : null;
+    if (!tools && STACK.some((p) => touches(file, p))) {
       all.push(file);
       continue;
     }
-    const reached = reachOf(file);
-    const stackHit = targeted ? undefined : reached.find((dir) => stackCrates.has(dir));
-    if (stackHit) {
-      all.push(`${file} (in ${stackHit} or a crate it is built into)`);
-      continue;
+    for (const target of tools ?? [file]) {
+      const reached = reachOf(target);
+      const importers = importersOf(target, imports);
+      const stackImporter = importers.find((m) => STACK.some((p) => touches(m, p)));
+      if (stackImporter) {
+        all.push(`${target} (brought in by ${stackImporter}, which every section runs on)`);
+        continue;
+      }
+      const claimed = head.sections.filter(
+        (s) =>
+          s.covers.some((p) => touches(target, p)) ||
+          s.covers.some((p) => reached.some((dir) => reaches(p, dir))) ||
+          s.covers.some((p) => importers.some((m) => touches(m, p))),
+      );
+      const named = tools ? `${file} (its lines for ${target})` : file;
+      if (claimed.length) byPath.set(named, claimed);
+      else all.push(`${named} (no section's Covers names it)`);
     }
-    const importers = importersOf(file, imports);
-    const stackImporter = importers.find((m) => stack.some((p) => touches(m, p)));
-    if (stackImporter) {
-      all.push(`${file} (brought in by ${stackImporter}, which every section runs on)`);
-      continue;
-    }
-    const claimed = head.sections.filter(
-      (s) =>
-        s.covers.some((p) => touches(file, p)) ||
-        s.covers.some((p) => reached.some((dir) => reaches(p, dir))) ||
-        s.covers.some((p) => importers.some((m) => touches(m, p))),
-    );
-    if (claimed.length) byPath.set(file, claimed);
-    else if (targeted) uncovered.push(file);
-    else all.push(`${file} (no section's Covers names it)`);
   }
   if (base && base.prelude !== head.prelude) all.push(`the test's prelude (${HELPERS})`);
   if (all.length) {
@@ -560,8 +587,6 @@ export function choose(base, head, changed, context = {}) {
       if (from) links.push([from.index, s.index]);
     }
   }
-  // Targeted, the paths that ran no section (TARGETED_STACK's words), for the plan to name.
-  why.uncovered = uncovered;
   // Targeted, [declared, used]: a section that uses a name a section before it declares anew.
   why.links = links;
   return why;
@@ -572,7 +597,7 @@ export function choose(base, head, changed, context = {}) {
 // added before it, or no states saved yet), from the nearest section before it whose state before
 // it is saved, or from the first section, on the seed.
 //
-// Targeted (TARGETED_STACK's words), a run for each stretch of chosen sections, each from the first
+// Targeted (a pull request's plan), a run for each stretch of chosen sections, each from the first
 // of its stretch (or the nearest section before it whose state before it is saved) through the last,
 // `stop`; a stretch that starts where or before the one before it stops runs on from it. Past
 // MAX_RUNS, the two stretches with the fewest sections between them are one run.
@@ -675,9 +700,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const imports = moduleImports(pageModules(list), readText);
     const inWorkflow = workflowPaths(readText(WORKFLOW));
     const changed = fs.readFileSync(changedFile, 'utf8').split('\n').map((l) => l.trim()).filter(Boolean);
-    chosen = choose(baseText === null ? null : read(baseText), head, changed, { crates, included, imports, inWorkflow, targeted });
+    // The lines a change made to the command layer's list, read from git (toolLinesOf); null when
+    // git cannot say, which runs every section.
+    const changedLines = (file) => {
+      try {
+        const diff = execFileSync('git', ['diff', '-U0', baseCommit, '--', file], { cwd: root, encoding: 'utf8' });
+        return diff
+          .split('\n')
+          .filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---) /.test(l))
+          .map((l) => l.slice(1));
+      } catch {
+        return null;
+      }
+    };
+    const readIfThere = (f) => (fs.existsSync(path.join(root, f)) ? readText(f) : null);
+    chosen = choose(baseText === null ? null : read(baseText), head, changed, { crates, included, imports, inWorkflow, readText: readIfThere, changedLines });
     console.error(`${changed.length} paths changed since ${baseCommit}`);
-    if (chosen.uncovered?.length) console.error(`no section's Covers names these, so none runs for them here (main's run does):\n  ${chosen.uncovered.join('\n  ')}`);
   }
   for (const [i, words] of [...chosen].sort((a, b) => a[0] - b[0])) console.error(`  ${head.sections[i].label}: ${words.join('; ')}`);
   const states = arg('--states');

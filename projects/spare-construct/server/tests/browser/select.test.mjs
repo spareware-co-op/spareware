@@ -130,7 +130,7 @@ test("the crates are read from cargo metadata: folders from the repository's roo
 
 // The paths the review found no section ran for, on the real test and its real Covers lines, with
 // the crates as cargo metadata gives them (the parts of the graph these paths need).
-test('the paths the review named each run the sections from the first', async (t) => {
+test('the paths the review named each run a section, never none: those that name them, else every one', async (t) => {
   const real = realTest();
   const crate = (name, deps = []) => ({ name, dir: `${C}crates/${name}/`, deps: deps.map((d) => `${C}crates/${d}/`) });
   const crates = [
@@ -147,7 +147,6 @@ test('the paths the review named each run the sections from the first', async (t
     [`${C}crates/construct-api/policy/access.cedarschema`]: [`${C}crates/construct-api/`],
     [`${C}library/doors-windows/single-swing-door.json`]: [`${C}crates/construct-doorgen/`, `${C}crates/construct-regen/`],
   };
-  const first = mod.read(real).sections[0].label;
   for (const p of [
     'crates/construct-regen/src/arc/mod.rs',
     'crates/construct-regen/src/pass_plan.rs',
@@ -163,7 +162,11 @@ test('the paths the review named each run the sections from the first', async (t
   ]) {
     await t.test(p, () => {
       const { labels } = plan({ base: real, head: real, changed: [`${C}${p}`], context: { crates, included } });
-      assert.ok(labels.includes(first), `${p} chose ${labels.length} sections, not "${first}"`);
+      // A223: no longer every section because the server is built from it; each still runs one.
+      assert.ok(labels.length > 0, `${p} chose no section`);
+      const why = mod.choose(mod.read(real), mod.read(real), [`${C}${p}`], { crates, included });
+      const all = labels.length === mod.read(real).sections.length;
+      assert.ok(all || [...why.values()].every((words) => words.some((w) => w.startsWith('it covers '))), `${p}: ${labels.length} sections, not all of them named it`);
     });
   }
 });
@@ -327,13 +330,14 @@ test("every crate the sections' programs are built from is in the workflow's pat
   assert.deepEqual(outside, [], 'crates the server is built from that the workflow does not run for');
 });
 
-test('a change to a crate outside the Construct folder that the server is built from runs every section', () => {
+test('a change to a crate outside the Construct folder that the server is built from runs a section, never none', () => {
   const real = realTest();
   const inWorkflow = mod.workflowPaths(fs.readFileSync(path.join(root, mod.WORKFLOW), 'utf8'));
   const crates = realCrates();
   for (const file of ['projects/engines/crates/engine-text/src/family.rs', 'projects/kit/crates/kit-plugin/src/lib.rs']) {
     const { labels } = plan({ base: real, head: real, changed: [file], context: { crates, inWorkflow } });
-    assert.equal(labels.length, mod.read(real).sections.length, `${file} chose ${labels.length} sections`);
+    // A223: the sections that name it or a crate depending on it short of the stack, else every one.
+    assert.ok(labels.length > 0, `${file} chose no section`);
   }
 });
 
@@ -370,8 +374,8 @@ test("targeted, a file in a crate of the stack runs only the sections that name 
   ]);
   const changed = [`${C}crates/construct-api/src/cloud/walls.rs`];
   assert.deepEqual(targetedPlan({ base: t, head: t, changed, context: { crates: stackCrates } }).labels, ['S0']);
-  // Untargeted (a push), the stack's crate runs every section, as before.
-  assert.deepEqual(plan({ base: t, head: t, changed, context: { crates: stackCrates } }).labels, ['S0', 'S1', 'S2']);
+  // A push the same (A223): a crate is not every section because the server is built from it.
+  assert.deepEqual(plan({ base: t, head: t, changed, context: { crates: stackCrates } }).labels, ['S0']);
 });
 
 test("targeted, a crate's change reaches the sections of the crates that depend on it, never through the stack's crates", () => {
@@ -384,17 +388,16 @@ test("targeted, a crate's change reaches the sections of the crates that depend 
   const changed = [`${C}crates/construct-a/src/deep.rs`];
   // construct-b depends on construct-a; construct-c depends on it only through construct-api.
   assert.deepEqual(targetedPlan({ base: t, head: t, changed, context: { crates: stackCrates } }).labels, ['S0']);
-  assert.deepEqual(plan({ base: t, head: t, changed, context: { crates: stackCrates } }).labels, ['S0', 'S1', 'S2', 'S3']);
+  // A push the same (A223).
+  assert.deepEqual(plan({ base: t, head: t, changed, context: { crates: stackCrates } }).labels, ['S0']);
 });
 
-test("targeted, a path no Covers line names runs no section and is named; the plan's own code none; the test's runners every one", () => {
+test("a path no Covers line names runs every section, targeted too (never none); the plan's own code none; the test's runners every one", () => {
   const t = testText([
     ['S0', 'app/tools/a.js'],
     ['S1', 'app/tools/b.js'],
   ]);
-  const none = targetedPlan({ base: t, head: t, changed: [`${C}app/tools/z.js`] });
-  assert.deepEqual(none.labels, []);
-  assert.deepEqual(none.uncovered, [`${C}app/tools/z.js`]);
+  assert.deepEqual(targetedPlan({ base: t, head: t, changed: [`${C}app/tools/z.js`] }).labels, ['S0', 'S1']);
   assert.deepEqual(plan({ base: t, head: t, changed: [`${C}app/tools/z.js`] }).labels, ['S0', 'S1']);
   for (const file of [`${C}server/tests/browser/select.mjs`, `${C}server/tests/browser/states.mjs`]) {
     assert.deepEqual(targetedPlan({ base: t, head: t, changed: [file] }).labels, [], file);
@@ -402,6 +405,79 @@ test("targeted, a path no Covers line names runs no section and is named; the pl
   for (const file of [`${C}server/scripts/start-server.sh`, `${C}server/src/seed.rs`, '.github/workflows/construct-server.yml', `${C}server/tests/browser/sections.mjs`]) {
     assert.deepEqual(targetedPlan({ base: t, head: t, changed: [file] }).labels, ['S0', 'S1'], file);
   }
+});
+
+test("the stack's own paths run every section, in a push and a pull request alike", () => {
+  const t = testText([
+    ['S0', 'crates/construct-api/src/cloud/walls.rs'],
+    ['S1', 'app/tools/b.js'],
+  ]);
+  for (const file of [
+    `${C}crates/construct-api/src/cloud/tool.rs`,
+    `${C}crates/construct-api/src/cloud/commands.rs`,
+    `${C}server/src/http.rs`,
+    `${C}server/src/main.rs`,
+    `${C}app/core/frame.js`,
+    'projects/kit/crates/kit-store/src/lib.rs',
+  ]) {
+    assert.deepEqual(plan({ base: t, head: t, changed: [file], context: { crates: stackCrates } }).labels, ['S0', 'S1'], file);
+    assert.deepEqual(targetedPlan({ base: t, head: t, changed: [file], context: { crates: stackCrates } }).labels, ['S0', 'S1'], file);
+  }
+});
+
+test("a crate that only crates of the stack depend on runs the sections that name it, not every section", () => {
+  // construct-regen as it stands: the command layer (construct-api) and the server depend on it.
+  const crates = [
+    ...stackCrates,
+    { name: 'construct-regen', dir: `${C}crates/construct-regen/`, deps: [] },
+    { name: 'construct-api', dir: `${C}crates/construct-api/`, deps: [`${C}crates/construct-regen/`] },
+  ];
+  const t = testText([
+    ['S0', 'crates/construct-regen/src/rooms.rs'],
+    ['S1', 'crates/construct-api/src/cloud/rooms.rs'],
+    ['S2', 'app/tools/b.js'],
+  ]);
+  const changed = [`${C}crates/construct-regen/src/rooms.rs`];
+  assert.deepEqual(plan({ base: t, head: t, changed, context: { crates } }).labels, ['S0']);
+  assert.deepEqual(targetedPlan({ base: t, head: t, changed, context: { crates } }).labels, ['S0']);
+  // A section that names a file of a crate names the crate: any change to it runs that section.
+  assert.deepEqual(plan({ base: t, head: t, changed: [`${C}crates/construct-regen/src/stairs.rs`], context: { crates } }).labels, ['S0']);
+  // A crate no section names, that only the stack's crates depend on: every section, never none.
+  const unnamed = [...crates, { name: 'construct-z', dir: `${C}crates/construct-z/`, deps: [] }];
+  unnamed.find((c) => c.name === 'construct-api' && c.deps.length === 1).deps.push(`${C}crates/construct-z/`);
+  assert.deepEqual(plan({ base: t, head: t, changed: [`${C}crates/construct-z/src/lib.rs`], context: { crates: unnamed } }).labels, ['S0', 'S1', 'S2']);
+  assert.deepEqual(targetedPlan({ base: t, head: t, changed: [`${C}crates/construct-z/src/lib.rs`], context: { crates: unnamed } }).labels, ['S0', 'S1', 'S2']);
+});
+
+test("a tool's own lines in the command layer's list are that tool's change; any other change to the list every section", () => {
+  const mod = `${C}crates/construct-api/src/cloud/mod.rs`;
+  const tool = (name, guards = '') =>
+    `pub const COMMANDS: [&str; 1] = [X];
+impl Tool for ${name} {
+    const COMMANDS: &'static [&'static str] = &COMMANDS;
+${guards}}
+`;
+  const texts = {
+    [`${C}crates/construct-api/src/cloud/trimming.rs`]: tool('TrimTool'),
+    [`${C}crates/construct-api/src/cloud/guarded.rs`]: tool('GuardTool', `    const GUARDS: &'static [&'static str] = &["element.delete"];\n`),
+  };
+  const readText = (f) => texts[f] ?? null;
+  const t = testText([
+    ['S0', 'crates/construct-api/src/cloud/trimming.rs'],
+    ['S1', 'crates/construct-api/src/cloud/guarded.rs'],
+    ['S2', 'app/tools/b.js'],
+  ]);
+  const run = (lines) =>
+    plan({ base: t, head: t, changed: [mod], context: { crates: stackCrates, readText, changedLines: (f) => (f === mod ? lines : null) } }).labels;
+  // #1638's change: the module and its line in tools!, a tool with no guards.
+  assert.deepEqual(run(['pub mod trimming;', '    trimming::TrimTool,']), ['S0']);
+  // A tool that guards generic commands: its guard is asked before them in any section.
+  assert.deepEqual(run(['pub mod guarded;', '    guarded::GuardTool,']), ['S0', 'S1', 'S2']);
+  // Any other line, or lines not known: every section.
+  assert.deepEqual(run(['    trimming::TrimTool,', '    elements::ElementTool,', 'use kit_core::Id;']), ['S0', 'S1', 'S2']);
+  assert.deepEqual(run(null), ['S0', 'S1', 'S2']);
+  // A tool whose module is not there to read: every section.
+  assert.deepEqual(run(['pub mod gone;']), ['S0', 'S1', 'S2']);
 });
 
 test('targeted, each stretch of chosen sections is a run of its own, stopping at its last section', () => {
