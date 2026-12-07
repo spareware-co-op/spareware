@@ -12,6 +12,12 @@ const wpPlan = 'VP-wt';
 const wpLevel = 'WT-L';
 await anna.click('#browser [data-act="stackview"]:has(span:text-is("Tool deck plan"))');
 await anna.waitForFunction((view) => window.spare.openView === view && Boolean(document.querySelector('#pv-canvas svg')), wpPlan);
+// The plan is the deck's once the page holds the deck's elements and draws no other: the plan before
+// it stays drawn until they come.
+await anna.waitForFunction(
+  (level) => window.spare.level === level && [...document.querySelectorAll('#pv-canvas g.element[data-id]')].every((g) => window.spare.elements.has(g.dataset.id)),
+  wpLevel,
+);
 const wpWalls = () => anna.evaluate(() => [...window.spare.elements.values()].filter((p) => ['wall.layered', 'wall.arc'].includes(p.el.recipe.op)).map((p) => p.el.id));
 // The walls made since `known`, once there are `count`, with their recipes as filled and props.
 const wpNew = async (known, count, what) => {
