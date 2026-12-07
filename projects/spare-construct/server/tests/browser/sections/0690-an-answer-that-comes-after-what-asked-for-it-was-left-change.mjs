@@ -711,6 +711,9 @@ try {
   try {
     await anna.evaluate((p) => window.spare.edit('element.move', { element: 'LA-W', placement: { ...p, y: p.y + 100 } }), laPlaced);
     await until(async () => laRecord.asked(), (n) => n >= 1, "Anna's move is turned back, and her page asks for the wall's last record");
+    // No filling Ben's page asked for before is still out (one out asks again when it comes back,
+    // for the entries after it): what is asked from his move on is his move's.
+    await ben.waitForFunction(() => ![...window.spare.elements.values()].some((piece) => piece.filling), null, { timeout: 15000 });
     // What Ben's page asks the server for, in order, from his move on, and the pieces his move's
     // entry changes (the wall, and any wall whose joint the server rewrote), as the log sends it.
     await ben.evaluate(() => {
@@ -748,14 +751,13 @@ try {
     // runner: core/shapes.js, fillAgain's `first`).
     const laBenAsked = await ben.evaluate(() => {
       window.fetch = window.laFetchWas;
-      const walls = [...window.spare.elements.values()].filter((piece) => piece.el.kind === 'wall').length;
-      return { filled: window.laAsks.map((url) => url.match(/\/filled\/([^/?]+)/)?.[1]).filter(Boolean), moved: window.laMoved, walls };
+      const filled = window.laAsks.map((url) => url.match(/\/filled\/([^/?]+)/)?.[1]).filter(Boolean);
+      return { before: filled.slice(0, filled.indexOf('LA-W')), asked: filled.includes('LA-W'), moved: window.laMoved };
     });
-    // An earlier entry's asks again may still come free meanwhile (a few walls); the move's own would be every wall.
-    const laOthers = laBenAsked.filled.filter((id) => !(laBenAsked.moved ?? []).includes(id));
+    const laOthers = laBenAsked.before.filter((id) => !(laBenAsked.moved ?? []).includes(id));
     check(
-      Array.isArray(laBenAsked.moved) && laBenAsked.filled.includes('LA-W') && laBenAsked.walls > 4 && laOthers.length < laBenAsked.walls / 2,
-      `Ben's page asks for the moved wall's filling before the walls his move has asked again (moved ${JSON.stringify(laBenAsked.moved)}; ${laOthers.length} others before it, of ${laBenAsked.walls} walls held)`,
+      Array.isArray(laBenAsked.moved) && laBenAsked.asked && laOthers.length === 0,
+      `Ben's page asks for the moved wall's filling before any filling his move's entry did not change (its changes ${JSON.stringify(laBenAsked.moved)}; asked before LA-W's ${JSON.stringify(laBenAsked.before)})`,
     );
     laBenFill.letThrough(2);
     // Ben's page holds the record his move made: a record of the wall that is not the one it was drawn as.
