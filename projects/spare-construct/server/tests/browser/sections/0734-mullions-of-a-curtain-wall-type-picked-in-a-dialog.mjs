@@ -183,17 +183,19 @@ const muListedMullions = async () => muListed(await asAnna('curtain-types')).spe
 const muHeld = async (place) => muAt(await muListedMullions(), place);
 const muUntilHeld = (place, ok, label) => until(() => muHeld(place), ok, label);
 const muDefault = (place) => muTypes.defaults.map((d) => muAt(d.spec.mullions ?? {}, place)).find((s) => s?.width);
-// A page's dialog is current when it is drawn from a listing read after every change the page has
-// applied (the listing's `epoch` is the page's `paramsEpoch`, curtain-mullions.js): a
-// field Anna changes shows her value at once, before her dialog reads the types again, so the
-// field alone does not say the dialog has caught up (after a restore her change sets off many
-// reads, and her dialog's read waits behind them).
-// Anna's page has sent everything and her dialog shows `value` at the place, drawn from a listing
-// read after her last change: the listing it changes from next is the server's after that change.
+// What a page's dialog was drawn with at a field, not what was typed or picked in it since: an
+// input's `value` attribute, a select's option marked `selected`. A field Anna changes shows her
+// value at once, before her dialog has read the types again and been drawn from the server's
+// answer; after a restore her change sets off many reads and that drawing comes later.
+// Anna's page has sent everything and her dialog is drawn with `value` at the place: the listing it
+// changes from next is the server's after her last change.
 const muSettled = (place, value, what = 'made') =>
   anna.waitForFunction(
-    ([field, want]) =>
-      document.querySelector(field)?.value === want && window.spare.pending.length === 0 && window.spare.manage?.data?.epoch === window.spare.paramsEpoch,
+    ([field, want]) => {
+      const el = document.querySelector(field);
+      const drawn = !el ? null : el.localName === 'select' ? (el.querySelector('option[selected]')?.value ?? null) : el.getAttribute('value');
+      return window.spare.pending.length === 0 && drawn === want;
+    },
     [muKey(what, place), value],
   );
 
@@ -207,9 +209,10 @@ check(
 for (const page of [anna, ben]) await page.waitForFunction(muParts, [muWall, 3, 2]);
 const muWithBoxes = await muBuiltAsServer(muBare, 'the wall again, with a box mullion on each of its two lines,');
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  // Drawn from the server's answer with the box (its table says what it was drawn for).
   await page.waitForFunction(
-    (made) => document.querySelector(made)?.value === 'profile:MU-box' && window.spare.manage?.data?.epoch === window.spare.paramsEpoch,
-    muKey('made', 'interior-vertical'),
+    (section) => document.querySelector(`${section} table[data-mullion-place="interior-vertical"]`)?.getAttribute('data-mullion-made') === 'profile:MU-box',
+    muSection,
   );
   const shown = await page.evaluate(
     (section) => {
