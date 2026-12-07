@@ -59,12 +59,20 @@ pass('Anna lets go of the room, and Ben sees it free');
 
 // Ben drags the wall on the room's west side east; the loop is smaller.
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+const roomWallWas = await ben.evaluate(() => JSON.stringify(window.spare.elements.get('W-103')?.el ?? null));
 await drag(ben, 'W-103', 25, 0);
 await ben.mouse.up();
 // The drag is many moves, each its own edit, and each gives the room a new area. The area the test
 // reads is the last one, once the server has taken every move; read earlier it is one on the way.
 await ben.waitForFunction(() => window.spare.pending.length === 0);
-const roomMoved = await roomArea(roomFirst);
+const roomMoved = await roomArea(roomFirst).catch(async (error) => {
+  const [now, toast, sel] = await ben.evaluate(() => [
+    JSON.stringify(window.spare.elements.get('W-103')?.el ?? null),
+    document.getElementById('toast-m')?.textContent ?? '',
+    String(S.sel),
+  ]);
+  throw new Error(`${error.message}: W-103 before the drag ${roomWallWas}, after ${now}; Ben's selection ${sel}; his page last said "${toast}"`);
+});
 check(roomMoved !== roomFirst, `a wall of the room moved: the server gives a new area, ${roomMoved}`);
 await roomTagIs(ben, 'room-area', roomMoved);
 await roomTagIs(anna, 'room-area', roomMoved);
