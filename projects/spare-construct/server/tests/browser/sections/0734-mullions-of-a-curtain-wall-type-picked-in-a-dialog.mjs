@@ -202,7 +202,17 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const shown = await page.evaluate(
     (section) => {
       const root = document.querySelector(`${section} table[data-mullion-place="interior-vertical"]`);
-      return { box: root.querySelector('[data-mullion-box]')?.textContent, path: root.querySelector('[data-mullion-drawing] svg path')?.getAttribute('d') };
+      const data = window.spare.manage?.data;
+      const type = data?.types?.types?.find((t) => JSON.stringify(t.spec?.mullions ?? {}).includes('MU-box'));
+      const listed = data?.profiles?.profiles?.find((p) => p.id === 'MU-box');
+      return {
+        box: root.querySelector('[data-mullion-box]')?.textContent,
+        path: root.querySelector('[data-mullion-drawing] svg path')?.getAttribute('d'),
+        made: root.getAttribute('data-mullion-made'),
+        typeHolds: Boolean(type),
+        listed: listed ? { outline: Boolean(listed.outline), width: listed.width ?? null } : null,
+        epoch: [data?.epoch ?? null, window.spare.paramsEpoch ?? null],
+      };
     },
     muSection,
   );
@@ -210,7 +220,7 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const muWantPath = outline.map((ring) => `M${ring.map(([u, v]) => `${u} ${-v}`).join('L')}Z`).join('');
   check(
     shown.box === '80 mm by 80 mm' && shown.path === muWantPath,
-    `${name}'s dialog shows the place made from the box, with its box and a drawing of its outline (box ${JSON.stringify(shown.box)}, want "80 mm by 80 mm"; path ${JSON.stringify(shown.path)}, want ${JSON.stringify(muWantPath)})`,
+    `${name}'s dialog shows the place made from the box, with its box and a drawing of its outline (box ${JSON.stringify(shown.box)}, want "80 mm by 80 mm"; path ${JSON.stringify(shown.path)}, want ${JSON.stringify(muWantPath)}; the table drawn for ${JSON.stringify(shown.made)}, the dialog's type holds MU-box ${shown.typeHolds}, its listing has MU-box ${JSON.stringify(shown.listed)}, epochs [listing, page] ${JSON.stringify(shown.epoch)})`,
   );
 }
 
