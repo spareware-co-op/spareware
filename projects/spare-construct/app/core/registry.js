@@ -57,6 +57,19 @@ const KINDS = {
   // as the pointer moves before a click (`{ from, before, first }` in model millimetres, as
   // `snapped` takes them; the first answer, else none).
   snapItems: { req: { id: 's' }, opt: { order: 'n', items: 'f', more: 'f', from: 'f' } },
+  // A kind of element's boundary handles (plan job 25.5, tools/modify/boundary-grips.js): the first
+  // answer of `outline(el)` for the selected element, `{ loops }` (its loops as they stand, the outer
+  // first, each a list of corners `{ id, at: [x, y] }` in the model's grid steps, `id` the edge from
+  // that corner where the kind names its edges) or `{ why }` when it has none; `send(el, loops)` the
+  // command and its arguments, `[cmd, args]`, that give it `loops`.
+  grips: { req: { id: 's', outline: 'f', send: 'f' }, opt: { order: 'n' } },
+  // A tool's own picks in the plan on a selected element (a floor's slope arrow or edges, a slab's
+  // shape points): `busy(el)` is true while the tool waits for a click on `el`, and the selection's
+  // handles stand aside so the click reaches the tool (tools/modify/boundary-grips.js).
+  picking: { req: { id: 's', busy: 'f' }, opt: { order: 'n' } },
+  // Rows of a selected element's handles (what they do, the server's refusal of a drag):
+  // `rows(piece)`, every answer, under whichever palette shows the element, its kind's own included.
+  handleRows: { req: { id: 's', rows: 'f' }, opt: { order: 'n' } },
   // A kind of mark the plan draws that can be chosen with others (core/selection.js): the selector
   // of one mark (`pick`, such as `g.datum.own`), the data attribute holding its ID (`key`, such as
   // `datum` for `data-datum`), its kind in words when the mark does not say (`kind`), and the records
