@@ -47,6 +47,7 @@ check(mdEdge.x < mdCanvas.x + mdCanvas.width - 20 && mdEdge.x > mdCanvas.x, "the
 const mdKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+await wallTopAsBefore(anna);
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const mdFrom = await onPlan(anna, 12600, 2000);
 const mdTo = await onPlan(anna, 14400, 2000);

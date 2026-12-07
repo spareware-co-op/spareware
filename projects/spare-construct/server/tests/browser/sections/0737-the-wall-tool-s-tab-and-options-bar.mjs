@@ -282,5 +282,5 @@ for (const id of wtDrawn) {
 }
 pass(`the ${wtDrawn.length} walls drawn on the tool deck are deleted again`);
 // Put back as it was: the line, Chain and a centreline.
-await anna.evaluate(() => Object.assign(window.spare.wallTool, { shape: 'line', line: 'wall-centre', chain: true, direction: 'height', top: undefined, radiusOn: false, allow: true }));
+await anna.evaluate(() => Object.assign(window.spare.wallTool, { shape: 'line', line: 'wall-centre', chain: true, direction: 'height', top: '', height: '8000 mm', radiusOn: false, allow: true }));
 

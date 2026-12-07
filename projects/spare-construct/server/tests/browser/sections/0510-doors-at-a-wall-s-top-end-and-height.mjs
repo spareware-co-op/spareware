@@ -115,6 +115,7 @@ const oeWallAlong = async (page, name, known, want) => {
 };
 const oeDraw = async (y, height, known) => {
   await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+  await wallTopAsBefore(anna);
   await anna.waitForSelector(wallTopField);
   // No first point is held from before: the wall runs from Anna's first click.
   await anna.waitForFunction(() => S.tool === 'wall' && !S.pend);

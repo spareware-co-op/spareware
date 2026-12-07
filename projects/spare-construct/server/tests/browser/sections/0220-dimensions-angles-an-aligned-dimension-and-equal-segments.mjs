@@ -97,6 +97,7 @@ const drawWalls = async (page, walls) => {
   await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await page.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+  await wallTopAsBefore(page);
   const before = await wallsOf(page);
   // Each wall apart, not one chain: Chain unticked on the options bar while they are drawn.
   await page.locator('#optbar input[data-key="wall-chain"]').setChecked(false);

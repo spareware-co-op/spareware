@@ -23,6 +23,7 @@ const arcKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+await wallTopAsBefore(anna);
 // The start-end-radius arc, from the Draw panel of the wall tool's own tab.
 await anna.click('#ribbon [data-rb-body="tool"] [data-act="stackwallway"][data-a="three"]');
 await anna.waitForSelector('#hint:has-text("start-end-radius arc")');

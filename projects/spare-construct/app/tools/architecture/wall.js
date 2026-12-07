@@ -16,16 +16,16 @@ import { queueDraw, snap } from '../../core/plan.js';
 // curved wall (piece A102) is one of those ways, with `centre` and `turn` or `through`.
 
 C.wallTypes = null; // { key, view } of the open model
-// What the wall tool draws next (wall-draw.js, which draws it): its type; its top (a level's ID, '' for
-// Unconnected, undefined for the level above) and height; the way of drawing (`shape`) and the
+// What the wall tool draws next (wall-draw.js, which draws it): its type; its top (a level's ID, or ''
+// for Unconnected, the default, as the other program's template has it, at 8000 mm) and height; the way of drawing (`shape`) and the
 // points picked so far; and the options bar's Height or Depth, location line, Chain, Offset, Radius,
 // join status and Sides, with the base and top offsets of the properties palette. A chain's last end
 // and the wall it keeps back are `last` and `held`; where the pointer is while the Placement panel's
 // ways are up (wall-place.js) is `hover`.
 C.wallTool = {
   type: null,
-  top: undefined,
-  height: '3000 mm',
+  top: '',
+  height: '8000 mm',
   shape: 'line',
   points: [],
   direction: 'height',
@@ -70,11 +70,13 @@ function chosenWallType(view) {
   return view.types.find((t) => t.id === C.wallTool.type) ?? view.types[0] ?? null;
 }
 
-/** The top the tool draws to: a level's ID, or '' for a height. By default the level above the plan's. */
-function wallTop(levels) {
+/**
+ * The top a tool draws to, from the one `chosen` (a level's ID, '' for a height, undefined for none
+ * yet): a level's ID, or '' for a height. With none chosen, the level above the plan's.
+ */
+function wallTop(levels, chosen = C.wallTool.top) {
   const here = levelOf();
   const others = (levels || []).filter((level) => level.id !== here);
-  const chosen = C.wallTool.top;
   if (chosen === '' || others.some((level) => level.id === chosen)) return chosen;
   const at = (levels || []).findIndex((level) => level.id === here);
   return (at >= 0 && levels[at + 1]?.id) || '';

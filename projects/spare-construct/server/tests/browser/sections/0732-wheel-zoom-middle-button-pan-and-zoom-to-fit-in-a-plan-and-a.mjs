@@ -704,6 +704,7 @@ check(
 // moves the view and not the wall, and the wall runs between the two points of the model clicked.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+await wallTopAsBefore(anna);
 await anna.waitForFunction(() => S.tool === 'wall');
 const nvWallsBefore = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const nvWallFrom = await nvOnPlan(anna, 2500, 2500);

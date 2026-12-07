@@ -202,6 +202,7 @@ await ben.waitForFunction((id) => !window.spare.claims.has(id), cwId);
 
 // A wall of Anna's, and a curtain wall embedded in it by picking it.
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+await wallTopAsBefore(anna);
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const cwWallKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const cwWallFrom = await onPlan(anna, 7000, 10300);

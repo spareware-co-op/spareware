@@ -89,7 +89,7 @@ function topChoices() {
   return (modelLevels() || []).filter((level) => level.id !== here);
 }
 
-/** The top chosen: a level's ID, or '' for Unconnected. Height defaults to the level above, Depth to Unconnected. */
+/** The top chosen: a level's ID, or '' for Unconnected, the default for Height and Depth alike. */
 function topNow() {
   if (tool().direction === 'depth') {
     const chosen = tool().top;
@@ -145,7 +145,7 @@ ACT.stackwallway = (button) => {
 };
 CHG.stackwalldirection = (select) => {
   tool().direction = select.value;
-  tool().top = select.value === 'depth' ? '' : undefined;
+  tool().top = '';
   changed();
 };
 CHG.stackwalltop = (select) => {

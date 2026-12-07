@@ -163,13 +163,13 @@ function curtainToolHtml() {
     html += prow('Height', field('embedHeight', 'Height of the curtain wall', C.curtainTool.embedHeight));
     html += prow('Up from its wall’s base', field('up', 'How far up its wall the curtain wall starts', C.curtainTool.up));
   } else {
-    const top = wallTop(levels);
+    const top = wallTop(levels, C.curtainTool.top);
     const tops = levels
       .filter((level) => level.id !== here)
       .map((level) => `<option value="${esc(level.id)}"${level.id === top ? ' selected' : ''}>${esc(level.name)}</option>`);
     tops.push(`<option value=""${top === '' ? ' selected' : ''}>A height</option>`);
     html += prow('Base', esc(levels.find((level) => level.id === here)?.name ?? here));
-    html += prow('Top', `<select class="inp" data-chg="stackwalltop" data-key="curtain-top" aria-label="Top of the curtain wall">${tops.join('')}</select>`);
+    html += prow('Top', `<select class="inp" data-chg="stackcurtaintop" data-key="curtain-top" aria-label="Top of the curtain wall">${tops.join('')}</select>`);
     if (top === '') html += prow('Height', field('height', 'Height of the curtain wall', C.curtainTool.height));
   }
   html += '</table>';
@@ -180,6 +180,12 @@ function curtainToolHtml() {
   return html + problem('curtain-draw');
 }
 
+// The curtain wall's own top: by default the level above, as the wall tool's was before its default
+// became Unconnected (piece A171).
+CHG.stackcurtaintop = (select) => {
+  C.curtainTool.top = select.value;
+  refreshSide();
+};
 CHG.stackcurtainmode = (select) => {
   C.curtainTool.mode = select.value;
   S.pend = null;
@@ -232,7 +238,7 @@ async function placeCurtain(at) {
   const args = { element: newId('CW'), start: [`${ax} mm`, `${ay} mm`], end: [`${end[0]} mm`, `${end[1]} mm`], level: levelOf() };
   const type = chosenCurtainType(view);
   if (type) args.type = type.id;
-  const top = wallTop(modelLevels());
+  const top = wallTop(modelLevels(), C.curtainTool.top);
   if (top === '') args.height = C.curtainTool.height;
   else args.top = top;
   manage('curtain.draw', args, 'curtain-draw');

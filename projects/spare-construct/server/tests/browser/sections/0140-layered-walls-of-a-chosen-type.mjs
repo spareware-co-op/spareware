@@ -39,7 +39,8 @@ check(
   (await anna.locator(`${wallTypeField} option`).count()) === layeredTypes.types.length,
   "the wall tool offers the model's wall types, as the server lists them",
 );
-check((await anna.locator(wallTopField).inputValue()) === '2', 'and its top is the level above the plan, Level 2');
+await wallTopAsBefore(anna);
+check((await anna.locator(wallTopField).inputValue()) === '2', 'Anna picks the level above the plan, Level 2, on the options bar');
 await anna.locator(wallTypeField).selectOption({ label: 'Concrete 200' });
 await anna.waitForSelector('#pv-side [data-layers="wall-concrete-200"]');
 check(
