@@ -42,6 +42,8 @@ import './modify/copy.js';
 import './modify/rotate.js';
 import './modify/mirror.js';
 import './modify/array.js';
+import './modify/align.js';
+import './modify/offset.js';
 import './modify/wall-grips.js';
 import './modify/boundary-grips.js';
 import './modify/grips-slabs.js';
