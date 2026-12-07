@@ -5,9 +5,15 @@
 //! point is a grid point of the solved sketch, so each test is an orientation of three points,
 //! a whole number held exactly in an `i128`.
 //!
-//! Written here, not taken from a library: the ones that exist work in floating point, which tells
-//! a touch from a miss only within a tolerance; this takes a loop of a few dozen sides, side
-//! against side.
+//! Written here, not taken from elsewhere: the libraries that exist work in floating point, which
+//! tells a touch from a miss only within a tolerance. The workspace's exact tests of the kind,
+//! construct-slabs' outline check (`boundary.rs`) and construct-regen's floor edges, are private
+//! to crates that sit above this one (construct-regen depends on it; construct-slabs on walls and
+//! the model), so taking either would make a cycle or pull an element crate under the families.
+//! This is the same test as construct-slabs' (orientations of three points, then the box check
+//! for a point on a line), on points already bounded: the checker passes on only points within
+//! the solver's range (`check.rs`'s `drawn_loop`), and the evaluator's are solved points. A loop
+//! of a few dozen sides is taken side against side.
 
 #![allow(
     clippy::arithmetic_side_effects,

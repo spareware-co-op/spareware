@@ -666,6 +666,96 @@ fn the_checker_refuses_a_profile_that_crosses_itself() {
     );
 }
 
+/// The grate with its fourth corner held `drop` below the base line, a type's value: drawn as a
+/// square, so the checker says nothing. At 25 mm (under half the 100 mm grate) the loop is a plain
+/// four-sided outline and the type builds; at 250 mm (past half the 150 mm grate) its third side
+/// crosses its first, and evaluating refuses that type, its void and its solid, by name.
+#[test]
+fn a_type_whose_values_cross_the_loop_is_refused_when_evaluated() {
+    let text = edit(WASTE, |v| {
+        v["parameters"].as_array_mut().unwrap().push(json!({
+            "key": "drop",
+            "definition": {
+                "id": "01KAXF3M1Y0F100RWASTE00004.drop",
+                "name": "Corner drop",
+                "kind": "length",
+                "holder": "type",
+                "choices": []
+            },
+            "default": "length:q0:160000"
+        }));
+        for (ty, drop) in [(0, "length:q0:160000"), (1, "length:q0:1600000")] {
+            v["types"][ty]["values"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({ "parameter": "drop", "value": drop }));
+        }
+        let sketches = v["sketches"].as_array_mut().unwrap();
+        let plan = sketches.iter_mut().find(|s| s["key"] == "plan").unwrap();
+        for c in plan["constraints"].as_array_mut().unwrap() {
+            if c["point"] == "g4" && c["line"] == "base" {
+                c["length"] = json!("drop");
+                c["side"] = json!("right");
+            }
+        }
+    });
+    assert_eq!(problems(&text), Vec::<construct_families::Problem>::new());
+    let recipe = read(&text);
+    let plain = TypeValues::of(&recipe, &key("w100")).unwrap();
+    assert_eq!(voids(&recipe, &plain).unwrap().voids.len(), 1);
+    let bow = TypeValues::of(&recipe, &key("w150")).unwrap();
+    let e = voids(&recipe, &bow).unwrap_err();
+    assert_eq!(
+        (e.place(), e.reason()),
+        (&Place::Void(key("cut")), &Reason::CrossesItself)
+    );
+    let fixture = Fixture::new();
+    let e = loadable(&recipe, &fixture.library(), Limits::DEFAULT).unwrap_err();
+    let LoadRefusal::Type { key: ty, error } = &e else {
+        panic!("{e}");
+    };
+    assert_eq!(ty.as_str(), "w150");
+    assert_eq!(error.reason(), &Reason::CrossesItself);
+}
+
+/// A loop drawn at the far ends of what a stored length holds is not tested for crossing (its
+/// arithmetic would overflow): the checker passes it over, and loading refuses the family because
+/// its points lie beyond the solver's range.
+#[test]
+fn a_loop_drawn_beyond_the_solvers_range_is_refused_without_overflow() {
+    let text = edit(WASTE, |v| {
+        let sketches = v["sketches"].as_array_mut().unwrap();
+        let plan = sketches.iter_mut().find(|s| s["key"] == "plan").unwrap();
+        let far = "length:q0:9223372036854775807";
+        let near = "length:q0:-9223372036854775807";
+        for point in plan["points"].as_array_mut().unwrap() {
+            let (x, y) = match point["key"].as_str().unwrap() {
+                "g1" => (near, near),
+                "g2" => (far, near),
+                "g3" => (far, far),
+                "g4" => (near, far),
+                _ => continue,
+            };
+            point["x"] = json!(x);
+            point["y"] = json!(y);
+        }
+    });
+    let found = problems(&text);
+    assert!(
+        !found
+            .iter()
+            .any(|p| matches!(p.kind(), ProblemKind::CrossesItself)),
+        "{found:#?}"
+    );
+    let fixture = Fixture::new();
+    let e = loadable(&read(&text), &fixture.library(), Limits::DEFAULT).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "its type w100 does not build: step grate: sketch plan, g1: the sketch solver does not \
+         take it: a coordinate or length is beyond 171.8 km (2^40 grid steps)"
+    );
+}
+
 /// A family that hangs from a ceiling reads, writes and checks as one, and has no opening: what
 /// it cuts there is its voids'.
 #[test]

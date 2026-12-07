@@ -17,6 +17,7 @@ use construct_categories::{CategoryId, CategoryTable};
 use construct_formulas::{Entry, Expr, FormulaError, evaluate, parse, value_of};
 use construct_materials::{MaterialId, Materials};
 use construct_params::{Definition, Holder, Kind, ParamError, Value};
+use construct_solver::COORD_LIMIT;
 use kit_core::Id;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1258,10 +1259,11 @@ impl<'r> Checker<'r, '_> {
     }
 }
 
-/// Whether the lines make one closed loop: three or more, each sharing a point with the next,
-/// the last with the first.
 /// The corners of the closed loop `edges` as its sketch is drawn, in loop order, in grid steps;
-/// None when a point's coordinate is not a stored length (refused by name elsewhere).
+/// None when a point's coordinate is not a stored length, or lies beyond the solver's range
+/// ([`COORD_LIMIT`] steps from the origin either way): each is refused by name elsewhere (the
+/// latter when the family is evaluated, as out of range), and the loop test's exact arithmetic
+/// holds only within that range.
 fn drawn_loop(sketch: &Sketch, items: &Items<'_>, edges: &[Key]) -> Option<Vec<[i64; 2]>> {
     let ends: Vec<(&str, &str)> = edges
         .iter()
@@ -1274,7 +1276,9 @@ fn drawn_loop(sketch: &Sketch, items: &Items<'_>, edges: &[Key]) -> Option<Vec<[
         order.push(if *start == at { end } else { start });
     }
     let step = |text: &str| match Value::from_stored(text) {
-        Some(Value::Length(length)) => Some(length.steps()),
+        Some(Value::Length(length)) => {
+            Some(length.steps()).filter(|s| (-COORD_LIMIT..=COORD_LIMIT).contains(s))
+        }
         _ => None,
     };
     order
@@ -1286,6 +1290,8 @@ fn drawn_loop(sketch: &Sketch, items: &Items<'_>, edges: &[Key]) -> Option<Vec<[
         .collect()
 }
 
+/// Whether the lines make one closed loop: three or more, each sharing a point with the next,
+/// the last with the first.
 fn closed(items: &Items<'_>, edges: &[Key]) -> bool {
     let ends: Option<Vec<(&str, &str)>> = edges
         .iter()
