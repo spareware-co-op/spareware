@@ -22,8 +22,10 @@ await anna.waitForFunction(
 );
 // The places Anna clicks, each on its wall, chosen before the walls are drawn where nothing of the
 // plan is drawn (the grids and marks of other sections are in every plan): each as wanted, else
-// the nearest free place along its wall, a quarter metre at a time, within the wall. What each
-// cut leaves is worked out from the place chosen.
+// the nearest free place along its wall, a quarter metre at a time, within the wall. The three
+// walls that stand alone (s, m1, m2) may also be drawn a quarter metre either side of where they
+// are wanted, where a grid runs along their line. What each cut leaves, and where those three
+// run, are worked out from the places chosen.
 const tsWant = {
   c1: [[2000, 1000], 0, [1200, 3800]],
   c2: [[5000, 3000], 1, [2200, 3800]],
@@ -48,13 +50,18 @@ const tsAt = await anna.evaluate((want) => {
   };
   const chosen = {};
   for (const [name, [at, axis, [low, high]]] of Object.entries(want)) {
-    for (const step of [0, 250, -250, 500, -500, 750, -750, 1000, -1000]) {
-      const place = [...at];
-      place[axis] += step;
-      if (place[axis] >= low && place[axis] <= high && free(place)) {
-        chosen[name] = place;
-        break;
+    const sideways = ['s', 'm1', 'm2'].includes(name) ? [0, 250, -250] : [0];
+    for (const side of sideways) {
+      for (const step of [0, 250, -250, 500, -500, 750, -750, 1000, -1000]) {
+        const place = [...at];
+        place[axis] += step;
+        place[1 - axis] += side;
+        if (place[axis] >= low && place[axis] <= high && free(place)) {
+          chosen[name] = place;
+          break;
+        }
       }
+      if (chosen[name]) break;
     }
   }
   return chosen;
@@ -65,9 +72,9 @@ const tsWalls = {
   'W-tsc1': [[1000, 1000], [4000, 1000]],
   'W-tsc2': [[5000, 2000], [5000, 4000]],
   'W-tsb': [[9500, 1500], [9500, 5000]],
-  'W-tss': [[6500, 2000], [8000, 2000]],
-  'W-tsm1': [[6500, 3000], [8000, 3000]],
-  'W-tsm2': [[6500, 4000], [8000, 4000]],
+  'W-tss': [[6500, tsAt.s[1]], [8000, tsAt.s[1]]],
+  'W-tsm1': [[6500, tsAt.m1[1]], [8000, tsAt.m1[1]]],
+  'W-tsm2': [[6500, tsAt.m2[1]], [8000, tsAt.m2[1]]],
   'W-tsp': [[1000, 6000], [7000, 6000]],
   'W-tsi': [[8000, 6000], [12000, 6000]],
   'W-tsg': [[1000, 8000], [7000, 8000]],
@@ -173,7 +180,7 @@ if (!tsRefused) {
   throw new Error(`FAILED: two parallel walls are refused in the tool's panel (${JSON.stringify(said)}; ends ${JSON.stringify([await tsEnds('W-tsm1'), await tsEnds('W-tsm2')])})`);
 }
 const tsParallel = await anna.evaluate(() => document.querySelector('#pv-side [data-problem="modify"]').textContent);
-check(tsSame(await tsEnds('W-tsm1'), [[6500, 3000], [8000, 3000]]) && tsSame(await tsEnds('W-tsm2'), [[6500, 4000], [8000, 4000]]), `two parallel walls are refused, in the server's words in the tool's panel, and stay as they were (${tsParallel})`);
+check(tsSame(await tsEnds('W-tsm1'), tsWalls['W-tsm1']) && tsSame(await tsEnds('W-tsm2'), tsWalls['W-tsm2']), `two parallel walls are refused, in the server's words in the tool's panel, and stay as they were (${tsParallel})`);
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => S.tool === 'select');
 
@@ -182,7 +189,7 @@ await tsTool('trimone');
 await tsUnbacked('Trim/Extend Single Element');
 await tsHeld(...tsAt.b);
 await clickModel(anna, ...tsAt.s);
-await tsBecomes('W-tss', [[6500, 2000], [9500, 2000]], 'Single runs the wall on to the boundary wall\'s line, 9500');
+await tsBecomes('W-tss', [[6500, tsAt.s[1]], [9500, tsAt.s[1]]], 'Single runs the wall on to the boundary wall\'s line, 9500');
 check(await anna.evaluate(() => S.tool === 'trimone' && !S.pend), 'the boundary is let go of, and the tool stays on for the next');
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => S.tool === 'select');
@@ -191,9 +198,9 @@ await anna.waitForFunction(() => S.tool === 'select');
 await tsTool('trimmany');
 await tsHeld(...tsAt.b);
 await clickModel(anna, ...tsAt.m1);
-await tsBecomes('W-tsm1', [[6500, 3000], [9500, 3000]], 'Multiple runs the first wall to the boundary');
+await tsBecomes('W-tsm1', [[6500, tsAt.m1[1]], [9500, tsAt.m1[1]]], 'Multiple runs the first wall to the boundary');
 await clickModel(anna, ...tsAt.m2);
-await tsBecomes('W-tsm2', [[6500, 4000], [9500, 4000]], 'and the second to the same boundary, which stays picked');
+await tsBecomes('W-tsm2', [[6500, tsAt.m2[1]], [9500, tsAt.m2[1]]], 'and the second to the same boundary, which stays picked');
 check(await anna.evaluate(() => S.tool === 'trimmany' && Boolean(S.pend)), 'the boundary stays picked until Esc');
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => S.tool === 'trimmany' && !S.pend);

@@ -429,7 +429,26 @@ const nvRegionOf = async ([first, second]) => {
   return { mag: (mag * zoom) / now.zoom, middle: [(a.x + b.x) / 2, (a.y + b.y) / 2] };
 };
 // Waits until the plan is shown as near as `region` says.
-const nvZoomedToRegion = (region) => until(nvMag, (mag) => nvNear(mag, region.mag), `the plan is zoomed to the box (${region.mag} px a mm)`);
+// Waits until the plan is shown as near as `region` says; if it never is, says how near it is and
+// what else the page shows that could change the drawing's size (the selection, the options bar, the tabs).
+const nvZoomedToRegion = async (region) => {
+  try {
+    return await until(nvMag, (mag) => nvNear(mag, region.mag), `the plan is zoomed to the box (${region.mag} px a mm)`);
+  } catch (error) {
+    const said = await anna.evaluate((sel) => {
+      const drawing = document.querySelector(sel).getBoundingClientRect();
+      return {
+        size: [drawing.width, drawing.height],
+        zoom: S.zoom,
+        sel: S.sel,
+        tool: S.tool,
+        optbar: document.querySelector('#optbar')?.textContent?.slice(0, 80) ?? null,
+        tabs: [...document.querySelectorAll('#ribbon [role="tab"]')].map((t) => t.textContent).join('|'),
+      };
+    }, nvSvg);
+    throw new Error(`${error.message} (it is ${await nvMag()} px a mm; ${JSON.stringify(said)})`);
+  }
+};
 // Whether the plan shows a region: how near, and its viewBox's middle at the region's.
 const nvShowsRegion = async (region) => {
   const [x, y, w, h] = await nvBox(anna);
