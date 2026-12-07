@@ -111,8 +111,15 @@ check(await anna.evaluate(() => S.tool === 'trim' && !S.pend), 'the tool stays o
 await shot(anna, 'anna-trim-corner');
 // Two parallel walls never meet: refused in the server's words, nothing changed.
 await clickModel(anna, 7000, 3000);
+await anna.waitForSelector('#pv-side [data-trim-held]');
 await clickModel(anna, 7000, 4000);
-await anna.waitForFunction(() => Boolean(document.querySelector('#pv-side [data-problem="modify"]')?.textContent));
+const tsRefused = await anna
+  .waitForFunction(() => Boolean(document.querySelector('#pv-side [data-problem="modify"]')?.textContent), null, { timeout: 30000 })
+  .then(() => true, () => false);
+if (!tsRefused) {
+  const said = await anna.evaluate(() => ({ problem: window.spare.problems?.get?.('modify') ?? null, held: S.pend, tool: S.tool, pending: window.spare.pending.length, toast: document.querySelector('#toast-m')?.textContent ?? '', panel: document.querySelector('#pv-side [data-modify-tool]')?.outerHTML?.slice(0, 300) ?? null }));
+  throw new Error(`FAILED: two parallel walls are refused in the tool's panel (${JSON.stringify(said)}; ends ${JSON.stringify([await tsEnds('W-tsm1'), await tsEnds('W-tsm2')])})`);
+}
 const tsParallel = await anna.evaluate(() => document.querySelector('#pv-side [data-problem="modify"]').textContent);
 check(tsSame(await tsEnds('W-tsm1'), [[6500, 3000], [8000, 3000]]) && tsSame(await tsEnds('W-tsm2'), [[6500, 4000], [8000, 4000]]), `two parallel walls are refused, in the server's words in the tool's panel, and stay as they were (${tsParallel})`);
 await anna.keyboard.press('Escape');
