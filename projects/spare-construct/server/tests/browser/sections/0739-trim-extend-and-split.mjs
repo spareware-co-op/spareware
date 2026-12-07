@@ -76,6 +76,20 @@ const tsTool = async (tool) => {
   await anna.waitForFunction((t) => S.tool === t, tool);
 };
 const tsUnbacked = async (tool) => check((await anna.evaluate(() => window.spare.ribbonUnbacked())).length === 0, `with ${tool} up, every entry of the ribbon runs something real`);
+// A pick that the tool holds (a corner's first wall, a boundary, an inner segment's first point):
+// clicked, then waited for in the tool's panel; if it never shows, what is under the click and what
+// the page said.
+const tsHeld = async (x, y) => {
+  await clickModel(anna, x, y);
+  const held = await anna.waitForSelector('#pv-side [data-trim-held]', { timeout: 30000 }).then(() => true, () => false);
+  if (held) return;
+  const [sx, sy] = await onScreen(anna, x, y);
+  const said = await anna.evaluate(([px, py]) => {
+    const hit = document.elementFromPoint(px, py);
+    return { under: hit ? `${hit.localName}.${String(hit.className?.baseVal ?? hit.className)} in ${hit.closest('[data-id]')?.dataset.id ?? hit.closest('[id]')?.id ?? 'nothing'}` : 'nothing', tool: S.tool, pend: S.pend, toast: document.getElementById('toast-m')?.textContent ?? '', hint: document.getElementById('hint')?.textContent ?? '' };
+  }, [sx, sy]);
+  throw new Error(`FAILED: the tool holds the pick at ${x}, ${y} (${JSON.stringify(said)})`);
+};
 
 // 1. The buttons, and the letters.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Modify' }).first().click();
@@ -102,16 +116,14 @@ await anna.waitForFunction(() => S.tool === 'select');
 // 2. To Corner: two walls that do not meet run to their corner, and the tool stays on.
 await tsTool('trim');
 await tsUnbacked('Trim/Extend to Corner');
-await clickModel(anna, 2000, 1000);
-await anna.waitForSelector('#pv-side [data-trim-held]');
+await tsHeld(2000, 1000);
 await clickModel(anna, 5000, 3000);
 await tsBecomes('W-tsc1', [[1000, 1000], [5000, 1000]], 'To Corner runs the first wall on to the corner, 5000, 1000');
 await tsBecomes('W-tsc2', [[5000, 1000], [5000, 4000]], 'and the second back to it, its part clicked kept');
 check(await anna.evaluate(() => S.tool === 'trim' && !S.pend), 'the tool stays on, for the next pair');
 await shot(anna, 'anna-trim-corner');
 // Two parallel walls never meet: refused in the server's words, nothing changed.
-await clickModel(anna, 7000, 3000);
-await anna.waitForSelector('#pv-side [data-trim-held]');
+await tsHeld(7000, 3000);
 await clickModel(anna, 7000, 4000);
 const tsRefused = await anna
   .waitForFunction(() => Boolean(document.querySelector('#pv-side [data-problem="modify"]')?.textContent), null, { timeout: 30000 })
@@ -128,8 +140,7 @@ await anna.waitForFunction(() => S.tool === 'select');
 // 3. Single: a wall runs to the boundary wall's line.
 await tsTool('trimone');
 await tsUnbacked('Trim/Extend Single Element');
-await clickModel(anna, 9500, 2500);
-await anna.waitForSelector('#pv-side [data-trim-held]');
+await tsHeld(9500, 2500);
 await clickModel(anna, 7000, 2000);
 await tsBecomes('W-tss', [[6500, 2000], [9500, 2000]], 'Single runs the wall on to the boundary wall\'s line, 9500');
 check(await anna.evaluate(() => S.tool === 'trimone' && !S.pend), 'the boundary is let go of, and the tool stays on for the next');
@@ -138,8 +149,7 @@ await anna.waitForFunction(() => S.tool === 'select');
 
 // 4. Multiple: two walls run to one boundary, which stays.
 await tsTool('trimmany');
-await clickModel(anna, 9500, 2500);
-await anna.waitForSelector('#pv-side [data-trim-held]');
+await tsHeld(9500, 2500);
 await clickModel(anna, 7000, 3000);
 await tsBecomes('W-tsm1', [[6500, 3000], [9500, 3000]], 'Multiple runs the first wall to the boundary');
 await clickModel(anna, 7000, 4000);
@@ -174,8 +184,7 @@ pass('and the new piece is gone');
 // 6. Delete Inner Segment: two clicks on one wall cut away the part between them.
 await anna.click('#ribbon [data-rb-body="tool"] [data-act="stacksplitinner"]');
 await anna.waitForSelector('#ribbon [data-rb-body="tool"] [data-act="stacksplitinner"][aria-pressed="true"]');
-await clickModel(anna, 9000, 6000);
-await anna.waitForSelector('#pv-side [data-trim-held]');
+await tsHeld(9000, 6000);
 await clickModel(anna, 11000, 6000);
 await tsBecomes('W-tsi', [[8000, 6000], [9000, 6000]], 'Delete Inner Segment cuts away the part between the two clicks: the wall keeps 8000 to 9000');
 const tsInner = await until(tsNewWalls, (ids) => ids.length === 1, 'the outer piece past the second click is made');
