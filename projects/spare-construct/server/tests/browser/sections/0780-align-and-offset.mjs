@@ -2,6 +2,7 @@ console.log('\n   Align and offset');
 // Covers: app/tools/modify/align.js app/tools/modify/offset.js app/tools/modify/lines.js
 //   app/tools/modify/common.js app/tools/annotate/detail.js crates/construct-modify/src/align.rs
 //   crates/construct-api/src/cloud/modify.rs crates/construct-modify/src/ends.rs
+//   crates/construct-modify/src/chain.rs
 // Anna makes a level of her own and opens its plan, finds clear ground on it (nothing drawn there
 // that a click could take, such as the model's grids) and draws a wall and two grid lines in it,
 // one along the wall and one across it. With Align, preferring wall centres, she clicks the grid
@@ -12,8 +13,9 @@ console.log('\n   Align and offset');
 // and Copy on, a click on one
 // side of the wall makes a copy 500 mm to that side; with Copy off, a click beside the grid along
 // the wall moves it 1 m to that side. A reference plane is offset 1 m, then aligned back onto a
-// detail line drawn with the Detail Line tool, each exactly. Every body is the server's in both
-// browsers.
+// detail line drawn with the Detail Line tool, each exactly. With Tab, an L of two joined walls is
+// offset 300 mm in as one chain, meeting at its own corner, exactly. Every body is the server's in
+// both browsers.
 // A level of her own (the align deck, 50 m up, so its plan holds nothing of the building) and its
 // floor plan, opened on both pages, on the Architecture discipline and tab.
 const aoLevel = { level: 'AO-L', name: 'Align deck', elevation: '50000 mm' };
@@ -83,10 +85,11 @@ const [aoX, aoY] = await anna.evaluate(() => {
   // Every point the section clicks or reads, from the corner: the wall's ends and middle, the two
   // grids' ends, the reference's click, a point on the cross grid, and the copy's line.
   const points = [[600, 1000], [2400, 1000], [1500, 1000], [0, 2000], [3000, 2000], [2800, 2000], [3500, 0], [3500, 3000], [3500, 1500], [1500, 500],
-    [200, 2300], [1000, 2300], [1800, 2300], [200, 2800], [1000, 2800], [1800, 2800], [1000, 3800]];
+    [200, 2300], [1000, 2300], [1800, 2300], [200, 2800], [1000, 2800], [1800, 2800], [1000, 3800],
+    [3900, 400], [4600, 400], [5400, 400], [5400, 1400], [5400, 2400], [4600, 700], [5100, 1400]];
   const clear = (x0, y0) => !points.some(([x, y]) => taken(x0 + x, y0 + y));
   for (let y0 = Math.ceil((from.y + 300) / 500) * 500; y0 + 3600 <= to.y; y0 += 500) {
-    for (let x0 = Math.ceil((from.x + 300) / 500) * 500; x0 + 4100 <= to.x; x0 += 500) if (clear(x0, y0)) return [x0, y0];
+    for (let x0 = Math.ceil((from.x + 300) / 500) * 500; x0 + 5600 <= to.x; x0 += 500) if (clear(x0, y0)) return [x0, y0];
   }
   return [null, null, from, to];
 });
@@ -376,6 +379,58 @@ await aoClick(anna, aoX + 1000, aoY + 2300);
 await anna.waitForSelector('#pv-canvas [data-align-reference-line]', { state: 'attached' });
 await aoClick(anna, aoX + 1000, aoY + 3800);
 await aoPlaneAt(aoY + 2300, 'Align with the detail line as the reference brings the plane onto it, exactly, in both browsers');
+await anna.keyboard.press('Escape');
+
+// A chain of walls offset at once (piece A214): an L, (3800, 400)-(5400, 400) and (5400, 400)-(5400,
+// 2400), joined at its corner. Offset, Copy off and 300 mm; Tab turns the chain on; a click on the
+// first wall's inner half moves both walls 300 mm in, meeting at their own corner, read exactly from
+// the records both pages hold.
+const aoChain = ['W-aoc1', 'W-aoc2'];
+await anna.evaluate(
+  ([ids, level, x, y]) => {
+    window.spare.edit('wall.draw', { element: ids[0], type: 'wall-concrete-200', level, start: [`${x + 3800} mm`, `${y + 400} mm`], end: [`${x + 5400} mm`, `${y + 400} mm`], height: '3000 mm' });
+    window.spare.edit('wall.draw', { element: ids[1], type: 'wall-concrete-200', level, start: [`${x + 5400} mm`, `${y + 400} mm`], end: [`${x + 5400} mm`, `${y + 2400} mm`], height: '3000 mm' });
+  },
+  [aoChain, aoLevel.level, aoX, aoY],
+);
+// A wall's ends as a page holds its record, in model millimetres: [[x, y], [x, y]].
+const aoWallEnds = (page, id) =>
+  page.evaluate((one) => {
+    const piece = window.spare.elements.get(one);
+    const mm = (text) => Number(String(text).split(':').pop()) / 6400;
+    const { start, end } = piece?.el.recipe.args ?? {};
+    const { x, y } = piece?.el.placement ?? {};
+    return start && end ? [[mm(start[0]) + x, mm(start[1]) + y], [mm(end[0]) + x, mm(end[1]) + y]] : null;
+  }, id);
+const aoChainIs = async (want, label) => {
+  for (const page of [anna, ben]) {
+    let got = null;
+    const same = () => got.every((ends, k) => ends && ends.every((p, j) => p.every((v, i) => Math.abs(v - want[k][j][i]) < 0.01)));
+    for (let tries = 0; tries < 150; tries += 1) {
+      got = await Promise.all(aoChain.map((id) => aoWallEnds(page, id)));
+      if (same()) break;
+      await page.waitForTimeout(200);
+    }
+    check(same(), `${label} (${page === anna ? 'Anna' : 'Ben'}: ${JSON.stringify(got)})`);
+  }
+};
+await aoChainIs(
+  [[[aoX + 3800, aoY + 400], [aoX + 5400, aoY + 400]], [[aoX + 5400, aoY + 400], [aoX + 5400, aoY + 2400]]],
+  'two walls stand joined in an L',
+);
+for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.element[data-id="${aoChain[1]}"] .body`);
+await aoTool(anna, 'offset');
+await anna.locator('#pv-side [data-key="modify-offsetDistance"]').fill('300 mm');
+await anna.locator('#pv-side [data-key="modify-offsetDistance"]').press('Enter');
+await anna.evaluate(() => document.activeElement?.blur());
+await anna.keyboard.press('Tab');
+await anna.waitForFunction(() => /chain of joined walls to/.test(document.getElementById('hint')?.textContent ?? ''));
+pass('Tab turns the chain on, and the prompt says so');
+await aoClick(anna, aoX + 4600, aoY + 450);
+await aoChainIs(
+  [[[aoX + 3800, aoY + 700], [aoX + 5100, aoY + 700]], [[aoX + 5100, aoY + 700], [aoX + 5100, aoY + 2400]]],
+  'with Tab, Offset moves the chain 300 mm in, the walls meeting at their own corner, exactly, in both browsers',
+);
 await anna.keyboard.press('Escape');
 await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {

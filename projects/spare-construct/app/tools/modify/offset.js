@@ -5,9 +5,14 @@
 // so a click on either half of it chooses that side. Works on what is under the pointer, not on
 // the selection.
 //
+// Tab (piece A214) turns the chain on and off: while it is on, a click on a wall offsets the chain
+// of walls joined to it end to end (register.chains, as Tab in the Select tool offers it), all to
+// the side clicked of that wall, `modify.offset` with `chain: true`. Where two walls met, their
+// moved lines meet; what a wall hosts keeps its place along it.
+//
 // Not here yet: the graphical way (the distance from two picked points).
 
-import { register } from '../../core/registry.js';
+import { firstAnswer, register } from '../../core/registry.js';
 import { say } from '../../core/state.js';
 import { hint } from '../../core/plan.js';
 import { canEdit, manage, problem } from '../../core/problems.js';
@@ -32,12 +37,38 @@ function place(at, event) {
     say(picked.why);
     return;
   }
-  const args = { elements: [picked.id], line: typedLine(picked.points), distance: V.offsetDistance, toward: typedPoint(at) };
+  const chain = chainOn() ? chainOf(picked.id) : null;
+  const elements = chain ? [picked.id, ...chain.filter((id) => id !== picked.id)] : [picked.id];
+  const args = { elements, line: typedLine(picked.points), distance: V.offsetDistance, toward: typedPoint(at) };
+  if (chain) args.chain = true;
   manage('modify.offset', V.offsetCopy ? { ...args, copy: copyKey() } : args, WHERE);
   $('#hint').innerHTML = hint();
 }
 
-hintOf('offset', () => '<b>Offset:</b> click a wall or a line on the side to offset it to. Esc to stop.');
+/** Whether Tab has turned the chain on, held in `S.pend` (which the core clears when the tool changes). */
+const chainOn = () => S.tool === 'offset' && S.pend?.offsetChain === true;
+
+/** The walls joined to `id` end to end, itself first among them, when there is more than itself. */
+function chainOf(id) {
+  const chain = firstAnswer('chains', (entry) => entry.chain(id));
+  return Array.isArray(chain) && new Set(chain).size > 1 ? [...new Set(chain)] : null;
+}
+
+// Tab over the plan while Offset is on, and no control has the keyboard: the chain on or off.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey || S.tool !== 'offset') return;
+  const free = event.target === document.body || event.target === document.documentElement || event.target.closest?.('#pv-canvas');
+  if (S.screen !== 'plan' || !free) return;
+  event.preventDefault();
+  S.pend = chainOn() ? null : { offsetChain: true };
+  $('#hint').innerHTML = hint();
+});
+
+hintOf('offset', () =>
+  chainOn()
+    ? '<b>Offset:</b> click a wall on the side to offset its chain of joined walls to. Tab for one wall or line; Esc to stop.'
+    : '<b>Offset:</b> click a wall or a line on the side to offset it to. Tab for a chain of joined walls; Esc to stop.',
+);
 
 /** Its panel: the distance and Copy, and the server's refusal. */
 function offsetPanel() {

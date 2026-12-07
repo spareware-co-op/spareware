@@ -73,7 +73,7 @@ fn a_chain_moved_meets_at_its_own_corner_and_keeps_its_doors_along_the_line() {
     assert_eq!(ends(&plan.changed[1]), [at(0, 1000), at(7000, 1000)]);
     assert_eq!(ends(&plan.changed[2]), [at(7000, 1000), at(7000, 6000)]);
     assert_eq!(on(&plan.changed[0]), (i("W-2"), 2000 * MM));
-    assert!(plan.made.is_empty());
+    assert_eq!(plan.made, []);
     assert_eq!(
         plan.hosts.iter().map(Id::to_string).collect::<Vec<_>>(),
         ["W-1", "W-2"]
@@ -123,7 +123,7 @@ fn a_chain_copied_carries_its_doors_joined_at_its_own_corner() {
         Some("K"),
     )
     .unwrap();
-    assert!(plan.changed.is_empty());
+    assert_eq!(plan.changed, []);
     let walls: Vec<&Element> = plan.made.iter().filter(|r| r.kind == "wall").collect();
     let doors: Vec<&Element> = plan.made.iter().filter(|r| r.kind == "door").collect();
     assert_eq!(walls.len(), 2);
