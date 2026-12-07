@@ -710,13 +710,13 @@ fn arc_points(from: Point, to: Point, arc: Arc) -> Vec<Point> {
     } else {
         BigInt::from(-1)
     };
-    let half = BigInt::from(1) << (WORK - 1);
-    // Twice the centre, in the working's fixed point, then halved and rounded once.
+    // Twice the centre, in the working's fixed point, then halved and rounded down once: the
+    // drawing is within a step of the true arc either way.
     let cx = ((big(from.x) + big(to.x)) << WORK) - &sign * &dy * &ratio;
     let cy = ((big(from.y) + big(to.y)) << WORK) + &sign * &dx * &ratio;
     let centre = [
-        i64::try_from(&((cx + &half) >> (WORK + 1))).unwrap_or(from.x),
-        i64::try_from(&((cy + &half) >> (WORK + 1))).unwrap_or(from.y),
+        i64::try_from(&(cx >> (WORK + 1))).unwrap_or(from.x),
+        i64::try_from(&(cy >> (WORK + 1))).unwrap_or(from.y),
     ];
     let start = trig::direction(
         &(big(from.x) - big(centre[0])),

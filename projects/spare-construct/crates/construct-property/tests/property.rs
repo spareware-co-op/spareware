@@ -313,6 +313,38 @@ fn an_arc_row_takes_its_chord_and_turns_the_short_way() {
 }
 
 #[test]
+fn a_half_circle_has_the_area_pi_r_squared_over_two_to_the_nearest_half_step() {
+    // Radius 64,000,001 steps: pi r² = 12,867,963,911,227,655.906 half square steps, so its
+    // nearest whole half step is ...656, rounded up; and radius 64,000,003, pi r² =
+    // ...400.358, rounded down.
+    for (radius, halves) in [
+        (64_000_001_i64, 12_867_963_911_227_656_i128),
+        (64_000_003, 12_867_964_715_475_400),
+    ] {
+        let lot = PropertyLine::new(
+            Point { x: 0, y: 0 },
+            Form::Sketch(vec![
+                line(Point {
+                    x: 2 * radius,
+                    y: 0,
+                }),
+                Side {
+                    to: Point { x: 0, y: 0 },
+                    arc: Some(Arc {
+                        radius: Length::from_steps(radius),
+                        turn: Turn::Left,
+                        large: false,
+                    }),
+                },
+            ]),
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(lot.area(), Some(Area::from_half_square_steps(halves)));
+    }
+}
+
+#[test]
 fn an_arc_that_turns_right_takes_its_segment_away() {
     // A 20 m square whose top side bows in by a quarter circle's segment of radius 20 m... no:
     // the top side, run west, turns right (clockwise), so it bows down into the square.
@@ -883,34 +915,43 @@ fn a_line_is_drawn_through_its_corners_and_along_its_arcs() {
     )
     .unwrap();
     assert_eq!(square.drawn(), [at(0, 0), at(10, 0), at(10, 10), at(0, 0)]);
-    // An arc of radius 20 m on a 20 m chord, each way and each length: every point between its
-    // ends on its circle to a step, on the side the arc bows to, and chords within 1 mm of it.
+    // An arc of radius 20 m on a 20 m chord from (3 m, 7 m), along a 3-4-5 slope to (15 m,
+    // 23 m), each way and each length: every point between its ends on its circle to within two
+    // steps, on the side of the chord it bows to, the chords within 1 mm of it, as many chords
+    // as a millimetre allows (the short arc's sixth of a turn at 50 chords a radian, 53; the
+    // long arc's five sixths, 262), and run one way round.
     let r = 20_000.0 * MM as f64;
-    for (turn, large, centre_y) in [
-        (Turn::Left, false, 17_320.508_075_688_77),
-        (Turn::Right, false, -17_320.508_075_688_77),
-        (Turn::Left, true, -17_320.508_075_688_77),
-        (Turn::Right, true, 17_320.508_075_688_77),
+    let (from, to) = (at(3, 7), at(15, 23));
+    let (fx, fy) = (from.x as f64, from.y as f64);
+    let (dx, dy) = ((to.x - from.x) as f64, (to.y - from.y) as f64);
+    // The centre lies square off the chord's middle by h = sqrt(r² - (c/2)²), on the left of
+    // the chord for a short arc turning left or a long arc turning right.
+    let h_over_c = (r * r - (r / 2.0).powi(2)).sqrt() / r;
+    for (turn, large, chords) in [
+        (Turn::Left, false, 53),
+        (Turn::Right, false, 53),
+        (Turn::Left, true, 262),
+        (Turn::Right, true, 262),
     ] {
-        let lot = PropertyLine::new(
-            at(0, 0),
-            Form::Sketch(vec![arc(at(20, 0), 20, turn, large)]),
-            vec![],
-        )
-        .unwrap();
+        let lot =
+            PropertyLine::new(from, Form::Sketch(vec![arc(to, 20, turn, large)]), vec![]).unwrap();
         let drawn = lot.drawn();
-        assert_eq!(drawn.first(), Some(&at(0, 0)));
-        assert_eq!(drawn.last(), Some(&at(20, 0)));
-        let (cx, cy) = (10_000.0 * MM as f64, centre_y * MM as f64);
-        let inner = &drawn[1..drawn.len() - 1];
-        assert!(inner.len() > 10, "{turn:?} {large}: {}", inner.len());
-        for p in inner {
+        assert_eq!(drawn.first(), Some(&from));
+        assert_eq!(drawn.last(), Some(&to));
+        assert_eq!(drawn.len(), chords + 1, "{turn:?} {large}");
+        let left = (turn == Turn::Left) != large;
+        let sign = if left { 1.0 } else { -1.0 };
+        let (cx, cy) = (
+            fx + dx / 2.0 - sign * h_over_c * dy,
+            fy + dy / 2.0 + sign * h_over_c * dx,
+        );
+        for p in &drawn[1..drawn.len() - 1] {
             let d = (p.x as f64 - cx).hypot(p.y as f64 - cy);
             assert!((d - r).abs() < 2.0, "{turn:?} {large}: {p:?} {d}");
-            // Run east and turning left (anticlockwise), an arc keeps below the chord, short or
-            // long: the long one goes round its centre south of the chord.
-            let below = p.y < 0;
-            assert_eq!(below, turn == Turn::Left, "{turn:?} {large}: {p:?}");
+            // Turning left (anticlockwise), an arc keeps to the right of its chord, short or
+            // long; turning right, to the left.
+            let cross = dx * (p.y as f64 - fy) - dy * (p.x as f64 - fx);
+            assert_eq!(cross < 0.0, turn == Turn::Left, "{turn:?} {large}: {p:?}");
         }
         for pair in drawn.windows(2) {
             let mx = (pair[0].x + pair[1].x) as f64 / 2.0;
@@ -920,7 +961,6 @@ fn a_line_is_drawn_through_its_corners_and_along_its_arcs() {
                 "{turn:?} {large}"
             );
         }
-        // Successive points run one way round.
         let angle = |p: &Point| (p.y as f64 - cy).atan2(p.x as f64 - cx);
         let mut sweep = 0.0;
         for pair in drawn.windows(2) {
@@ -941,4 +981,19 @@ fn a_line_is_drawn_through_its_corners_and_along_its_arcs() {
         };
         assert!((sweep - signed).abs() < 1e-6, "{turn:?} {large}: {sweep}");
     }
+    // A short arc whose chords would stray less than a millimetre is drawn by its ends alone.
+    let flat = PropertyLine::new(
+        at(0, 0),
+        Form::Sketch(vec![Side {
+            to: Point { x: 64_000, y: 0 },
+            arc: Some(Arc {
+                radius: m(1),
+                turn: Turn::Left,
+                large: false,
+            }),
+        }]),
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(flat.drawn(), [at(0, 0), Point { x: 64_000, y: 0 }]);
 }
