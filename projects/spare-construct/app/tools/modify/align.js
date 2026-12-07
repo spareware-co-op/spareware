@@ -3,7 +3,8 @@
 // it: the element moves square to the reference, what it hosts with it. `modify.align`, one undo
 // step for each element lined up. With Multiple alignment the reference is kept for the next
 // element; otherwise the next click picks a new reference. Esc lets go of a reference, then ends
-// the tool. Works on what is under the pointer, not on the selection.
+// the tool. Works on what is under the pointer, not on the selection. A wall's end face picked
+// square to the reference moves that end alone, the wall growing or shrinking (piece A212).
 //
 // Prefer: wall faces or wall centres, which of a wall's lines a click takes when it is near both.
 
@@ -45,7 +46,12 @@ function place(at, event) {
     say('Pick a line of another element to bring onto the reference.');
     return;
   }
-  manage('modify.align', { elements: [picked.id], reference: typedLine(reference.points), line: typedLine(picked.points) }, WHERE);
+  // A wall's end face, picked square to the reference: that end alone moves (piece A212).
+  const args =
+    picked.what === 'end'
+      ? { elements: [picked.id], reference: typedLine(reference.points), end: picked.end === 0 ? 'start' : 'end' }
+      : { elements: [picked.id], reference: typedLine(reference.points), line: typedLine(picked.points) };
+  manage('modify.align', args, WHERE);
   if (!V.multipleAlign) S.pend = null;
   $('#hint').innerHTML = hint();
 }

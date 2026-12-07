@@ -32,8 +32,9 @@ function idUnder(event) {
 
 /**
  * The lines of an element: `[{ what, points }]`, `what` one of `face` (a wall's finish face),
- * `centre` (a wall's centre line) or `line` (a grid, a plane or a detail line). None for an
- * element with no straight line.
+ * `centre` (a wall's centre line), `end` (a wall's end face, square to it through its start or its
+ * end, `end` 0 or 1: Align moves that end alone, piece A212) or `line` (a grid, a plane or a detail
+ * line). None for an element with no straight line.
  */
 function linesOf(id) {
   const piece = C.elements.get(id);
@@ -58,6 +59,14 @@ function linesOf(id) {
       { what: 'face', points: at(line.exterior) },
       { what: 'face', points: at(line.interior) },
       { what: 'centre', points: at((line.exterior + line.interior) / 2) },
+      ...[line.start, line.end].map((p, end) => ({
+        what: 'end',
+        end,
+        points: [
+          [ox + p[0], oy + p[1]],
+          [ox + p[0] - dy, oy + p[1] + dx],
+        ],
+      })),
     ];
   }
   const datum = C.datums?.get(C.model?.id)?.get(id);
@@ -101,7 +110,7 @@ function lineAt(event, at, { prefer = 'faces', along = null } = {}) {
   const first = lines.some((line) => line.what === wanted) ? lines.filter((line) => line.what === wanted || line.what === 'line') : lines;
   const click = [at.x * STEPS_PER_MM, at.y * STEPS_PER_MM];
   const [nearest] = first.slice().sort((a, b) => distanceTo(a.points, click) - distanceTo(b.points, click));
-  return { id, points: nearest.points };
+  return { id, points: nearest.points, what: nearest.what, end: nearest.end };
 }
 
 export { idUnder, lineAt, linesOf, parallel, typedLine, typedPoint };

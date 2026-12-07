@@ -163,6 +163,44 @@ pub fn offset(line: Line, distance: i64, toward: Steps) -> Result<Steps, ModifyE
     ])
 }
 
+/// Where the end `wall[which]` of a wall from `wall[0]` to `wall[1]` goes when its end face is
+/// aligned onto `reference` (piece A212): along the wall's own line to where that line meets the
+/// reference, the nearest whole step on each axis, so only that end moves and the wall grows or
+/// shrinks. The end face, square to the wall at that end, must be parallel to the reference within
+/// [`TOLERANCE`] over a face as long as the wall, as [`aligned`] asks, and is refused as it
+/// refuses (already on the reference, not parallel).
+///
+/// # Errors
+///
+/// [`ModifyError::NoDirection`], [`ModifyError::NotParallel`], [`ModifyError::AlreadyThere`],
+/// [`ModifyError::TooLarge`].
+pub fn end_onto(reference: Line, wall: Line, which: usize) -> Result<Steps, ModifyError> {
+    let axis = direction(wall)?;
+    let at = *wall.get(which).ok_or(ModifyError::NoDirection)?;
+    // The end face: square to the wall, through the end, as long as the wall.
+    let [ax, ay] = &axis;
+    let face_end = [BigInt::from(at[0]) - ay, BigInt::from(at[1]) + ax];
+    let face = [at, steps(face_end)?];
+    aligned(reference, face)?;
+    // The wall's line meets the reference's at `at + t axis`, t = (d x (r - at)) / (d x axis).
+    let d = direction(reference)?;
+    let [reference_start, _] = reference;
+    let tn = cross(&d, &minus(&big(at), &big(reference_start)));
+    let td = cross(&d, &axis);
+    // `nearest` wants its denominator above zero.
+    let (tn, td) = if td.is_negative() {
+        (-tn, -td)
+    } else {
+        (tn, td)
+    };
+    let [px, py] = big(at);
+    let [ax, ay] = axis;
+    steps([
+        nearest(&(px * &td + ax * &tn), &td),
+        nearest(&(py * &td + ay * &tn), &td),
+    ])
+}
+
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,

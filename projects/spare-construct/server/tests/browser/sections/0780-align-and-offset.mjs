@@ -1,13 +1,15 @@
 console.log('\n   Align and offset');
 // Covers: app/tools/modify/align.js app/tools/modify/offset.js app/tools/modify/lines.js
 //   app/tools/modify/common.js app/tools/annotate/detail.js crates/construct-modify/src/align.rs
-//   crates/construct-api/src/cloud/modify.rs
+//   crates/construct-api/src/cloud/modify.rs crates/construct-modify/src/ends.rs
 // Anna makes a level of her own and opens its plan, finds clear ground on it (nothing drawn there
 // that a click could take, such as the model's grids) and draws a wall and two grid lines in it,
 // one along the wall and one across it. With Align, preferring wall centres, she clicks the grid
 // along the wall, then the wall: its centre lands on the grid line, in Ben's browser too, and one
-// undo takes it back. Preferring faces, the face she clicks nearer lands on the grid instead; undone. A grid
-// across the reference is turned away in words. With Offset, 500 mm and Copy on, a click on one
+// undo takes it back. Preferring faces, the face she clicks nearer lands on the grid instead;
+// undone. A grid across the reference is turned away in words. The grid across the wall as the
+// reference and the wall near its end: that end alone moves onto it; undone. With Offset, 500 mm
+// and Copy on, a click on one
 // side of the wall makes a copy 500 mm to that side; with Copy off, a click beside the grid along
 // the wall moves it 1 m to that side. Every body is the server's in both browsers.
 // A level of her own (the align deck, 50 m up, so its plan holds nothing of the building) and its
@@ -253,6 +255,63 @@ await aoClick(anna, aoX + 2800, aoY + 2000);
 await aoClick(anna, aoX + 3500, aoY + 1500);
 await anna.waitForFunction(() => /does not run the same way/.test(document.getElementById('toast-m')?.textContent ?? ''));
 pass('a line across the reference is turned away in words');
+await anna.keyboard.press('Escape');
+
+// A wall's end aligned on its own (piece A212): the grid across the wall as the reference, then the
+// wall near its end: only that end moves, onto the grid, and the wall grows; undone.
+const aoEnds = async (page) => {
+  const found = await box(page, aoWall);
+  return page.evaluate(([sx, sw]) => {
+    const svg = document.querySelector('#pv-canvas svg');
+    const x = (at) => {
+      const point = svg.createSVGPoint();
+      point.x = at;
+      point.y = 0;
+      return point.matrixTransform(svg.getScreenCTM().inverse()).x;
+    };
+    return { left: x(sx), right: x(sx + sw) };
+  }, [found.x, found.width]);
+};
+const aoEndsBefore = await aoEnds(anna);
+await aoClick(anna, aoX + 3500, aoY + 1500);
+await anna.waitForSelector('#pv-canvas [data-align-reference-line]', { state: 'attached' });
+await aoClick(anna, aoX + 2300, aoStart.middle);
+const aoNearX = Math.max(15, await aoNear(anna));
+for (const page of [anna, ben]) {
+  await page.waitForFunction(
+    ([id, want, near]) => {
+      const body = document.querySelector(`#pv-canvas g.element[data-id="${id}"] .body`);
+      if (!body) return false;
+      const box = body.getBoundingClientRect();
+      const svg = document.querySelector('#pv-canvas svg');
+      const point = svg.createSVGPoint();
+      point.x = box.x + box.width;
+      point.y = box.y;
+      return Math.abs(point.matrixTransform(svg.getScreenCTM().inverse()).x - want) < near;
+    },
+    [aoWall, aoX + 3500, aoNearX],
+    { timeout: 30000 },
+  );
+}
+const aoEndsAfter = await aoEnds(anna);
+check(
+  Math.abs(aoEndsAfter.left - aoEndsBefore.left) < aoNearX,
+  `Anna aligns the wall's end onto the grid across it: that end alone moves, in both browsers (${JSON.stringify([aoEndsBefore, aoEndsAfter])})`,
+);
+await aoUndo();
+await anna.waitForFunction(
+  ([id, want, near]) => {
+    const box = document.querySelector(`#pv-canvas g.element[data-id="${id}"] .body`)?.getBoundingClientRect();
+    if (!box) return false;
+    const svg = document.querySelector('#pv-canvas svg');
+    const point = svg.createSVGPoint();
+    point.x = box.x + box.width;
+    point.y = box.y;
+    return Math.abs(point.matrixTransform(svg.getScreenCTM().inverse()).x - want) < near;
+  },
+  [aoWall, aoEndsBefore.right, aoNearX],
+);
+pass('and her undo takes the wall back to its length');
 await anna.keyboard.press('Escape');
 
 // Offset, 500 mm, Copy on: a click on the wall's upper half makes a copy 500 mm up the plan.

@@ -11,7 +11,7 @@
 //! | `modify.rotate` | `elements`, `about`, `angle`, or `from` and `to`; `copy` | Each turned about `about`; with `copy`, a turned copy of each instead |
 //! | `modify.mirror` | `elements`, `line`; `copy` | Each mirrored about `line`; with `copy`, a mirrored copy of each instead |
 //! | `modify.array` | `elements`, `copy`, `count`, and `spacing` or `span` (linear), or `about` with `angle` or `sweep` (radial) | `count - 1` copies of each, every one a plain element |
-//! | `modify.align` | `elements`, `reference`, `line` | Each moved square to `reference` by what takes `line` onto it |
+//! | `modify.align` | `elements`, `reference`, `line`; or one wall, `reference`, `end` | Each moved square to `reference` by what takes `line` onto it; with `end` (`start` or `end`), that end of the wall alone, along its line onto `reference`, the walls joined there with it |
 //! | `modify.offset` | `elements`, `line`, `distance`, `toward`; `copy` | Each moved square to `line` by `distance`, to the side `toward` is on; with `copy`, a copy of each there instead |
 //!
 //! `elements` is a list of element IDs. A point (`by`, `about`, `spacing`, `span`, `from`, `to`)
@@ -61,7 +61,7 @@ use construct_model::element::Element;
 use construct_model::keys::Place as ModelPlace;
 use construct_model::rows::Model;
 use construct_modify::{Copies, Hand, Motion, Plan, Request, Sense, Steps, Turn, hands_of, plan};
-use construct_modify::{align, array};
+use construct_modify::{align, array, ends};
 use construct_params::{Angle, Definition, Holder, Kind, Units, Value};
 use construct_regen::families::{self as placed, FamilySource, Instance};
 use construct_regen::hosting::{self as seated, Hosting};
@@ -134,6 +134,7 @@ struct Args {
     span: Option<[String; 2]>,
     sweep: Option<String>,
     reference: Option<[[String; 2]; 2]>,
+    end: Option<String>,
     distance: Option<String>,
     toward: Option<[String; 2]>,
 }
@@ -396,6 +397,14 @@ pub async fn apply<T: Txn>(
         Ok(selection) => selection,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    if edit.cmd == ALIGN
+        && let Some(end) = &args.end
+    {
+        return align_end(
+            txn, project, context, edit, claim_ms, &args, &selection, end,
+        )
+        .await;
+    }
     let request = match request(&edit.cmd, &args) {
         Ok(request) => request,
         Err(refusal) => return Ok(Err(refusal)),
@@ -412,6 +421,59 @@ pub async fn apply<T: Txn>(
             }
             plan(model, &selection, &request, sense).map_err(why)
         },
+    )
+    .await
+}
+
+/// A wall's end aligned on its own (plan job 25.6, piece A212): `end` is `start` or `end` of the one
+/// wall named, moved along the wall's line until its end face lies on `reference`, the walls
+/// joined there with it (construct-modify's `ends::end_aligned`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "apply's own arguments, passed on, and the three this reads from them"
+)]
+async fn align_end<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    context: &Ordered<'_>,
+    edit: &Edit,
+    claim_ms: u64,
+    args: &Args,
+    selection: &[Id],
+    end: &str,
+) -> Answer {
+    let which = match end {
+        "start" => 0,
+        "end" => 1,
+        other => {
+            return Ok(Err(format!(
+                "A wall's end is its start or its end, not {other:?}."
+            )));
+        }
+    };
+    let [wall] = selection else {
+        return Ok(Err(format!(
+            "{ALIGN} aligns one wall's end at a time: name one wall."
+        )));
+    };
+    if args.line.is_some() || args.copy.is_some() {
+        return Ok(Err(format!(
+            "{ALIGN} of a wall's end aligns the end's own face and makes no copy: give no line and \
+             no copy."
+        )));
+    }
+    let reference = match line_of(args.reference.as_ref(), "a reference line") {
+        Ok(reference) => reference,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let wall = wall.clone();
+    apply_planned(
+        txn,
+        project,
+        edit,
+        context.now_ms,
+        claim_ms,
+        move |model, _| ends::end_aligned(model, &wall, which, reference).map_err(why),
     )
     .await
 }
