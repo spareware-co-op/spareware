@@ -220,8 +220,8 @@ function apply(entry, sent, got) {
   queueDraw();
 }
 
-/** The commands that can change where walls meet: a wall made, moved, retyped, changed or deleted. */
-const MEETS_WALLS = /^(element\.(create|move|set|type|delete)|wall\.(draw|join|join\.end|wrap)|modify\.(move|copy|rotate|mirror|array|align|offset|delete))$/;
+/** The commands that can change where walls meet: a wall made, moved, retyped, changed, flipped or deleted. */
+const MEETS_WALLS = /^(element\.(create|move|set|type|delete)|wall\.(draw|ends|flip|join|join\.end|wrap)|modify\.(move|copy|rotate|mirror|array|align|offset|delete))$/;
 
 /** The commands that change a type, a parameter, a level or a profile: what a recipe that reads records reads. */
 const READ_BY_RECIPES = /^(type|parameter|level|wall\.type|floor\.type|ceiling\.type|roof\.type|curtain\.type|opening|shaft|profile)\.|^(floor|ceiling|roof|curtain)\.defaults$/;
