@@ -227,10 +227,6 @@ impl Sense for Unread {
     }
 }
 
-/// A flip turns the wall's side over, whichever it was; what it hosts on a face is written again
-/// as it was, so the server seats it on that face where it now is, and nothing else is written; it
-/// is asked of the wall as a host. Anything but a layered wall, and a wall whose side does not
-/// read, are refused by name.
 /// A wall's end aligned on its own (piece A212) goes along the wall's line onto the reference and
 /// takes the walls that end there with it: W-1's end onto a line across it at 5 m is the drag of
 /// its end dot to 5 m. Its start onto a line at -1 m moves the start, and W-4, which starts there,
@@ -266,6 +262,10 @@ fn a_walls_end_aligned_on_its_own_moves_as_its_end_dot_does() {
     );
 }
 
+/// A flip turns the wall's side over, whichever it was; what it hosts on a face is written again
+/// as it was, so the server seats it on that face where it now is, and nothing else is written; it
+/// is asked of the wall as a host. Anything but a layered wall, and a wall whose side does not
+/// read, are refused by name.
 #[test]
 fn a_flip_turns_the_walls_side_over() {
     let model = document(vec![

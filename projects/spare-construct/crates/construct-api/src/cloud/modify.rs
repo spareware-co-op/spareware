@@ -406,6 +406,21 @@ pub async fn apply<T: Txn>(
         )
         .await;
     }
+    // `end` is the align's own: every other command refuses it, as it refused any field it does
+    // not take before the align of an end shared these arguments.
+    if args.end.is_some() {
+        return Ok(Err(format!(
+            "{} takes no end: only {ALIGN} moves a wall's end on its own.",
+            edit.cmd
+        )));
+    }
+    // `chain` is the offset's own, refused by every other command the same way.
+    if args.chain.is_some() && edit.cmd != OFFSET {
+        return Ok(Err(format!(
+            "{} takes no chain: only {OFFSET} offsets a chain of walls.",
+            edit.cmd
+        )));
+    }
     if edit.cmd == OFFSET && args.chain == Some(true) {
         return offset_chain(txn, project, context, edit, claim_ms, &args, &selection).await;
     }

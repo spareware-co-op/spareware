@@ -5,10 +5,10 @@ console.log('\n   Align and offset');
 //   crates/construct-modify/src/chain.rs
 // Anna makes a level of her own and opens its plan, finds clear ground on it (nothing drawn there
 // that a click could take, such as the model's grids) and draws a wall and two grid lines in it,
-// one along the wall and one across it. With Align, preferring wall centres, she clicks the grid
-// along the wall, then the wall: its centre lands on the grid line, in Ben's browser too, and one
-// undo takes it back. Preferring faces, the face she clicks nearer lands on the grid instead;
-// undone. A grid across the reference is turned away in words. The grid across the wall as the
+// one along the wall and one across it. With Align she clicks the grid along the wall, then the
+// wall: Prefer chooses which of the wall's lines lands on the grid wherever on the wall she clicks
+// (its centre line, the finish face or the core face on her side), each read exactly in both
+// browsers and undone. With Ctrl the reference is kept for the next click. A grid across the reference is turned away in words. The grid across the wall as the
 // reference and the wall near its end: that end alone moves onto it; undone. With Offset, 500 mm
 // and Copy on, a click on one
 // side of the wall makes a copy 500 mm to that side; with Copy off, a click beside the grid along
@@ -126,6 +126,9 @@ check(aoX !== null, `clear ground is found on Anna's plan (${aoX}, ${aoY})`);
 // The wall, along x 1 m into the ground, and the grids: one along it 1 m on, one across it.
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
+// A stud partition: 12.5 mm board each side of a 90 mm core, so its faces, its core's faces and its
+// centre line are each a different line for Prefer to choose between.
+await anna.selectOption('#pv-side select[data-key="wall-type"]', 'wall-partition-stud-90');
 // The align deck is the top level, so the wall is given a height, not a level above to reach.
 await anna.selectOption('#pv-side select[data-key="wall-top"]', '');
 await anna.locator('#pv-side input[data-key="wall-height"]').fill('3000 mm');
@@ -239,24 +242,86 @@ const aoUndo = async () => {
   await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 };
 
-// Align, preferring wall centres: the grid along the wall, then the wall.
+// Which of the wall's lines along it lie on `y` (model millimetres), read exactly from the record a
+// page holds and its type's core, as lines.js names them: `face`, `centre`, `core-face`,
+// `core-centre`.
+const aoLinesOn = (page, y) =>
+  page.evaluate(
+    ([id, want]) => {
+      const piece = window.spare.elements.get(id);
+      const args = piece?.fill?.recipe?.args;
+      const core = window.spare.wallTypes?.view?.types?.find((t) => t.id === piece?.el.props?.['@type'])?.assembly?.core;
+      if (!args?.layers || !core) return null;
+      const mm = (text) => Number(String(text).split(':').pop()) / 6400;
+      // Along x: a line `across` from the location line lies at its y plus `across`, the wall's
+      // left (-dy, dx) counted positive.
+      const sign = Math.sign(mm(args.end[0]) - mm(args.start[0]));
+      const base = mm(args.start[1]) + piece.el.placement.y;
+      const faces = [mm(args.layers[0].exterior), mm(args.layers.at(-1).interior)];
+      const cores = [mm(args.layers[core.exterior].exterior), mm(args.layers[core.interior - 1].interior)];
+      const lines = [
+        ...faces.map((a) => ['face', a]),
+        ['centre', (faces[0] + faces[1]) / 2],
+        ...cores.map((a) => ['core-face', a]),
+        ['core-centre', (cores[0] + cores[1]) / 2],
+      ];
+      return lines.filter(([, a]) => Math.abs(base + sign * a - want) < 0.01).map(([what]) => what);
+    },
+    [aoWall, y],
+  );
+// Waits until both pages hold the wall with a line of the kind `what` on `y`, and none of `not`.
+const aoOnGrid = async (y, what, not, label) => {
+  for (const page of [anna, ben]) {
+    let got = null;
+    const ok = () => got && got.includes(what) && !not.some((kind) => got.includes(kind));
+    for (let tries = 0; tries < 150 && !ok(); tries += 1) {
+      await page.waitForTimeout(200);
+      got = await aoLinesOn(page, y);
+    }
+    check(ok(), `${label} (${page === anna ? 'Anna' : 'Ben'}: on the grid ${JSON.stringify(got)})`);
+  }
+};
+const aoThick = aoStart.bottom - aoStart.top;
+const aoPrefer = async (prefer, clickY, what, not, label) => {
+  await anna.selectOption('#pv-side [data-key="modify-prefer"]', prefer);
+  await aoClick(anna, aoX + 2800, aoY + 2000);
+  await anna.waitForSelector('#pv-canvas [data-align-reference-line]', { state: 'attached' });
+  await aoClick(anna, aoX + 1500, clickY);
+  await aoOnGrid(aoY + 2000, what, not, label);
+  await aoUndo();
+  await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < got.near, 'and her undo takes it back');
+};
+
+// Align: the grid along the wall as the reference, then the wall. Prefer chooses which of the
+// wall's lines a click anywhere on it takes, so each click is where the nearest line is another
+// kind than the one preferred.
 await aoTool(anna, 'align');
+// Wall centres: a click a fifth of the wall's thickness in from its face, nearer its core face than
+// the centre line.
+await aoPrefer('centres', aoStart.bottom - aoThick / 5, 'centre', ['face', 'core-face'], "preferring wall centres, a click near the wall's face still brings its centre line onto the grid, in both browsers");
+await shot(anna, 'anna-wall-aligned');
+// Wall faces: a click a quarter of the thickness from the middle, nearer the core face than the
+// finish face: the finish face on that side lands on the grid.
+await aoPrefer('faces', aoStart.middle + aoThick / 4, 'face', ['core-face', 'centre'], 'preferring wall faces, the finish face on the side she clicks lands on the grid');
+// Core faces: a click a tenth of the thickness from the middle, nearest the centre line: the core
+// face on that side lands on the grid.
+await aoPrefer('core-faces', aoStart.middle + aoThick / 10, 'core-face', ['face', 'centre'], "preferring core faces, the core's face on the side she clicks lands on the grid");
+// Ctrl with the click keeps the reference for the next: still drawn, and still the tool's.
 await anna.selectOption('#pv-side [data-key="modify-prefer"]', 'centres');
 await aoClick(anna, aoX + 2800, aoY + 2000);
 await anna.waitForSelector('#pv-canvas [data-align-reference-line]', { state: 'attached' });
+await anna.keyboard.down('Control');
 await aoClick(anna, aoX + 1500, aoStart.middle);
-await aoWallIs((got) => Math.abs(got.middle - (aoY + 2000)) < got.near, "Anna aligns the wall's centre onto the grid line, and both browsers show it there");
-await shot(anna, 'anna-wall-aligned');
+await anna.keyboard.up('Control');
+await aoOnGrid(aoY + 2000, 'centre', ['face'], 'with Ctrl, the click aligns the wall');
+check(
+  await anna.evaluate(() => Boolean(S.pend?.align) && Boolean(document.querySelector('#pv-canvas [data-align-reference-line]'))),
+  'and the reference is kept for the next click',
+);
 await aoUndo();
-await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < got.near, 'her undo takes the align back');
-
-// Preferring faces: the face nearer her click lands on the grid line.
-await anna.selectOption('#pv-side [data-key="modify-prefer"]', 'faces');
-await aoClick(anna, aoX + 2800, aoY + 2000);
-await aoClick(anna, aoX + 1500, aoStart.bottom - (aoStart.bottom - aoStart.top) / 5);
-await aoWallIs((got) => Math.abs(got.bottom - (aoY + 2000)) < got.near, 'preferring faces, the face she clicks nearer lands on the grid line');
-await aoUndo();
-await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < got.near, 'and her undo takes that back');
+await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < got.near, 'and her undo takes it back');
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => !S.pend?.align);
 
 // A grid across the reference is turned away in words, and nothing is sent.
 await aoClick(anna, aoX + 2800, aoY + 2000);

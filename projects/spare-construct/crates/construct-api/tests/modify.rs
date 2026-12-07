@@ -1035,6 +1035,22 @@ async fn a_modify_is_refused_in_words() {
             "modify.move moves: modify.copy copies.",
         ),
         (
+            "modify.move",
+            json!({ "elements": ["W-1"], "by": ["1 m", "0"], "end": "start" }),
+            "modify.move takes no end: only modify.align moves a wall's end on its own.",
+        ),
+        (
+            "modify.offset",
+            json!({ "elements": ["W-1"], "line": [["0", "0"], ["6 m", "0"]],
+                    "distance": "500 mm", "toward": ["3 m", "1 m"], "end": "end" }),
+            "modify.offset takes no end: only modify.align moves a wall's end on its own.",
+        ),
+        (
+            "modify.move",
+            json!({ "elements": ["W-1"], "by": ["1 m", "0"], "chain": true }),
+            "modify.move takes no chain: only modify.offset offsets a chain of walls.",
+        ),
+        (
             "modify.copy",
             json!({ "elements": ["W-1"], "by": ["1 m", "0"] }),
             "Copies need a key their IDs are made from (copy).",

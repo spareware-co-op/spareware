@@ -6,7 +6,8 @@
 // the tool. Works on what is under the pointer, not on the selection. A wall's end face picked
 // square to the reference moves that end alone, the wall growing or shrinking (piece A212).
 //
-// Prefer: wall faces or wall centres, which of a wall's lines a click takes when it is near both.
+// Prefer: which of a wall's lines along it a click anywhere on the wall takes: its centre line (the
+// default), its nearer finish face, its core's centre line or its nearer core face (lines.js).
 
 import { register } from '../../core/registry.js';
 import { say } from '../../core/state.js';
@@ -90,6 +91,8 @@ function alignPanel() {
   const prefer = choose_('prefer', 'Prefer', [
     ['centres', 'Wall centres'],
     ['faces', 'Wall faces'],
+    ['core-centres', 'Core centres'],
+    ['core-faces', 'Core faces'],
   ]);
   const picked = prow('Reference', referenceOf() ? '<span data-align-reference>picked</span>' : '<span class="faint">None yet: click one</span>');
   return `${typeSel('align', 'Modify', `<b>${LABELS.align}</b>`)}<table class="props" data-modify-tool="align">${picked}${multiple}${prefer}</table>${problem(WHERE)}`;
