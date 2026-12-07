@@ -270,8 +270,13 @@ check(
   widerValue === `${parseFloat(widerValue)} mm` && Math.abs(parseFloat(widerValue) - (dimBase + shift)) <= 0.5,
   `the server's new value ${widerValue} is the first distance plus the wall's move of ${shift} mm`,
 );
-for (const page of [anna, ben]) {
-  check((await page.locator(dimText).textContent()) === widerValue, `both browsers show ${widerValue}, the server's new value, and not a number worked out on the page`);
+// Each browser comes to show the server's value (a page may still draw the one before for a moment).
+for (const [page, who] of [[anna, 'Anna'], [ben, 'Ben']]) {
+  await page
+    .waitForFunction(([at, text]) => document.querySelector(at)?.textContent === text, [dimText, widerValue], { timeout: 10000 })
+    .catch(() => null);
+  const shown = await page.locator(dimText).textContent();
+  check(shown === widerValue, `${who}'s browser shows ${widerValue}, the server's new value, and not a number worked out on the page (it shows ${shown})`);
 }
 
 // Ben deletes the wall: the dimension keeps its other reference and says what is wrong.

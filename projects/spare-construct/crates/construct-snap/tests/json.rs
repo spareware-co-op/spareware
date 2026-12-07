@@ -79,6 +79,27 @@ fn a_question_with_its_items_is_answered_best_first() {
 }
 
 #[test]
+fn a_pixel_given_ranks_points_the_pointer_cannot_tell_apart_by_their_kinds() {
+    let question = |pixel: Option<i64>| {
+        let mut q = json!({
+            "items": [
+                { "of": "element", "shape": { "segment": [[0, 0], [5000 * MM - 1, 0]] } },
+                { "of": "element", "shape": { "segment": [[5000 * MM, -500 * MM], [5000 * MM, 500 * MM]] } }
+            ],
+            "pointer": [5000 * MM, 0],
+            "reach": 10 * MM,
+            "kinds": ["end", "middle"]
+        });
+        if let Some(p) = pixel {
+            q["pixel"] = json!(p);
+        }
+        read(&find_json(&q.to_string()))["snaps"][0]["kind"].clone()
+    };
+    assert_eq!(question(None), json!("middle"));
+    assert_eq!(question(Some(MM)), json!("end"));
+}
+
+#[test]
 fn a_question_split_in_two_gives_the_same_answer() {
     let items = json!({ "items": [
         { "of": "element", "shape": { "segment": [[0, 0], [100, 0]] } },

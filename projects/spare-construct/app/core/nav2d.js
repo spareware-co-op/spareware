@@ -577,8 +577,9 @@ function watch(host) {
     event.preventDefault();
     pinched = null;
   });
-  // A middle press is navigation, never the browser's own scrolling by the middle button, nor a paste.
-  for (const kind of ['mousedown', 'auxclick']) {
+  // A middle press is navigation, never the browser's own scrolling by the middle button, nor a paste
+  // (on Linux the browser pastes the selection into the focused field as the middle button comes up).
+  for (const kind of ['mousedown', 'mouseup', 'auxclick']) {
     host.addEventListener(kind, (event) => {
       if (event.button === 1) event.preventDefault();
     });

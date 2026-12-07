@@ -21,9 +21,11 @@
 //! pointer is. Within a class, the hovered element's snaps come first ([`Ask::hovered`]); then the
 //! points found where they are, before those offered through another (a centre through its circle
 //! under the pointer, [`crate::Found::add_by`]), so a corner within reach comes before a centre far
-//! off; then the nearer to the pointer (by the point that brought it within reach); then the
-//! naming kind's rank; then the point (x, then y), so the answer is the same on every machine and
-//! run. The page draws the first and steps through the rest (Tab).
+//! off; then the nearer to the pointer (by the point that brought it within reach), in whole
+//! pixels when the question says how long one is ([`Ask::pixel`]), so two points the pointer cannot
+//! tell apart, such as a wall's end a grid step from an apparent crossing, rank by their kinds;
+//! then the naming kind's rank; then the point (x, then y), so the answer is the same on every
+//! machine and run. The page draws the first and steps through the rest (Tab).
 
 use crate::SnapError;
 use crate::item::{Item, Track};
@@ -48,6 +50,10 @@ pub struct Ask {
     /// How far from the pointer a snap may be: the page's pick distance on screen, as a length at
     /// the view's zoom. Above zero.
     pub reach: Length,
+    /// One screen pixel, as a length at the view's zoom, when the page says: distances to the
+    /// pointer are then compared in whole pixels (the floor of each distance over it), so points
+    /// closer together than the pointer can tell rank by their kinds. None compares them exactly.
+    pub pixel: Option<Length>,
     /// The last point picked while drawing, which the perpendicular, tangent and parallel snaps
     /// draw from and points along curves are stepped from.
     pub from: Option<Point>,
@@ -83,6 +89,7 @@ impl Ask {
         Self {
             pointer,
             reach,
+            pixel: None,
             from: None,
             first: None,
             tracks: Vec::new(),
@@ -315,6 +322,17 @@ impl Scene {
 
     /// One snap for each place, best first (the module's header).
     fn ranked(&self, ask: &Ask, places: BTreeMap<P, Place>) -> Vec<Snap> {
+        // A distance as it is compared: in whole pixels when the question gives one (the floor of
+        // the distance over it; a pixel of no length counts as one step), else its exact square.
+        let pixel = ask
+            .pixel
+            .map(|length| u128::from(length.steps().unsigned_abs()).max(1));
+        let compared = |(by, d2): (bool, u128)| {
+            (
+                by,
+                pixel.map_or(d2, |px| d2.isqrt().checked_div(px).unwrap_or(d2)),
+            )
+        };
         let mut snaps: Vec<((bool, u128), u16, P, Snap)> = places
             .into_iter()
             .filter_map(|(at, mut place)| {
@@ -331,7 +349,7 @@ impl Scene {
                     .filter_map(|item| item.link().map(str::to_owned))
                     .collect();
                 Some((
-                    place.reached,
+                    compared(place.reached),
                     rank,
                     at,
                     Snap {

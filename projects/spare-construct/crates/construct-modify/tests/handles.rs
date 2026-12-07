@@ -1,0 +1,267 @@
+//! A selected wall's handles (plan job 25.5, piece A153): an end dragged takes the walls that end
+//! there with it and keeps what each hosts from the end that stayed; a wall flipped about its
+//! location line; and the refusals, each naming the element.
+
+// The crate denies these outside tests (Cargo.toml); a broken helper must stop the test loudly.
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code; the rules are for the crate's own code"
+)]
+
+mod fixtures;
+
+use construct_model::element::{Element, Placement};
+use construct_modify::ends::moved_ends;
+use construct_modify::exact::LIMIT;
+use construct_modify::flip::flipped;
+use construct_modify::{Hand, ModifyError, Plan, Sense};
+use construct_params::Value;
+use construct_regen::hosting::{self, Hosting};
+use fixtures::*;
+use kit_core::Id;
+use std::collections::BTreeSet;
+
+/// A point in millimetres, in grid steps.
+fn at(x: i64, y: i64) -> [i64; 2] {
+    [x * MM, y * MM]
+}
+
+/// The IDs of what a plan rewrites, in its order.
+fn rewritten(plan: &Plan) -> Vec<String> {
+    plan.changed.iter().map(|r| r.id.to_string()).collect()
+}
+
+/// The walls a plan asks to be checked as hosts.
+fn hosts(plan: &Plan, ids: &[&str]) -> bool {
+    plan.hosts == ids.iter().map(|id| i(id)).collect::<BTreeSet<Id>>()
+}
+
+fn written<'a>(plan: &'a Plan, id: &str) -> &'a Element {
+    plan.changed.iter().find(|r| r.id == i(id)).unwrap()
+}
+
+/// How far along its host a hosted element is, in grid steps.
+fn along(record: &Element) -> i64 {
+    match hosting::read(record) {
+        Ok(Some(Hosting::OnFace { along, .. })) => along.steps(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The far end of W-1 dragged 1000 mm on: the walls that end at it (a corner, a run on, a stacked
+/// wall) go with it, so the corner stays joined; the walls at its other end and across its middle
+/// stay. A door on W-1 keeps its distance from W-1's start, which stayed; one on the corner wall,
+/// whose start moved, keeps its distance from that wall's end: its offset grows by what the wall
+/// grew, root 10 metres less 3, 162.277... mm, to the nearest step.
+#[test]
+fn an_end_dragged_takes_the_walls_that_end_there_and_keeps_what_they_host() {
+    let model = document(vec![
+        wall("W-1", [0, 0], [4000, 0]),
+        wall("W-2", [4000, 0], [4000, 3000]),
+        wall("W-3", [8000, 0], [4000, 0]),
+        wall("W-4", [0, 0], [0, 3000]),
+        wall("W-5", [2000, -1000], [2000, 1000]),
+        stacked_wall("S-1", [4000, 0], [4000, -2000]),
+        door("D-1", "W-1", 1200),
+        door("D-2", "W-2", 500),
+    ]);
+    let plan = moved_ends(&model, &i("W-1"), [None, Some(at(5000, 0))]).unwrap();
+    assert_eq!(rewritten(&plan), ["D-2", "S-1", "W-1", "W-2", "W-3"]);
+    assert_eq!(plan.made, Vec::<Element>::new());
+    assert!(hosts(&plan, &["S-1", "W-1", "W-2", "W-3"]));
+    let ends = |id: &str| {
+        let record = written(&plan, id);
+        [point_of(record, "start"), point_of(record, "end")]
+    };
+    assert_eq!(ends("W-1"), [at(0, 0), at(5000, 0)]);
+    assert_eq!(ends("W-2"), [at(5000, 0), at(4000, 3000)]);
+    assert_eq!(ends("W-3"), [at(8000, 0), at(5000, 0)]);
+    assert_eq!(ends("S-1"), [at(5000, 0), at(4000, -2000)]);
+    // 6400 root 10 000 000 is 20 238 577.03 steps; less 3000 mm, 1 038 577.03.
+    assert_eq!(along(written(&plan, "D-2")), 500 * MM + 1_038_577);
+    // Nothing else of a record changes.
+    let mut kept = model[&i("W-2")].clone();
+    kept.recipe
+        .args
+        .insert("start".to_owned(), stored_point([5000, 0]));
+    assert_eq!(written(&plan, "W-2"), &kept);
+}
+
+/// The near end of W-1 dragged 1000 mm back along its line: its door keeps its distance from W-1's
+/// end, so it stays where it was in the model; the wall that starts there goes with it. Both ends
+/// sent at once: the door still keeps its distance from the end, which here leaves it before the
+/// start (the server's fit then refuses it, in the builder's words).
+#[test]
+fn a_start_dragged_keeps_what_the_wall_hosts_where_it_was() {
+    let model = document(vec![
+        wall("W-1", [0, 0], [4000, 0]),
+        wall("W-4", [0, 0], [0, 3000]),
+        door("D-1", "W-1", 1200),
+    ]);
+    let plan = moved_ends(&model, &i("W-1"), [Some(at(-1000, 0)), None]).unwrap();
+    assert_eq!(rewritten(&plan), ["D-1", "W-1", "W-4"]);
+    assert!(hosts(&plan, &["W-1", "W-4"]));
+    assert_eq!(along(written(&plan, "D-1")), 2200 * MM);
+    assert_eq!(point_of(written(&plan, "W-4"), "start"), at(-1000, 0));
+    assert_eq!(point_of(written(&plan, "W-4"), "end"), at(0, 3000));
+
+    let plan = moved_ends(&model, &i("W-1"), [Some(at(500, 0)), Some(at(3000, 0))]).unwrap();
+    assert_eq!(point_of(written(&plan, "W-1"), "start"), at(500, 0));
+    assert_eq!(point_of(written(&plan, "W-1"), "end"), at(3000, 0));
+    assert_eq!(along(written(&plan, "D-1")), -300 * MM);
+}
+
+/// A wall is read and written in its own frame: its points are its placement's offsets, and the
+/// ends sent are points of the model.
+#[test]
+fn ends_are_points_of_the_model_whatever_a_walls_frame() {
+    let mut placed = wall("W-1", [0, 0], [4000, 0]);
+    placed.placement = Placement::from_mm(1000, 500, 0);
+    let model = document(vec![placed, wall("W-2", [5000, 500], [5000, 3000])]);
+    let plan = moved_ends(&model, &i("W-1"), [None, Some(at(6000, 500))]).unwrap();
+    assert_eq!(point_of(written(&plan, "W-1"), "start"), at(0, 0));
+    assert_eq!(point_of(written(&plan, "W-1"), "end"), at(5000, 0));
+    assert_eq!(point_of(written(&plan, "W-2"), "start"), at(6000, 500));
+}
+
+/// What is not a straight wall, ends that do not move, a wall left with no length (the one dragged
+/// or one that went with it), a curved wall at a moved end and a point past the model's limit are
+/// each refused by name; a curved wall at the end that stays, and a wall whose ends do not read,
+/// are left as they are.
+#[test]
+fn what_end_handles_cannot_do_is_refused_by_name() {
+    let mut unread = wall("W-7", [0, 0], [0, 1000]);
+    unread.recipe.args.remove("start");
+    let model = document(vec![
+        wall("W-1", [0, 0], [4000, 0]),
+        wall("W-6", [4000, 0], [5000, 0]),
+        curved_wall("C-2", [0, -2000], 2000, [0, 0], [-2000, -2000]),
+        door("D-1", "W-1", 1200),
+        unread,
+    ]);
+    let refused = |wall: &str, to: [Option<[i64; 2]>; 2]| {
+        moved_ends(&model, &i(wall), to).unwrap_err().to_string()
+    };
+    assert_eq!(
+        refused("D-1", [None, Some(at(4000, 500))]),
+        "D-1: it is not a straight wall, whose ends are what end handles move"
+    );
+    assert_eq!(
+        refused("W-7", [None, Some(at(0, 500))]),
+        "W-7: its ends are not two stored points"
+    );
+    assert_eq!(
+        refused("W-1", [Some(at(0, 0)), Some(at(4000, 0))]),
+        "W-1: it already ends there"
+    );
+    assert_eq!(
+        refused("W-1", [None, Some(at(0, 0))]),
+        "W-1: it would have no length"
+    );
+    assert_eq!(
+        refused("W-1", [None, Some(at(5000, 0))]),
+        "W-6: it would have no length"
+    );
+    assert_eq!(
+        moved_ends(&model, &i("W-9"), [None, Some(at(1, 0))]),
+        Err(ModifyError::Missing(i("W-9")))
+    );
+    // C-2 ends where W-1's start stays, and the unread W-7 meets nothing.
+    let plan = moved_ends(&model, &i("W-1"), [None, Some(at(4000, 500))]).unwrap();
+    assert_eq!(rewritten(&plan), ["W-1", "W-6"]);
+    // A curved wall's own ends, and a curved wall at a moved end, are later parts of the job.
+    let model = document(vec![
+        wall("W-1", [0, 0], [4000, 0]),
+        curved_wall("C-1", [4000, -2000], 2000, [6000, -2000], [4000, 0]),
+    ]);
+    let refused = |wall: &str, to: [Option<[i64; 2]>; 2]| {
+        moved_ends(&model, &i(wall), to).unwrap_err().to_string()
+    };
+    assert_eq!(
+        refused("C-1", [None, Some(at(4000, 500))]),
+        "C-1: it is a curved wall, whose end handles are not built yet"
+    );
+    assert_eq!(
+        refused("W-1", [None, Some(at(4000, 500))]),
+        "W-1: the curved wall C-1 ends on the end moved, and handles do not move a curved wall's \
+         ends yet"
+    );
+    let model = document(vec![
+        wall("W-1", [0, 0], [4000, 0]),
+        curved_wall("C-2", [0, -2000], 2000, [0, 0], [-2000, -2000]),
+    ]);
+    let plan = moved_ends(&model, &i("W-1"), [None, Some(at(3000, 0))]).unwrap();
+    assert_eq!(rewritten(&plan), ["W-1"]);
+    // The model's limit is the furthest a point goes, either way along either axis.
+    let past = ModifyError::PastLimit {
+        element: "W-1".to_owned(),
+    };
+    for point in [[LIMIT + 1, 0], [0, -LIMIT - 1], [i64::MIN, 0]] {
+        assert_eq!(
+            moved_ends(&model, &i("W-1"), [None, Some(point)]),
+            Err(past.clone()),
+            "{point:?}"
+        );
+    }
+    let plan = moved_ends(&model, &i("W-1"), [None, Some([LIMIT, -LIMIT])]).unwrap();
+    assert_eq!(point_of(written(&plan, "W-1"), "end"), [LIMIT, -LIMIT]);
+}
+
+/// Answers that cannot read a wall's side.
+struct Unread;
+
+impl Sense for Unread {
+    fn flipped(&self, _: &Element) -> Result<bool, String> {
+        Err("it has no wall type".to_owned())
+    }
+
+    fn hands(&self, _: &Element) -> Result<Vec<Hand>, String> {
+        Ok(Vec::new())
+    }
+}
+
+/// A flip turns the wall's side over, whichever it was; what it hosts on a face is written again
+/// as it was, so the server seats it on that face where it now is, and nothing else is written; it
+/// is asked of the wall as a host. Anything but a layered wall, and a wall whose side does not
+/// read, are refused by name.
+#[test]
+fn a_flip_turns_the_walls_side_over() {
+    let model = document(vec![
+        wall("W-1", [0, 0], [4000, 0]),
+        wall("W-2", [0, 2000], [4000, 2000]),
+        stacked_wall("S-1", [0, 0], [0, 4000]),
+        door("D-1", "W-1", 1200),
+        door("D-2", "W-2", 1200),
+    ]);
+    let side = |plan: &Plan| written(plan, "W-1").props[construct_walls::FLIPPED].clone();
+    let plan = flipped(&model, &i("W-1"), &Fixed { flipped: false }).unwrap();
+    assert_eq!(rewritten(&plan), ["D-1", "W-1"]);
+    assert_eq!(plan.made, Vec::<Element>::new());
+    assert!(hosts(&plan, &["W-1"]));
+    assert_eq!(side(&plan), Value::YesNo(true).stored());
+    assert_eq!(written(&plan, "D-1"), &model[&i("D-1")]);
+    let mut kept = written(&plan, "W-1").clone();
+    kept.props.remove(construct_walls::FLIPPED);
+    assert_eq!(kept, model[&i("W-1")]);
+    let plan = flipped(&model, &i("W-1"), &Fixed { flipped: true }).unwrap();
+    assert_eq!(side(&plan), Value::YesNo(false).stored());
+
+    let refused = |id: &str, sense: &dyn Sense| flipped(&model, &i(id), sense).unwrap_err();
+    for id in ["D-1", "S-1"] {
+        assert_eq!(
+            refused(id, &Fixed { flipped: false }).to_string(),
+            format!("{id}: it is not a layered wall, which is what flip arrows flip")
+        );
+    }
+    assert_eq!(
+        refused("W-1", &Unread).to_string(),
+        "W-1: it has no wall type"
+    );
+    assert_eq!(
+        refused("W-9", &Fixed { flipped: false }),
+        ModifyError::Missing(i("W-9"))
+    );
+}

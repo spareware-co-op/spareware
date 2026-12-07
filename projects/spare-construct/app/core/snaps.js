@@ -286,7 +286,8 @@ function answer(at, { from = null, before = null, first = null, skip = null } = 
   const kinds = kindsAsked();
   const view = kinds.length ? scene(skip) : null;
   if (view) {
-    const question = { pointer, reach: pixel * REACH_PX, hovered: hovered(), kinds };
+    // The pixel too: snaps closer together than the pointer can tell rank by their kinds.
+    const question = { pointer, reach: pixel * REACH_PX, pixel, hovered: hovered(), kinds };
     if (fromSteps) Object.assign(question, { from: fromSteps, tracks: axesThrough(fromSteps) });
     if (first) question.first = first.map(toSteps);
     if (stepped?.length) question.increment = stepped.length;
