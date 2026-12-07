@@ -97,6 +97,49 @@ fn the_nearer_of_two_particular_points_wins() {
     );
 }
 
+/// A wall whose end is one grid step short of the pointer, and a wall across whose middle is at
+/// the pointer: two points the pointer cannot tell apart at a millimetre a pixel.
+fn an_end_a_step_from_a_middle() -> Vec<Item> {
+    vec![
+        wall(mm(0, 0), st(5000 * MM - 1, 0)),
+        wall(mm(5000, -500), mm(5000, 500)),
+    ]
+}
+
+#[test]
+fn within_a_pixel_of_each_other_the_better_kind_wins() {
+    // At a millimetre a pixel the end, a step farther than the middle, is in the same pixel: the
+    // end ranks first, as its kind does.
+    let mut ask = common::ask(mm(5000, 0), 10 * MM, &["end", "middle"]);
+    ask.pixel = Some(Length::from_mm(1));
+    let snaps = find(an_end_a_step_from_a_middle(), &ask);
+    assert_eq!(found(&snaps)[0], ("end", [5000 * MM - 1, 0]));
+    assert_eq!(found(&snaps)[1], ("middle", [5000 * MM, 0]));
+}
+
+#[test]
+fn without_a_pixel_or_a_whole_pixel_apart_the_nearer_wins() {
+    // Without a pixel the distances are exact: the middle, at the pointer, is first.
+    let ask = common::ask(mm(5000, 0), 10 * MM, &["end", "middle"]);
+    let snaps = find(an_end_a_step_from_a_middle(), &ask);
+    assert_eq!(found(&snaps)[0], ("middle", [5000 * MM, 0]));
+    // A pixel of one step is as exact; a whole pixel apart, the nearer is still first.
+    for pixel in [1, MM / 2] {
+        let mut ask = common::ask(mm(5000, 0), 10 * MM, &["end", "middle"]);
+        ask.pixel = Some(Length::from_steps(pixel));
+        let items = vec![
+            wall(mm(0, 0), st(5000 * MM - pixel, 0)),
+            wall(mm(5000, -500), mm(5000, 500)),
+        ];
+        let snaps = find(items, &ask);
+        assert_eq!(
+            found(&snaps)[0],
+            ("middle", [5000 * MM, 0]),
+            "a pixel of {pixel} steps"
+        );
+    }
+}
+
 #[test]
 fn one_place_is_one_snap_named_by_its_best_kind_with_the_others_listed() {
     // Two walls meeting at a corner: the end of each, their crossing and the nearest point of
