@@ -37,6 +37,10 @@
 //!   ends (a layered or a stacked wall's) put at points of the model, the walls that end on a moved end moved with it and
 //!   what it hosts kept its distance from the end that stayed; a wall flipped about its location
 //!   line. The server's `wall.ends` and `wall.flip` write them.
+//! - **Trim, extend and split** ([`mod@trim`], [`mod@split`], plan job 25.7): straight walls run to
+//!   a corner or to a boundary line, each by the end on the far side of the crossing from the part
+//!   clicked; a straight wall cut in two at a point, with a gap, or with a piece cut out, the new
+//!   piece taking what stands on it. The server's `modify.trim` and `modify.split` write them.
 //! - **Align and offset** ([`align`], plan job 25.6): the move that takes a line of an element
 //!   square onto a parallel reference line, and the move square to a line by a distance to a
 //!   side, each a plain move rounded once to the nearest step, so what follows is as for a move.
@@ -63,7 +67,9 @@ pub mod exact;
 pub mod flip;
 pub mod kinds;
 pub mod select;
+pub mod split;
 pub mod trig;
+pub mod trim;
 
 pub use error::ModifyError;
 pub use exact::{Angles, Motion, Square, Steps, Turn};

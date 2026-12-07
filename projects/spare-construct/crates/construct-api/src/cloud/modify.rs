@@ -148,7 +148,7 @@ struct Named {
 type Answer = Result<Outcome, StoreError>;
 
 /// A typed point: `[x, y]` as two lengths, in grid steps.
-fn point(sent: Option<&[String; 2]>, what: &str) -> Result<Steps, String> {
+pub(crate) fn point(sent: Option<&[String; 2]>, what: &str) -> Result<Steps, String> {
     let [x, y] = sent.ok_or_else(|| format!("This command needs {what}."))?;
     Ok([
         hosting::length(what, x)?.steps(),
@@ -185,7 +185,7 @@ fn turn(args: &Args) -> Result<Turn, String> {
 }
 
 /// A refusal of construct-modify's, in its words.
-fn why(error: impl std::fmt::Display) -> String {
+pub(crate) fn why(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
@@ -223,7 +223,7 @@ fn array_motions(args: &Args) -> Result<Vec<Motion>, String> {
 }
 
 /// A typed line: two points.
-fn line_of(sent: Option<&[[String; 2]; 2]>, what: &str) -> Result<[Steps; 2], String> {
+pub(crate) fn line_of(sent: Option<&[[String; 2]; 2]>, what: &str) -> Result<[Steps; 2], String> {
     let [a, b] = sent.ok_or_else(|| format!("This command needs {what}."))?;
     Ok([point(Some(a), what)?, point(Some(b), what)?])
 }
