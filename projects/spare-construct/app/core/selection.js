@@ -494,10 +494,14 @@ window.addEventListener('keydown', (event) => {
 // Before every tool's own press in the plan: a press with Ctrl or Shift, or on what Tab offers, is
 // this file's alone; a plain press on empty paper is still the plan's (it lets go of the selection)
 // and may become a box.
+// A plain press on a selected element's handles (`[data-grips]`, tools/modify/wall-grips.js and
+// boundary-grips.js, shown while one thing is chosen) is the handles' own: their drag is an edit,
+// never a box.
 window.addEventListener(
   'pointerdown',
   (event) => {
     if (event.button !== 0 || S.screen !== 'plan' || S.tool !== 'select' || !event.target.closest?.('#pv-canvas svg')) return;
+    if (!event.shiftKey && !event.ctrlKey && !event.metaKey && event.target.closest('[data-grips]')) return;
     const mode = event.shiftKey ? 'remove' : event.ctrlKey || event.metaKey ? 'add' : 'replace';
     const near = tabbing && Math.hypot(event.clientX - tabbing.at.x, event.clientY - tabbing.at.y) <= DRAG_PX;
     const offered = near ? tabbing.list[tabbing.index] : null;

@@ -148,7 +148,7 @@ struct Named {
 type Answer = Result<Outcome, StoreError>;
 
 /// A typed point: `[x, y]` as two lengths, in grid steps.
-fn point(sent: Option<&[String; 2]>, what: &str) -> Result<Steps, String> {
+pub(crate) fn point(sent: Option<&[String; 2]>, what: &str) -> Result<Steps, String> {
     let [x, y] = sent.ok_or_else(|| format!("This command needs {what}."))?;
     Ok([
         hosting::length(what, x)?.steps(),
@@ -185,7 +185,7 @@ fn turn(args: &Args) -> Result<Turn, String> {
 }
 
 /// A refusal of construct-modify's, in its words.
-fn why(error: impl std::fmt::Display) -> String {
+pub(crate) fn why(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
@@ -223,7 +223,7 @@ fn array_motions(args: &Args) -> Result<Vec<Motion>, String> {
 }
 
 /// A typed line: two points.
-fn line_of(sent: Option<&[[String; 2]; 2]>, what: &str) -> Result<[Steps; 2], String> {
+pub(crate) fn line_of(sent: Option<&[[String; 2]; 2]>, what: &str) -> Result<[Steps; 2], String> {
     let [a, b] = sent.ok_or_else(|| format!("This command needs {what}."))?;
     Ok([point(Some(a), what)?, point(Some(b), what)?])
 }
@@ -400,23 +400,55 @@ pub async fn apply<T: Txn>(
         Ok(request) => request,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    apply_planned(
+        txn,
+        project,
+        edit,
+        context.now_ms,
+        claim_ms,
+        |model, sense| {
+            if let Some(refusal) = system_alone(model, &selection) {
+                return Err(refusal);
+            }
+            plan(model, &selection, &request, sense).map_err(why)
+        },
+    )
+    .await
+}
+
+/// Writes what `planner` makes of the document as it stands, given what a plan reads beyond a
+/// record, as one entry: what this module's commands, and the commands of a selected wall's
+/// handles ([`crate::cloud::walls`]), write. Another person's claim on any record it rewrites
+/// refuses it; each record written is claimed, read by the builders' own readers and checked with
+/// the model's grids and curtain systems, and every host the plan names is asked whether
+/// everything on it still fits (this module's header). The planner's error is the refusal.
+///
+/// # Errors
+///
+/// A store error; a refusal is the outcome's error instead.
+pub(crate) async fn apply_planned<T, F>(
+    txn: &mut T,
+    project: &Id,
+    edit: &Edit,
+    now_ms: u64,
+    claim_ms: u64,
+    planner: F,
+) -> Answer
+where
+    T: Txn,
+    F: FnOnce(&BTreeMap<Id, Element>, &dyn Sense) -> Result<Plan, String> + Send,
+{
     let document = &edit.target;
-    let (planned, hashes) = match plan_for(txn, project, document, &selection, &request).await? {
+    let (outcome, hashes) = match plan_for(txn, project, document, planner).await? {
         Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
 
     // Another person's claim on anything it rewrites refuses it, as it refuses any edit.
-    for record in &planned.changed {
-        let holder = claims::held_by_another(
-            txn,
-            project,
-            document,
-            &record.id,
-            &edit.person,
-            context.now_ms,
-        )
-        .await?;
+    for record in &outcome.changed {
+        let holder =
+            claims::held_by_another(txn, project, document, &record.id, &edit.person, now_ms)
+                .await?;
         if let Some(claim) = holder {
             return Ok(Err(format!("{} is working on this.", claim.name)));
         }
@@ -427,15 +459,15 @@ pub async fn apply<T: Txn>(
     // Written in the staged transaction, so a refusal below leaves nothing.
     let mut changes = Vec::new();
     let mut taken: Vec<ClaimChange> = Vec::new();
-    let made: BTreeSet<Id> = planned
+    let made: BTreeSet<Id> = outcome
         .made
         .iter()
         .map(|record| record.id.clone())
         .collect();
-    let written: Vec<Element> = planned
+    let written: Vec<Element> = outcome
         .changed
         .iter()
-        .chain(&planned.made)
+        .chain(&outcome.made)
         .cloned()
         .collect();
     for record in &written {
@@ -451,7 +483,7 @@ pub async fn apply<T: Txn>(
                 person: edit.person.clone(),
                 name: name.clone(),
                 // milliseconds since 1970 plus a claim's length: far below u64::MAX
-                until_ms: context.now_ms.saturating_add(claim_ms),
+                until_ms: now_ms.saturating_add(claim_ms),
             };
             taken.push(claims::take(txn, project, document, &record.id, mine).await?);
         }
@@ -472,7 +504,7 @@ pub async fn apply<T: Txn>(
     }
     // Everything on each host still fits it, and what was written there sits where it fits.
     let rewritten: BTreeSet<Id> = written.iter().map(|record| record.id.clone()).collect();
-    for host in &planned.hosts {
+    for host in &outcome.hosts {
         match seat(txn, project, document, host, &rewritten).await? {
             Ok(placed) => {
                 for (id, hash) in placed {
@@ -491,15 +523,18 @@ pub async fn apply<T: Txn>(
     }))
 }
 
-/// What `request` writes in the document as it stands, and each current record's content ID. The
+/// What `planner` writes in the document as it stands, and each current record's content ID. The
 /// inner error is the refusal, in construct-modify's words.
-async fn plan_for<T: Txn>(
+async fn plan_for<T, F>(
     txn: &mut T,
     project: &Id,
     document: &Id,
-    selection: &[Id],
-    request: &Request,
-) -> Result<Result<(Plan, BTreeMap<Id, Id>), String>, StoreError> {
+    planner: F,
+) -> Result<Result<(Plan, BTreeMap<Id, Id>), String>, StoreError>
+where
+    T: Txn,
+    F: FnOnce(&BTreeMap<Id, Element>, &dyn Sense) -> Result<Plan, String> + Send,
+{
     let all = records::read_document(txn, project, document).await?;
     let hashes: BTreeMap<Id, Id> = all
         .iter()
@@ -509,9 +544,6 @@ async fn plan_for<T: Txn>(
         .into_iter()
         .map(|(id, (_, record))| (id, record))
         .collect();
-    if let Some(refusal) = system_alone(&model, selection) {
-        return Ok(Err(refusal));
-    }
     let parameters = match records::read_context(txn, project, document).await? {
         Ok(parameters) => parameters,
         Err(refusal) => return Ok(Err(refusal)),
@@ -532,9 +564,7 @@ async fn plan_for<T: Txn>(
         types: &types,
         families: &*library,
     };
-    Ok(plan(&model, selection, request, &answers)
-        .map(|planned| (planned, hashes))
-        .map_err(why))
+    Ok(planner(&model, &answers).map(|made| (made, hashes)))
 }
 
 /// The refusal of a selection that holds a curtain system without the wall it covers a face of
