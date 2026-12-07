@@ -61,7 +61,13 @@ for (const page of [anna, ben]) {
   await holds(page, [layeredId, 'end', whEnd]).catch(async () =>
     check(false, `the dragged end is stored at ${whEnd} (snap marked: ${whMark ?? 'none'}); it is at ${JSON.stringify((await page.evaluate((w) => window.spare.elements.get(w)?.el.recipe.args.end, layeredId)))}`),
   );
-  await holds(page, [cornerId, 'start', whEnd]);
+  await holds(page, [cornerId, 'start', whEnd]).catch(async () => {
+    const [mine, corner] = await page.evaluate(
+      (ids) => ids.map((w) => JSON.stringify({ args: window.spare.elements.get(w)?.el.recipe.args, at: window.spare.elements.get(w)?.el.placement })),
+      [layeredId, cornerId],
+    );
+    check(false, `the corner wall's start goes with the end to ${whEnd} (snap marked: ${whMark ?? 'none'}); the wall is ${mine}, the corner wall ${corner}`);
+  });
 }
 pass(`Anna drags the wall's end at the corner a metre on (${whMark === null ? 'by whole increments' : `onto the snap marked at ${whMark}`}), and in both browsers the corner wall's start goes with it`);
 check((await recordOn(ben, hostedDoor)) === doorBefore, "and Ben's door on it is not written: it keeps its place along the wall from its start");
