@@ -478,6 +478,47 @@ fn what_a_family_cuts_from_a_floor_is_listed_without_the_engine() {
     );
 }
 
+/// A void wholly under a floor's underside still cuts a downturn slab edge it reaches into (main's
+/// ruling on piece A146): a floor waste set 250 mm down, its void from 750 mm to 250 mm down, over
+/// the downturn edge along `y = 0` (the floor 200 mm thick, the edge's foot 600 mm down) is listed
+/// as a cut; on the same floor without the edge the void is under the floor and cuts nothing.
+#[test]
+fn a_void_under_the_underside_cuts_a_downturn_edge_it_reaches() {
+    let s = 6400;
+    let plain = slab("floor", &[50, 150]);
+    let mut edged = plain.clone();
+    edged.op_version = 2;
+    let at = |z: i64| -> Vec<[i64; 3]> {
+        [[0, 0], [4000, 0], [4000, 300], [0, 300]]
+            .iter()
+            .map(|&[x, y]| [x * s, y * s, z * s])
+            .collect()
+    };
+    edged.args.insert(
+        "edges".to_owned(),
+        json!([{ "id": "e0", "kind": "downturn", "top": at(-200), "foot": at(-600) }]),
+    );
+    let waste = family("W-1", WASTE);
+    let hosted = [Hosted {
+        key: "W-1",
+        recipe: &waste.recipe,
+        at: Placement {
+            x: 1000,
+            y: 150,
+            z: -250,
+        },
+    }];
+    let found = construct_regen::kernel::recesses(&edged, &hosted).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].low, found[0].high), (-750 * s, -250 * s));
+    assert_eq!(
+        construct_regen::kernel::recesses(&plain, &hosted)
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
 /// A ceiling need only be whole grid steps thick, not whole millimetres (piece A146's review): on
 /// the underside of a 12.5 mm board a downlight's origin is 80,000 steps down, placed at the nearest
 /// millimetre, 13 mm down, and its seat lifts it the half millimetre back, so what it is built and

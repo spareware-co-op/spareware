@@ -328,7 +328,8 @@ fn floor_cuts(
 /// The voids of the placed family `h` that reach a floor of `plan`, each an upright prism of
 /// construct-families' `voids` turned (or seated) as the family stands and put at its place in
 /// the floor's frame, in the engine's steps. A prism that misses the floor's thickness, wholly
-/// above its top face or below its bottom, is passed over.
+/// above its top face or below its bottom (its lowest slab edge's foot where that is under its
+/// underside), is passed over.
 ///
 /// # Errors
 /// [`families::Instance::of`]'s and [`families::resolve`]'s refusals; `FamilyRefused` for voids
@@ -344,10 +345,16 @@ fn family_cuts(
     let resolved = families::resolve(families, &instance)?;
     let solved = construct_families::voids(&resolved.recipe, &resolved.values)
         .map_err(|e| families::evaluation_refused(&resolved.recipe, &e))?;
-    let bottom = units
+    let underside = units
         .from_q0(plan.total().ok_or_else(too_big)?)?
         .checked_neg()
         .ok_or_else(too_big)?;
+    // The floor reaches down to its lowest slab edge's foot where that is under its underside: a
+    // void wholly under the underside still cuts a downturn edge it reaches into.
+    let mut bottom = underside;
+    for edge in &plan.edges {
+        bottom = bottom.min(EdgeShape::of(edge, units)?.heights[0]);
+    }
     let at = |c: i64, by: i64| c.checked_add(by).ok_or_else(too_big);
     let mut cuts = Vec::new();
     for void in &solved.voids {
