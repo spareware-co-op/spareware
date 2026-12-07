@@ -1278,10 +1278,7 @@ async fn a_walls_handles_move_its_ends_and_flip_it() {
     // The door goes with its face, now at 57.5 mm: its 100 mm cut runs from there to -42.5 mm, so
     // the cut's low corner is at -43 (it was at the face, -58, before); and the door's record is
     // seated where it is cut, as the page draws it (left alone it kept -58, the old face).
-    assert_eq!(
-        stack.cuts("W-1").await,
-        [("D-1".to_owned(), [1200, -43, 0])]
-    );
+    assert_eq!(stack.cuts("W-1").await, [("D-1".to_owned(), [1200, -43, 0])]);
     let door = stack.record("D-1").await.unwrap().placement;
     assert_eq!([door.x, door.y, door.z], [1200, -43, 0]);
     let refused = stack
