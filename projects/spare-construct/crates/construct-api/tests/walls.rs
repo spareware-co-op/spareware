@@ -992,6 +992,104 @@ async fn the_default_wall_types_are_made_through_the_log_and_listed_with_their_l
     );
 }
 
+/// The list of wall types names every location line a wall may be drawn on, in construct-walls'
+/// order, with the key `wall.draw` takes and the name people see (the options bar's list), and the
+/// walls category's number (the tool's Edit Type).
+#[tokio::test]
+async fn the_wall_types_list_names_every_location_line() {
+    let stack = Stack::new().await;
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let view = walls::read_wall_types(&mut snapshot, &i("p"), &i(DOCUMENT))
+        .await
+        .unwrap()
+        .unwrap();
+    let lines: Vec<(&str, &str)> = view
+        .location_lines
+        .iter()
+        .map(|line| (line.key, line.label))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("wall-centre", "Wall centreline"),
+            ("core-centre", "Core centreline"),
+            ("exterior-finish-face", "Exterior finish face"),
+            ("interior-finish-face", "Interior finish face"),
+            ("exterior-core-face", "Exterior core face"),
+            ("interior-core-face", "Interior core face"),
+        ]
+    );
+    assert_eq!(view.category, WALLS.0);
+}
+
+/// The walls `id`'s filled recipe says it is joined with (construct-regen's joins, as it is built).
+async fn joined_with(stack: &Stack, id: &str) -> Value {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let record = stack.record(id).await.unwrap();
+    let filled = construct_regen::joins::recipe_at(
+        &mut snapshot,
+        &i("p"),
+        &i(DOCUMENT),
+        &record,
+        construct_regen::parameters::At::Now,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    filled.args["joins"]["with"].clone()
+}
+
+/// A wall drawn with joins disallowed (`allow` no, the options bar's join status) keeps them
+/// disallowed at both its ends, as `wall.join.end` would, so it joins nothing at the corner it
+/// meets, and neither does the other wall; drawn with joins allowed, as by default, the two join.
+#[tokio::test]
+async fn a_wall_drawn_with_joins_disallowed_joins_nothing_at_either_end() {
+    let joining = |record: &Element| record.recipe.args.get("joining").cloned();
+    let corner = |allow: Option<bool>| {
+        let mut args = draw("W-2", PARTITION, ["4 m", "0"], ["4 m", "3 m"]);
+        if let Some(allow) = allow {
+            args["allow"] = json!(allow);
+        }
+        args
+    };
+
+    let apart = Stack::new().await;
+    a_partition(&apart).await;
+    apart.edit("wall.draw", corner(Some(false))).await.unwrap();
+    assert_eq!(
+        joining(&apart.record("W-2").await.unwrap()),
+        Some(json!({ "disallow": ["start", "end"] }))
+    );
+    for id in ["W-1", "W-2"] {
+        let with = joined_with(&apart, id).await;
+        assert!(with.as_array().is_none_or(Vec::is_empty), "{id}: {with}");
+    }
+    undone_and_redone(&apart, "wall.draw", {
+        let mut args = corner(Some(false));
+        args["element"] = json!("W-3");
+        args["start"] = json!(["8 m", "0"]);
+        args["end"] = json!(["8 m", "3 m"]);
+        args
+    })
+    .await;
+
+    for allow in [None, Some(true)] {
+        let joined = Stack::new().await;
+        a_partition(&joined).await;
+        joined.edit("wall.draw", corner(allow)).await.unwrap();
+        assert_eq!(
+            joining(&joined.record("W-2").await.unwrap()),
+            None,
+            "{allow:?}"
+        );
+        assert_eq!(
+            joined_with(&joined, "W-1").await,
+            json!(["W-2"]),
+            "{allow:?}: W-1 is joined"
+        );
+    }
+}
+
 /// Joins and wrapping chosen through the log (job 6.1): a joint's choice is kept once, by the
 /// wall of the lower ID, and claimed like any other edit; a mitre at a corner is the default and
 /// keeps nothing; a T has nothing to choose and a cross is only ever a butt; joins are allowed or

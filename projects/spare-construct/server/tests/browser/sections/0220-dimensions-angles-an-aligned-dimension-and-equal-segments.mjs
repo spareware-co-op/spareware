@@ -98,6 +98,8 @@ const drawWalls = async (page, walls) => {
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await page.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   const before = await wallsOf(page);
+  // Each wall apart, not one chain: Chain unticked on the options bar while they are drawn.
+  await page.locator('#optbar input[data-key="wall-chain"]').setChecked(false);
   for (const [n, [x0, y0, x1, y1]] of walls.entries()) {
     await page.waitForSelector('#pv-canvas svg');
     await clickPlan(page, x0, y0);
@@ -108,6 +110,7 @@ const drawWalls = async (page, walls) => {
       [before, n + 1],
     );
   }
+  await page.locator('#optbar input[data-key="wall-chain"]').setChecked(true);
   await page.keyboard.press('Escape');
 };
 const bothHave = async (before, count) => {

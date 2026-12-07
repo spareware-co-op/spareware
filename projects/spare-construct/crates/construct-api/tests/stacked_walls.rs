@@ -418,6 +418,20 @@ async fn a_stack_the_rules_refuse_is_turned_away_in_their_words() {
         refusal.starts_with("W-2: the wall is 900 mm tall and its fixed parts add up to 900 mm"),
         "{refusal}"
     );
+    // Joins are disallowed at the ends of a layered wall, not of a stacked one; allowed, as by
+    // default, it is drawn.
+    let unjoined = drawn("W-3", STACKED, &json!({ "allow": false }));
+    assert_eq!(
+        model.edit("wall.draw", unjoined).await.unwrap_err(),
+        "W-3 is of a stacked wall type: joins are allowed or disallowed at the ends of a layered wall."
+    );
+    model
+        .edit(
+            "wall.draw",
+            drawn("W-3", STACKED, &json!({ "allow": true })),
+        )
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

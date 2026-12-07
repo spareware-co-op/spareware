@@ -18,7 +18,7 @@
 //! | `wall.type.rename` | `type`, `name` | The wall type, as `type.rename` |
 //! | `wall.type.duplicate` | `type`, `new`, `name` | A copy of the wall type, layers and all, as `type.duplicate` |
 //! | `wall.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a wall is of it |
-//! | `wall.draw` | `element`, `name` (default the ID), `type`, `start`, `end`, `level`, `offset`, then `top` and `top_offset` or `height`, and `line`, `flipped`; for a curved wall `centre` and `turn`, or `through` | A new layered wall, straight or curved |
+//! | `wall.draw` | `element`, `name` (default the ID), `type`, `start`, `end`, `level`, `offset`, then `top` and `top_offset` or `height`, and `line`, `flipped`, `allow` (no: joins disallowed at both ends); for a curved wall `centre` and `turn`, or `through` | A new layered wall, straight or curved |
 //! | `wall.join` | `element`, `with` (two layered walls that meet), `kind` (`butt`, `mitre` or `square-off`), `first` (the wall that runs through: for a butt or a square-off at a corner, either; at a cross, either; default `element`) | The wall of the two whose ID is the lower: its recipe's `joining`, the joint's choice kept there (a mitre at a corner, the default, keeps none) |
 //! | `wall.join.end` | `element`, `at` (`start` or `end`), `allow` (yes or no) | The wall: whether joins are allowed at that end, in its recipe's `joining` |
 //! | `wall.wrap` | `element`, `ends` and `inserts`, each optional: a wrapping choice, or `type` to read its type's again | The wall: its own wrapping over its type's, its recipe's `wrapping` |
@@ -37,7 +37,9 @@
 //! (typed text, default `0`). Its top is tied to the level `top`, `top_offset` above it, or it is
 //! `height` (typed text) high, one or the other. `line` is the location line on its reference
 //! line (construct-walls' keys, default the wall centreline) and `flipped` puts its exterior on
-//! the left; each, when given, is the instance's own value. The record: kind `wall`, `level` 0,
+//! the left; each, when given, is the instance's own value. `allow` no draws it with joins
+//! disallowed at both ends (its recipe's `joining`, as `wall.join.end` would set each; yes or left
+//! out, allowed, the default), and is refused for a stacked wall. The record: kind `wall`, `level` 0,
 //! placement 0, its type and category, its ties, and the recipe `construct/wall.layered` with
 //! `start` and `end` as stored lengths, `height` a stored length or `{"tie":"top"}`, and `layers`
 //! `{"wall":"type"}`, read from its type when it is built. Refused: an element of that ID, a line
@@ -933,6 +935,7 @@ fn drawn_recipe(
     arc: Option<&arc::ArcLine>,
     height: serde_json::Value,
     is_stack: bool,
+    allow: Option<bool>,
 ) -> Recipe {
     if is_stack {
         return stacked::drawn_recipe((start, end), height);
@@ -952,7 +955,34 @@ fn drawn_recipe(
     } else {
         wall_plan::OP
     };
-    Recipe::construct(op, recipe_args)
+    joins_as_drawn(Recipe::construct(op, recipe_args), allow)
+}
+
+/// Whether a new wall may be drawn with joins disallowed (`allow` no): a layered wall may, a
+/// stacked wall's ends are not set this way. The error is the refusal, in words.
+fn joins_can_be_disallowed(allow: Option<bool>, is_stack: bool, name: &str) -> Result<(), String> {
+    if allow == Some(false) && is_stack {
+        return Err(format!(
+            "{name} is of a stacked wall type: joins are allowed or disallowed at the ends of a layered wall."
+        ));
+    }
+    Ok(())
+}
+
+/// A new wall's recipe as drawn: with joins disallowed (`allow` no, the options bar's join status)
+/// its `joining` disallows them at both its ends, as `wall.join.end` would at each; allowed, or left
+/// out, it is as it was.
+fn joins_as_drawn(mut recipe: Recipe, allow: Option<bool>) -> Recipe {
+    if allow == Some(false) {
+        let joining = Joining {
+            allowed: [false, false],
+            ..Joining::default()
+        };
+        if let Some(value) = joining.to_json() {
+            recipe.args.insert(JOINING.to_owned(), value);
+        }
+    }
+    recipe
 }
 
 /// The arc a `wall.draw` of a curved wall asks for (piece A102): round `centre` from `start` to
@@ -1043,6 +1073,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         if is_stack && arc.is_some() {
             return Err(format!("{name}: a stacked wall runs straight."));
         }
+        joins_can_be_disallowed(args.allow, is_stack, &name)?;
         Ok::<_, String>((start, end, arc, own_values(context, &ty, &args)?))
     })();
     let (start, end, arc, mut props) = match shaped {
@@ -1064,7 +1095,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         level: 0,
         // Its line is in the model's plan, so its frame is the model's.
         placement: Placement { x: 0, y: 0, z: 0 },
-        recipe: drawn_recipe((start, end), arc.as_ref(), height, is_stack),
+        recipe: drawn_recipe((start, end), arc.as_ref(), height, is_stack, args.allow),
         props,
         references: Vec::new(),
     };
@@ -1255,6 +1286,20 @@ pub struct WallTypesView {
     pub materials: Vec<MaterialView>,
     /// [`default_type_args`].
     pub defaults: Vec<serde_json::Value>,
+    /// Every location line a wall may be drawn on, in construct-walls' order: what `wall.draw`'s
+    /// `line` takes, and the name people see.
+    pub location_lines: Vec<LocationLineView>,
+    /// The walls category's number, as the Types dialog is opened on it (the wall tool's Edit Type).
+    pub category: u32,
+}
+
+/// One location line: its stored key and its name.
+#[derive(Serialize, Debug)]
+pub struct LocationLineView {
+    /// Its key, as `wall.draw`'s `line` takes it.
+    pub key: &'static str,
+    /// The name people see.
+    pub label: &'static str,
 }
 
 /// One wall type.
@@ -1355,10 +1400,19 @@ pub async fn read_wall_types<R: Reader>(
         Ok(defaults) => defaults,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    let location_lines = LocationLine::ALL
+        .iter()
+        .map(|line| LocationLineView {
+            key: line.key(),
+            label: line.label(),
+        })
+        .collect();
     Ok(Ok(WallTypesView {
         types: listed,
         materials,
         defaults,
+        location_lines,
+        category: WALLS.0,
     }))
 }
 
