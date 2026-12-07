@@ -103,7 +103,20 @@ await anna.waitForFunction(() => window.spare.pending.length === 0);
 // until a pixel is 3 mm or less (a snap's reach, 10 pixels, is then well inside the 100 mm between
 // crossings), and zooms back out by as many notches once it is drawn.
 const opPixel = (page) => page.evaluate(() => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a));
+// First a middle drag brings the outline's middle to the middle of the plan pane (so zooming about
+// it keeps every corner on the plan), then the wheel zooms about it; afterwards the same notches out
+// and the drag back put the view where it was.
+const opMiddleDrag = async (page, from, to) => {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up({ button: 'middle' });
+};
 const opZoomIn = async (page, [x, y]) => {
+  const pane = await page.locator('#pv-canvas').boundingBox();
+  const middle = { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 };
+  const from = await onPlan(page, x, y);
+  await opMiddleDrag(page, from, middle);
   const at = await onPlan(page, x, y);
   await page.mouse.move(at.x, at.y);
   let notches = 0;
@@ -113,15 +126,16 @@ const opZoomIn = async (page, [x, y]) => {
     await page.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) < before, was);
     notches += 1;
   }
-  return { at, notches };
+  return { at, from, notches };
 };
-const opZoomOut = async (page, { at, notches }) => {
+const opZoomOut = async (page, { at, from, notches }) => {
   await page.mouse.move(at.x, at.y);
   for (let i = 0; i < notches; i += 1) {
     const was = await opPixel(page);
     await page.mouse.wheel(0, 100);
     await page.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) > before, was);
   }
+  await opMiddleDrag(page, at, from);
 };
 const opFloorTypeField = '#pv-side select[data-key="floor-type"]';
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
