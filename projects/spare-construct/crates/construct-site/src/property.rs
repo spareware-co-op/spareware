@@ -13,7 +13,7 @@
 //! **Bearings** ([`Bearing`]) are whole angle units (construct-params' [`Angle`], 1/2,500 of an
 //! arc-second) clockwise from the project's north (the plan's `+y`), read from the quadrant form a
 //! survey writes (`N 45°30'15" E`, `S12-30W`, `n45e`) or an azimuth (`123.5`, `123°30'`), and
-//! written back in the quadrant form. A row's leg is the point at its distance along its bearing,
+//! written back in the quadrant form a deed's table shows (`N45° 30' 15"E`). A row's leg is the point at its distance along its bearing,
 //! each coordinate the nearest grid step to the true one (construct-dimensions'
 //! [`trig::point_at`], whose bound is proved in whole numbers: within half a step and 2^-70 of a
 //! step), so the same rows give the same corners on every machine. Each leg is rounded once, from
@@ -311,7 +311,8 @@ impl Bearing {
     }
 }
 
-/// The quadrant form: `N 45°30'15" E`, seconds with as many decimals as they need (at most four).
+/// The quadrant form as a deed's table shows it: `N45° 30' 15"E`, the seconds with as many
+/// decimals as they need (at most four).
 impl fmt::Display for Bearing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (ns, from, ew) = if self.0 <= QUARTER_TURN {
@@ -335,7 +336,7 @@ impl fmt::Display for Bearing {
         let point = if fraction.is_empty() { "" } else { "." };
         write!(
             f,
-            "{ns} {degrees}°{minutes:02}'{seconds:02}{point}{fraction}\" {ew}"
+            "{ns}{degrees}° {minutes:02}' {seconds:02}{point}{fraction}\"{ew}"
         )
     }
 }

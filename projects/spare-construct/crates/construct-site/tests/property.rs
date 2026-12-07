@@ -70,6 +70,7 @@ fn square_metres(area: Area) -> f64 {
 #[test]
 fn a_bearing_reads_in_the_quadrant_form_and_as_an_azimuth() {
     let units = |text: &str| bearing(text).units();
+    assert_eq!(units("N45° 30' 15\"E"), 45 * DEG + 30 * MIN + 15 * SEC);
     assert_eq!(units("N 45°30'15\" E"), 45 * DEG + 30 * MIN + 15 * SEC);
     assert_eq!(units("n45-30-15e"), 45 * DEG + 30 * MIN + 15 * SEC);
     assert_eq!(units("S 12°30' E"), 180 * DEG - 12 * DEG - 30 * MIN);
@@ -123,17 +124,17 @@ fn a_bearing_that_does_not_read_says_why() {
 }
 
 #[test]
-fn a_bearing_is_written_in_the_quadrant_form() {
+fn a_bearing_is_written_as_a_deeds_table_shows_it() {
     let text = |units: i64| Bearing::from_units(units).to_string();
-    assert_eq!(text(0), "N 0°00'00\" E");
-    assert_eq!(text(45 * DEG + 30 * MIN + 15 * SEC), "N 45°30'15\" E");
-    assert_eq!(text(90 * DEG), "N 90°00'00\" E");
-    assert_eq!(text(90 * DEG + 1), "S 89°59'59.9996\" E");
-    assert_eq!(text(180 * DEG), "S 0°00'00\" E");
-    assert_eq!(text(200 * DEG + SEC / 4), "S 20°00'00.25\" W");
-    assert_eq!(text(270 * DEG), "S 90°00'00\" W");
-    assert_eq!(text(350 * DEG), "N 10°00'00\" W");
-    assert_eq!(text(-10 * DEG), "N 10°00'00\" W");
+    assert_eq!(text(0), "N0° 00' 00\"E");
+    assert_eq!(text(45 * DEG + 30 * MIN + 15 * SEC), "N45° 30' 15\"E");
+    assert_eq!(text(90 * DEG), "N90° 00' 00\"E");
+    assert_eq!(text(90 * DEG + 1), "S89° 59' 59.9996\"E");
+    assert_eq!(text(180 * DEG), "S0° 00' 00\"E");
+    assert_eq!(text(200 * DEG + SEC / 4), "S20° 00' 00.25\"W");
+    assert_eq!(text(270 * DEG), "S90° 00' 00\"W");
+    assert_eq!(text(350 * DEG), "N10° 00' 00\"W");
+    assert_eq!(text(-10 * DEG), "N10° 00' 00\"W");
     for units in [
         0,
         1,
@@ -231,7 +232,7 @@ fn an_open_table_has_no_area_and_shows_its_misclosure() {
     assert_eq!(gap.vector, [-4000 * MM, -3000 * MM]);
     assert_eq!(gap.distance, m(5));
     // atan(4/3) from south towards west, 53°07'48.36847", to the nearest 1/2,500 of a second.
-    assert_eq!(gap.bearing.unwrap().to_string(), "S 53°07'48.3684\" W");
+    assert_eq!(gap.bearing.unwrap().to_string(), "S53° 07' 48.3684\"W");
     assert_eq!(gap.perimeter, m(7));
 }
 
