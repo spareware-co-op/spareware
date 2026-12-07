@@ -47,10 +47,10 @@ fn touch((a, b): (Point, Point), (c, d): (Point, Point)) -> bool {
 }
 
 /// Whether the loop through `ring` (each point to the next, the last back to the first) crosses
-/// or touches itself: two sides that do not follow each other share a point, or a side runs back
-/// along the side before it (the three points on one line, the far ends on the same side of the
-/// shared one). A loop whose corners all lie on one line encloses nothing, and is left to the
-/// refusal that says so (`NoArea`): it is not said to cross itself.
+/// or touches itself: two sides that do not follow each other share a point. A side running back
+/// along the one before it is one of these: the side after it starts on the first, or the side
+/// before the first ends on it. A loop whose corners all lie on one line encloses nothing, and is
+/// left to the refusal that says so (`NoArea`): it is not said to cross itself.
 pub(crate) fn crosses_itself(ring: &[Point]) -> bool {
     let n = ring.len();
     if let Some((&first, rest)) = ring.split_first() {
@@ -63,15 +63,6 @@ pub(crate) fn crosses_itself(ring: &[Point]) -> bool {
         |k: usize| -> Option<(Point, Point)> { Some((*ring.get(k % n)?, *ring.get((k + 1) % n)?)) };
     for i in 0..n {
         let Some((u, v)) = side(i) else { return true };
-        let Some((_, w)) = side(i + 1) else {
-            return true;
-        };
-        // The next side folds back along this one.
-        let (back, on) = ([u[0] - v[0], u[1] - v[1]], [w[0] - v[0], w[1] - v[1]]);
-        let dot = i128::from(back[0]) * i128::from(on[0]) + i128::from(back[1]) * i128::from(on[1]);
-        if orient(u, v, w) == 0 && dot > 0 {
-            return true;
-        }
         // Every later side that does not follow this one, or end where it begins.
         for j in (i + 2)..n {
             if i == 0 && j == n - 1 {
@@ -167,5 +158,46 @@ mod tests {
         assert!(!crosses_itself(&[]));
         // One corner off the line is enough for the loop to be asked.
         assert!(crosses_itself(&[[0, 0], [10, 0], [5, 0], [20, 0], [20, 1]]));
+    }
+
+    /// The same loops anywhere in the plan are judged the same: away from the origin every
+    /// coordinate counts, at an angle as along the axes.
+    #[test]
+    fn a_loop_away_from_the_origin_is_judged_the_same() {
+        let loops: [(Vec<Point>, bool); 7] = [
+            (vec![[0, 0], [10, 0], [10, 10], [0, 10]], false),
+            (vec![[0, 0], [10, 10], [10, 0], [0, 10]], true),
+            (
+                vec![[0, 0], [20, 0], [20, 10], [10, 10], [10, 0], [0, 10]],
+                true,
+            ),
+            (vec![[0, 0], [5, 0], [10, 0], [10, 10], [0, 10]], false),
+            (vec![[0, 5], [0, 0], [10, 0], [5, 0], [5, 5]], true),
+            (vec![[0, 0], [30, 10], [20, 40], [-10, 30]], false),
+            (vec![[0, 0], [30, 10], [-10, 30], [20, 40]], true),
+        ];
+        for (dx, dy) in [(0, 0), (-7, 13), (1000, -2000), (-3001, -4002)] {
+            for (ring, crosses) in &loops {
+                let moved: Vec<Point> = ring.iter().map(|[x, y]| [x + dx, y + dy]).collect();
+                assert_eq!(crosses_itself(&moved), *crosses, "{moved:?}");
+            }
+        }
+    }
+
+    /// Two segments touch where an end of one lies on the other: each of the four ends on its own.
+    /// An end inside the other's box but off its line, beside a slanting side, is not on it.
+    #[test]
+    fn segments_touch_only_where_an_end_lies_on_the_other() {
+        let up = ([5, -5], [5, 5]);
+        assert!(touch(([5, 0], [10, 0]), up)); // the first end on the other
+        assert!(touch(([0, 0], [5, 0]), up)); // the second end on the other
+        assert!(touch(up, ([5, 0], [10, 0]))); // the other's first end on this one
+        assert!(touch(up, ([10, 0], [5, 0]))); // the other's second end on this one
+        assert!(!touch(([0, 0], [4, 0]), up));
+        let slant = ([0, 0], [10, 10]);
+        assert!(!touch(([2, 8], [2, 9]), slant));
+        assert!(!touch(slant, ([2, 8], [2, 9])));
+        assert!(!touch(([2, 9], [2, 8]), slant));
+        assert!(!touch(slant, ([2, 9], [2, 8])));
     }
 }
