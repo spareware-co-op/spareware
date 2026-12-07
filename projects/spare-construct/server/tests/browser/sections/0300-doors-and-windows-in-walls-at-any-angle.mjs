@@ -26,10 +26,11 @@ await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="archi
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const angFromAt = await onPlan(anna, -2400, 8500);
 const angToAt = await onPlan(anna, 500, 10150);
+// No Shift: Shift holds the next point square to the last (construct-standard 01-the-page.md
+// section 7), which would lay the wall along an axis. Her second click is stepped by the angle
+// increments from the first, so the wall runs at a whole step of angle, 30 degrees.
 await anna.mouse.click(angFromAt.x, angFromAt.y);
-await anna.keyboard.down('Shift');
 await anna.mouse.click(angToAt.x, angToAt.y);
-await anna.keyboard.up('Shift');
 await shot(anna, 'anna-angled-wall-drawn');
 const angWallOf = (known) =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !known.includes(p.el.id))?.el.id;
