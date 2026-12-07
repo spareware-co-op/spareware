@@ -248,8 +248,20 @@ await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < got.near, 'her u
 // Preferring faces: the face nearer her click lands on the grid line.
 await anna.selectOption('#pv-side [data-key="modify-prefer"]', 'faces');
 await aoClick(anna, aoX + 2800, aoY + 2000);
-await aoClick(anna, aoX + 1500, aoStart.bottom - (aoStart.bottom - aoStart.top) / 5);
-await aoWallIs((got) => Math.abs(got.bottom - (aoY + 2000)) < got.near, 'preferring faces, the face she clicks nearer lands on the grid line');
+const aoFaceAt = [aoX + 1500, aoStart.bottom - (aoStart.bottom - aoStart.top) / 5];
+// What is under the click and what the tool holds, said if the face does not land.
+const aoFaceUnder = await anna.evaluate(async ([sel, x, y]) => {
+  const svg = document.querySelector(sel);
+  const point = svg.createSVGPoint();
+  point.x = x;
+  point.y = y;
+  const at = point.matrixTransform(svg.getScreenCTM());
+  const hit = document.elementFromPoint(at.x, at.y);
+  return { under: hit ? `${hit.localName}.${String(hit.className?.baseVal ?? hit.className)} in ${hit.closest('[data-id]')?.dataset.id ?? hit.closest('[data-datum]')?.dataset.datum ?? 'nothing'}` : 'nothing', held: Boolean(S.pend?.align), prefer: document.querySelector('#pv-side [data-key="modify-prefer"]')?.value };
+}, ['#pv-canvas svg', ...aoFaceAt]);
+await aoClick(anna, ...aoFaceAt);
+const aoFaceSent = await anna.evaluate(() => ({ step: window.spare.steps?.undo?.cmd ?? null, pending: window.spare.pending.length, held: Boolean(S.pend?.align), tool: S.tool }));
+await aoWallIs((got) => Math.abs(got.bottom - (aoY + 2000)) < got.near, `preferring faces, the face she clicks nearer lands on the grid line (before the click ${JSON.stringify(aoFaceUnder)}, after it ${JSON.stringify(aoFaceSent)})`);
 await aoUndo();
 await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < got.near, 'and her undo takes that back');
 
