@@ -93,23 +93,33 @@ function parallel([[ax, ay], [bx, by]], [[cx, cy], [ex, ey]]) {
 }
 
 /**
- * The line of the element under a press nearest the press, of the kinds `prefer` names first
- * (`faces` or `centres`, for a wall), and parallel to `along` when it is given; with its element.
+ * The line of the element under a press nearest the press (a wall's faces, its centre line and its
+ * end faces among them), the kind `prefer` names (`faces` or `centres`) where two are as near,
+ * of the kinds `only` names when it is given, and parallel to `along` when it is given; with its
+ * element.
  * Null, with the reason, when there is none.
  */
-function lineAt(event, at, { prefer = 'faces', along = null } = {}) {
+function lineAt(event, at, { prefer = 'centres', along = null, only = null } = {}) {
   const id = idUnder(event);
   if (!id) return { why: 'Click a wall, a grid line, a reference plane or a detail line.' };
   let lines = linesOf(id);
   if (!lines.length) return { why: 'That has no straight line to work with: pick a wall, a grid line, a reference plane or a detail line.' };
+  if (only) lines = lines.filter((line) => only.includes(line.what));
+  if (!lines.length) return { why: 'That has no line this tool works with: pick a wall, a grid line, a reference plane or a detail line.' };
   if (along) {
     lines = lines.filter((line) => parallel(line.points, along));
     if (!lines.length) return { why: 'That does not run the same way as the reference: pick a line parallel to it.' };
   }
+  // The line nearest the click, as the other program takes it; where two are as near, the kind
+  // Prefer names.
   const wanted = prefer === 'centres' ? 'centre' : 'face';
-  const first = lines.some((line) => line.what === wanted) ? lines.filter((line) => line.what === wanted || line.what === 'line') : lines;
   const click = [at.x * STEPS_PER_MM, at.y * STEPS_PER_MM];
-  const [nearest] = first.slice().sort((a, b) => distanceTo(a.points, click) - distanceTo(b.points, click));
+  const order = (line) => [Math.round(distanceTo(line.points, click)), line.what === wanted ? 0 : 1];
+  const [nearest] = lines.slice().sort((a, b) => {
+    const [da, pa] = order(a);
+    const [db, pb] = order(b);
+    return da - db || pa - pb;
+  });
   return { id, points: nearest.points, what: nearest.what, end: nearest.end };
 }
 

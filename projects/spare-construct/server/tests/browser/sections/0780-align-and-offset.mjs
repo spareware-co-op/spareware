@@ -11,7 +11,9 @@ console.log('\n   Align and offset');
 // reference and the wall near its end: that end alone moves onto it; undone. With Offset, 500 mm
 // and Copy on, a click on one
 // side of the wall makes a copy 500 mm to that side; with Copy off, a click beside the grid along
-// the wall moves it 1 m to that side. Every body is the server's in both browsers.
+// the wall moves it 1 m to that side. A reference plane is offset 1 m, then aligned back onto a
+// detail line drawn with the Detail Line tool, each exactly. Every body is the server's in both
+// browsers.
 // A level of her own (the align deck, 50 m up, so its plan holds nothing of the building) and its
 // floor plan, opened on both pages, on the Architecture discipline and tab.
 const aoLevel = { level: 'AO-L', name: 'Align deck', elevation: '50000 mm' };
@@ -80,7 +82,8 @@ const [aoX, aoY] = await anna.evaluate(() => {
   };
   // Every point the section clicks or reads, from the corner: the wall's ends and middle, the two
   // grids' ends, the reference's click, a point on the cross grid, and the copy's line.
-  const points = [[600, 1000], [2400, 1000], [1500, 1000], [0, 2000], [3000, 2000], [2800, 2000], [3500, 0], [3500, 3000], [3500, 1500], [1500, 500]];
+  const points = [[600, 1000], [2400, 1000], [1500, 1000], [0, 2000], [3000, 2000], [2800, 2000], [3500, 0], [3500, 3000], [3500, 1500], [1500, 500],
+    [200, 2300], [1000, 2300], [1800, 2300], [200, 2800], [1000, 2800], [1800, 2800], [1000, 3800]];
   const clear = (x0, y0) => !points.some(([x, y]) => taken(x0 + x, y0 + y));
   for (let y0 = Math.ceil((from.y + 300) / 500) * 500; y0 + 3600 <= to.y; y0 += 500) {
     for (let x0 = Math.ceil((from.x + 300) / 500) * 500; x0 + 4100 <= to.x; x0 += 500) if (clear(x0, y0)) return [x0, y0];
@@ -254,8 +257,9 @@ await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < got.near, 'and h
 await aoClick(anna, aoX + 2800, aoY + 2000);
 await aoClick(anna, aoX + 3500, aoY + 1500);
 await anna.waitForFunction(() => /does not run the same way/.test(document.getElementById('toast-m')?.textContent ?? ''));
-pass('a line across the reference is turned away in words');
-await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => !document.querySelector('#pv-canvas [data-align-reference-line]'));
+check(await anna.evaluate(() => S.tool === 'align'), 'the tool stays on');
+pass('a line across the reference is turned away in words, nothing moves, and the tool goes back to its first pick');
 
 // A wall's end aligned on its own (piece A212): the grid across the wall as the reference, then the
 // wall near its end: only that end moves, onto the grid, and the wall grows; undone.
@@ -317,6 +321,61 @@ for (const page of [anna, ben]) {
   await page.waitForFunction(([id, y]) => Number(document.querySelector(`#pv-canvas g.datum[data-datum="${id}"]`)?.dataset.y0) === y, [aoAlong, aoY + 3000], { timeout: 30000 });
 }
 pass('with Copy off, the grid line moves 1 m to the side she clicked, in both browsers');
+await anna.keyboard.press('Escape');
+
+// A reference plane (made by its command: the page has no reference plane tool yet) along x at
+// 2.8 m, and a detail line drawn with the Detail Line tool along x at 2.3 m. Offset, Copy still
+// off and 1 m, moves the plane 1 m down the plan; Align with the detail line as the reference
+// brings it back onto the detail line. Each read exactly from the records the pages hold.
+const aoPlane = 'P-ao';
+await anna.evaluate(
+  ([id, x0, x1, y]) => window.spare.edit('plane.create', { plane: id, name: null, x0: `${x0} mm`, y0: `${y} mm`, x1: `${x1} mm`, y1: `${y} mm` }),
+  [aoPlane, aoX + 200, aoX + 1800, aoY + 2800],
+);
+const aoPlaneY = (page) => page.evaluate((id) => {
+  const g = document.querySelector(`#pv-canvas g.datum[data-datum="${id}"]`);
+  return g ? [Number(g.dataset.y0), Number(g.dataset.y1)] : null;
+}, aoPlane);
+const aoPlaneAt = async (y, label) => {
+  for (const page of [anna, ben]) {
+    let got = null;
+    for (let tries = 0; tries < 150; tries += 1) {
+      got = await aoPlaneY(page);
+      if (got && got[0] === y && got[1] === y) break;
+      await page.waitForTimeout(200);
+    }
+    check(got && got[0] === y && got[1] === y, `${label} (${page === anna ? 'Anna' : 'Ben'}: ${JSON.stringify(got)})`);
+  }
+};
+await aoPlaneAt(aoY + 2800, 'a reference plane stands along x at 2.8 m');
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:detail-line"]').click();
+await anna.waitForFunction(() => S.tool === 'detail-line');
+await aoClick(anna, aoX + 200, aoY + 2300);
+await aoClick(anna, aoX + 1800, aoY + 2300);
+const aoDetail = await anna
+  .waitForFunction(
+    (y) => (window.spare.detail?.listing?.lines ?? []).find((l) => l.points.length === 2 && l.points.every((p) => Number(String(p.y).split(':').pop()) / 6400 === y))?.id ?? null,
+    aoY + 2300,
+    { timeout: 30000 },
+  )
+  .then((handle) => handle.jsonValue());
+await anna.evaluate(() => ACT.seltool());
+pass(`Anna draws a detail line (${aoDetail}) along x at 2.3 m`);
+await aoTool(anna, 'offset');
+check(
+  (await anna.locator('#pv-side [data-key="modify-offsetCopy"]').isChecked()) === false &&
+    (await anna.locator('#pv-side [data-key="modify-offsetDistance"]').inputValue()) === '1 m',
+  'Offset keeps Copy off and 1 m from its last use',
+);
+await aoClick(anna, aoX + 1000, aoY + 2800 + (await aoNear(anna)) * 1.5);
+await aoPlaneAt(aoY + 3800, 'Offset moves the reference plane 1 m down the plan, exactly, in both browsers');
+await anna.keyboard.press('Escape');
+await aoTool(anna, 'align');
+await aoClick(anna, aoX + 1000, aoY + 2300);
+await anna.waitForSelector('#pv-canvas [data-align-reference-line]', { state: 'attached' });
+await aoClick(anna, aoX + 1000, aoY + 3800);
+await aoPlaneAt(aoY + 2300, 'Align with the detail line as the reference brings the plane onto it, exactly, in both browsers');
 await anna.keyboard.press('Escape');
 await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {

@@ -39,7 +39,11 @@ function place(at, event) {
   }
   const picked = lineAt(event, at, { prefer: V.prefer, along: reference.points });
   if (picked.why) {
+    // Nothing moves, and the tool goes back to its first pick, as the other program does; the
+    // reason is said in words, as every refusal here is.
     say(picked.why);
+    S.pend = null;
+    $('#hint').innerHTML = hint();
     return;
   }
   if (picked.id === reference.id) {
@@ -52,7 +56,8 @@ function place(at, event) {
       ? { elements: [picked.id], reference: typedLine(reference.points), end: picked.end === 0 ? 'start' : 'end' }
       : { elements: [picked.id], reference: typedLine(reference.points), line: typedLine(picked.points) };
   manage('modify.align', args, WHERE);
-  if (!V.multipleAlign) S.pend = null;
+  // Multiple alignment, or Ctrl with the click, keeps the reference for the next.
+  if (!V.multipleAlign && !event.ctrlKey && !event.metaKey) S.pend = null;
   $('#hint').innerHTML = hint();
 }
 
@@ -83,8 +88,8 @@ function alignPanel() {
     `<input type="checkbox" data-chg="stackmodify" data-modify-field="multipleAlign" data-key="modify-multipleAlign"${V.multipleAlign ? ' checked' : ''} aria-label="Multiple alignment">`,
   );
   const prefer = choose_('prefer', 'Prefer', [
-    ['faces', 'Wall faces'],
     ['centres', 'Wall centres'],
+    ['faces', 'Wall faces'],
   ]);
   const picked = prow('Reference', referenceOf() ? '<span data-align-reference>picked</span>' : '<span class="faint">None yet: click one</span>');
   return `${typeSel('align', 'Modify', `<b>${LABELS.align}</b>`)}<table class="props" data-modify-tool="align">${picked}${multiple}${prefer}</table>${problem(WHERE)}`;
