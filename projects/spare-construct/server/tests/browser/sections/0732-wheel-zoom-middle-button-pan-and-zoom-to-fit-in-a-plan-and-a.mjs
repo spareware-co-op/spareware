@@ -429,7 +429,27 @@ const nvRegionOf = async ([first, second]) => {
   return { mag: (mag * zoom) / now.zoom, middle: [(a.x + b.x) / 2, (a.y + b.y) / 2] };
 };
 // Waits until the plan is shown as near as `region` says.
-const nvZoomedToRegion = (region) => until(nvMag, (mag) => nvNear(mag, region.mag), `the plan is zoomed to the box (${region.mag} px a mm)`);
+const nvZoomedToRegion = async (region) => {
+  try {
+    return await until(nvMag, (mag) => nvNear(mag, region.mag), `the plan is zoomed to the box (${region.mag} px a mm)`);
+  } catch (error) {
+    // Diagnostic (A180, to come out): what the page shows instead, and the presses it heard.
+    const seen = await anna.evaluate((sel) => {
+      const drawing = document.querySelector(sel)?.getBoundingClientRect();
+      return {
+        zoom: S.zoom, zc: S.zc, view: S.view, screen: S.screen, sel: S.sel, tool: S.tool,
+        hint: document.querySelector('#hint')?.textContent ?? null,
+        drawing: drawing && [drawing.x, drawing.y, drawing.width, drawing.height],
+        heard: window.nvHeard ?? null,
+        markAt: window.nvMarkAt ?? null,
+        markNow: window.nvMarkAt ? (() => { const r = document.querySelector(window.nvMarkAt.sel)?.getBoundingClientRect(); return r && [r.x, r.y, r.width, r.height]; })() : null,
+        viewBox: document.querySelector(sel)?.getAttribute('viewBox'),
+      };
+    }, nvSvg);
+    console.log(`   ZR diagnostic: wanted ${JSON.stringify(region)}, mag now ${await nvMag()}, page ${JSON.stringify(seen)}`);
+    throw error;
+  }
+};
 // Whether the plan shows a region: how near, and its viewBox's middle at the region's.
 const nvShowsRegion = async (region) => {
   const [x, y, w, h] = await nvBox(anna);
@@ -672,6 +692,17 @@ await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
 const nvMarkHead = await boxOf(anna.locator(`g.secmark[data-section="${nvSection.view}"] [data-section-head]`), "the wheel section's head");
 const nvOnMark = [Math.round(nvMarkHead.x + nvMarkHead.width / 2), Math.round(nvMarkHead.y + nvMarkHead.height / 2)];
 const nvMarkRegion = await nvRegionOf([nvOnMark, [nvOnMark[0] + 90, nvOnMark[1] + 60]]);
+await anna.evaluate(
+  ([sel, head, at]) => {
+    window.nvMarkAt = { sel, head, at, viewBox: document.querySelector('#pv-canvas > svg.dw')?.getAttribute('viewBox'), zoom: S.zoom };
+  },
+  [`g.secmark[data-section="${nvSection.view}"] [data-section-head]`, [nvMarkHead.x, nvMarkHead.y, nvMarkHead.width, nvMarkHead.height], nvOnMark],
+);
+await anna.evaluate(() => {
+  const heard = (window.nvHeard = []);
+  for (const kind of ['pointerdown', 'pointerup', 'click', 'dblclick'])
+    window.addEventListener(kind, (e) => { if (heard.length < 40) heard.push([kind, Math.round(e.timeStamp), Math.round(e.clientX), Math.round(e.clientY), e.button, String(e.target?.className?.baseVal ?? e.target?.className ?? e.target?.localName).slice(0, 40), e.defaultPrevented, S.zoom]); }, true);
+});
 await nvType('zr');
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
 await anna.mouse.click(...nvOnMark);
