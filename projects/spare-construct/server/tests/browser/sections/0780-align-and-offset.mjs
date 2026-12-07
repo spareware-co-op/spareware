@@ -320,8 +320,11 @@ check(
 );
 await aoUndo();
 await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < got.near, 'and her undo takes it back');
+// Esc lets go of the reference, or, when the undo let go of it already, ends the tool: either way
+// Align starts again from its first pick.
 await anna.keyboard.press('Escape');
-await anna.waitForFunction(() => !S.pend?.align);
+if (await anna.evaluate(() => S.tool !== 'align')) await aoTool(anna, 'align');
+await anna.waitForFunction(() => S.tool === 'align' && !S.pend?.align);
 
 // A grid across the reference is turned away in words, and nothing is sent.
 await aoClick(anna, aoX + 2800, aoY + 2000);
