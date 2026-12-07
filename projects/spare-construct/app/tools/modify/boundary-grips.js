@@ -73,7 +73,9 @@ function dragged(drag, at, loops) {
   const moved = loops.map((loop) => loop.map((corner) => ({ ...corner, at: [...corner.at] })));
   const loop = moved[drag.loop];
   if (drag.corner !== undefined) {
-    loop[drag.corner].at = snapped(at, { skip: drag.id }).map((v) => Math.round(v * STEPS_PER_MM));
+    // From where the corner was: by whole increments, as a point drawn from one moves (core/snaps.js).
+    const was = loops[drag.loop][drag.corner].at.map((v) => v / STEPS_PER_MM);
+    loop[drag.corner].at = snapped(at, { from: was, skip: drag.id }).map((v) => Math.round(v * STEPS_PER_MM));
     return moved;
   }
   const next = (drag.edge + 1) % loop.length;

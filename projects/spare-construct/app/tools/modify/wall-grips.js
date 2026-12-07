@@ -62,7 +62,9 @@ function landing(at, drag) {
     }
   }
   if (best) return best.end;
-  const mm = snapped(at, { skip: drag.id });
+  // From where the end was: by whole increments, as a point drawn from one moves (core/snaps.js).
+  const was = endsOf(C.elements.get(drag.id)?.el)?.[drag.end]?.mm ?? null;
+  const mm = snapped(at, { from: was, skip: drag.id });
   return { steps: mm.map((v) => v * STEPS_PER_MM), mm };
 }
 

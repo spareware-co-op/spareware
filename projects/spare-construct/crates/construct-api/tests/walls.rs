@@ -1280,7 +1280,7 @@ async fn a_walls_handles_move_its_ends_and_flip_it() {
         [("D-1".to_owned(), [1200, -43, 0])]
     );
     let door = stack.record("D-1").await.unwrap().placement;
-    assert_eq!([door.x, door.y, door.z], [1200, -43, 0]);
+    assert_eq!(door.whole_mm(), Some([1200, -43, 0]));
     let refused = stack
         .edit_as("ben", "wall.flip", json!({ "element": "W-1" }))
         .await
