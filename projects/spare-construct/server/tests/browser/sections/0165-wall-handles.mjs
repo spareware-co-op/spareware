@@ -25,7 +25,17 @@ const dragEnd = async (page, id, end, [x, y]) => {
     await page.mouse.move(hx + ((to.x - hx) * i) / 10, hy + ((to.y - hy) * i) / 10);
     await page.waitForTimeout(16);
   }
+  // Where the snaps put the end as it is let go: the snap the page marks there, null with none.
+  await page.waitForTimeout(50);
+  const mark = await page.evaluate(() => document.querySelector('#pv-canvas g.snap-mark')?.dataset.at ?? null);
   await page.mouse.up();
+  return mark;
+};
+// A point a snap marked, as the server stores it, or the point aimed at when none was marked.
+const landedAt = (mark, [x, y]) => {
+  if (mark === null) return storedAt(x, y);
+  const [mx, my] = mark.split(' ').map(Number);
+  return JSON.stringify([`length:q0:${Math.round(mx * 6400)}`, `length:q0:${Math.round(my * 6400)}`]);
 };
 const undoOnce = async (page, cmd) => {
   await page.waitForFunction((c) => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === c, cmd);
@@ -43,12 +53,17 @@ check(
   'Anna picks the first wall: a dot at each end, and a pair of flip arrows',
 );
 
-await dragEnd(anna, layeredId, 1, [6000, 9500]);
+// Dragged a metre on from where it was, the end moves by whole increments, unless a snap in reach
+// takes it: then it is exactly on the snap her page marked.
+const whMark = await dragEnd(anna, layeredId, 1, [6000, 9500]);
+const whEnd = landedAt(whMark, [6000, 9500]);
 for (const page of [anna, ben]) {
-  await holds(page, [layeredId, 'end', storedAt(6000, 9500)]);
-  await holds(page, [cornerId, 'start', storedAt(6000, 9500)]);
+  await holds(page, [layeredId, 'end', whEnd]).catch(async () =>
+    check(false, `the dragged end is stored at ${whEnd} (snap marked: ${whMark ?? 'none'}); it is at ${JSON.stringify((await page.evaluate((w) => window.spare.elements.get(w)?.el.recipe.args.end, layeredId)))}`),
+  );
+  await holds(page, [cornerId, 'start', whEnd]);
 }
-pass("Anna drags the wall's end at the corner a metre on, and in both browsers the corner wall's start goes with it");
+pass(`Anna drags the wall's end at the corner a metre on (${whMark === null ? 'by whole increments' : `onto the snap marked at ${whMark}`}), and in both browsers the corner wall's start goes with it`);
 check((await recordOn(ben, hostedDoor)) === doorBefore, "and Ben's door on it is not written: it keeps its place along the wall from its start");
 // The drag was the handle's, not a selection box: the wall alone is still chosen, its handles shown.
 await anna.waitForSelector(`${gripsOf(layeredId)} [data-wall-end="0"]`);
@@ -67,7 +82,7 @@ await ben.waitForFunction((ids) => {
   const store = window.spare.three?.store;
   return ids.every((id) => store?.has(id) === true && store.slots(id).length > 0);
 }, [layeredId, cornerId]);
-await holds(ben, [layeredId, 'end', storedAt(6000, 9500)]);
+await holds(ben, [layeredId, 'end', whEnd]);
 await shot(ben, 'ben-wall-end-dragged-3d');
 pass('Ben opens the 3D view, and it holds both walls as the drag left them');
 await ben.click(`#browser [data-act="view"][data-a="${whPlan}"]`);
