@@ -218,7 +218,9 @@ const aoWallIs = async (ok, label) => {
       if (ok(got)) break;
       await page.waitForTimeout(200);
     }
-    check(ok(got), `${label} (${page === anna ? 'Anna' : 'Ben'}: ${JSON.stringify(got)})`);
+    // What the page said, if the move did not come: the tool's refusal and the notice.
+    const said = ok(got) ? '' : await page.evaluate(() => `; the page says ${document.querySelector('#pv-side [data-problem="modify"]')?.textContent || document.getElementById('toast-m')?.textContent || 'nothing'}`);
+    check(ok(got), `${label} (${page === anna ? 'Anna' : 'Ben'}: ${JSON.stringify(got)}${said})`);
   }
 };
 const aoStart = await aoAcross(anna);
