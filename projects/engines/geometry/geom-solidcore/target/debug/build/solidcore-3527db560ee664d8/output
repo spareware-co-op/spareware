@@ -1,0 +1,11 @@
+cargo:rerun-if-changed=build.rs
+cargo:rerun-if-changed=C:\Users\BIM.Automation\.cargo\git\checkouts\solidcore-9ba73a0870a3281b\c92e877\crates\solidcore\src\kernel\fixes
+cargo:rerun-if-changed=C:\Users\BIM.Automation\.cargo\git\checkouts\solidcore-9ba73a0870a3281b\c92e877\crates\solidcore\src\kernel\fixes\closed_smooth_pole_tangent_limit.md
+cargo:rerun-if-changed=C:\Users\BIM.Automation\.cargo\git\checkouts\solidcore-9ba73a0870a3281b\c92e877\crates\solidcore\src\kernel\fixes\edgeuse_convexity_propagates_step_off_failure.md
+cargo:rerun-if-changed=C:\Users\BIM.Automation\.cargo\git\checkouts\solidcore-9ba73a0870a3281b\c92e877\crates\solidcore\src\kernel\fixes\fillet_chamfer_cone_on_arc.md
+cargo:rerun-if-changed=C:\Users\BIM.Automation\.cargo\git\checkouts\solidcore-9ba73a0870a3281b\c92e877\crates\solidcore\src\kernel\fixes\fillet_exact_round_classes.md
+cargo:rerun-if-changed=C:\Users\BIM.Automation\.cargo\git\checkouts\solidcore-9ba73a0870a3281b\c92e877\crates\solidcore\src\kernel\fixes\fillet_knife_edge_rounds.md
+cargo:rerun-if-changed=C:\Users\BIM.Automation\.cargo\git\checkouts\solidcore-9ba73a0870a3281b\c92e877\crates\solidcore\src\kernel\fixes\fillet_patch_keeps_fillet_edges.md
+cargo:rerun-if-changed=C:\Users\BIM.Automation\.cargo\git\checkouts\solidcore-9ba73a0870a3281b\c92e877\crates\solidcore\src\kernel\fixes\fillet_trace_reaches_rails.md
+cargo:rerun-if-changed=C:\Users\BIM.Automation\.cargo\git\checkouts\solidcore-9ba73a0870a3281b\c92e877\crates\solidcore\src\kernel\fixes\keep_exact_pcurves.md
+cargo:rerun-if-changed=C:\Users\BIM.Automation\.cargo\git\checkouts\solidcore-9ba73a0870a3281b\c92e877\crates\solidcore\src\kernel\fixes\linear_sweep_arc_is_cylinder.md

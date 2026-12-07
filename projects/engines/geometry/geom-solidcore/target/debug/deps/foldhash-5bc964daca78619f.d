@@ -1,0 +1,10 @@
+C:\Users\BIM.Automation\AppData\Local\Temp\serde-fix-wt\projects\engines\geometry\geom-solidcore\target\debug\deps\foldhash-5bc964daca78619f.d: C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\lib.rs C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\fast.rs C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\quality.rs C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\seed.rs
+
+C:\Users\BIM.Automation\AppData\Local\Temp\serde-fix-wt\projects\engines\geometry\geom-solidcore\target\debug\deps\libfoldhash-5bc964daca78619f.rlib: C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\lib.rs C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\fast.rs C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\quality.rs C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\seed.rs
+
+C:\Users\BIM.Automation\AppData\Local\Temp\serde-fix-wt\projects\engines\geometry\geom-solidcore\target\debug\deps\libfoldhash-5bc964daca78619f.rmeta: C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\lib.rs C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\fast.rs C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\quality.rs C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\seed.rs
+
+C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\lib.rs:
+C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\fast.rs:
+C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\quality.rs:
+C:\Users\BIM.Automation\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\foldhash-0.2.0\src\seed.rs:
