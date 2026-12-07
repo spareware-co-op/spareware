@@ -14,7 +14,7 @@
 mod fixtures;
 
 use construct_model::element::{Element, Placement};
-use construct_modify::ends::moved_ends;
+use construct_modify::ends::{end_aligned, moved_ends};
 use construct_modify::exact::LIMIT;
 use construct_modify::flip::flipped;
 use construct_modify::{Hand, ModifyError, Plan, Sense};
@@ -231,6 +231,41 @@ impl Sense for Unread {
 /// as it was, so the server seats it on that face where it now is, and nothing else is written; it
 /// is asked of the wall as a host. Anything but a layered wall, and a wall whose side does not
 /// read, are refused by name.
+/// A wall's end aligned on its own (piece A212) goes along the wall's line onto the reference and
+/// takes the walls that end there with it: W-1's end onto a line across it at 5 m is the drag of
+/// its end dot to 5 m. Its start onto a line at -1 m moves the start, and W-4, which starts there,
+/// with it. A reference not square to the wall, and a record that is no straight wall, are refused.
+#[test]
+fn a_walls_end_aligned_on_its_own_moves_as_its_end_dot_does() {
+    let model = document(vec![
+        wall("W-1", [0, 0], [4000, 0]),
+        wall("W-2", [4000, 0], [4000, 3000]),
+        wall("W-4", [0, 0], [0, 3000]),
+        door("D-1", "W-1", 1200),
+    ]);
+    let across = |x: i64| [at(x, -500), at(x, 500)];
+    let aligned = end_aligned(&model, &i("W-1"), 1, across(5000)).unwrap();
+    let dragged = moved_ends(&model, &i("W-1"), [None, Some(at(5000, 0))]).unwrap();
+    assert_eq!(aligned.changed, dragged.changed);
+    assert_eq!(rewritten(&aligned), ["W-1", "W-2"]);
+    let start = end_aligned(&model, &i("W-1"), 0, across(-1000)).unwrap();
+    assert_eq!(rewritten(&start), ["D-1", "W-1", "W-4"]);
+    assert_eq!(point_of(written(&start, "W-1"), "start"), at(-1000, 0));
+    assert_eq!(point_of(written(&start, "W-4"), "start"), at(-1000, 0));
+    assert_eq!(
+        end_aligned(&model, &i("W-1"), 1, [at(5000, 0), at(6000, 1000)]),
+        Err(ModifyError::NotParallel)
+    );
+    assert!(matches!(
+        end_aligned(&model, &i("D-1"), 1, across(5000)),
+        Err(ModifyError::Refused { .. })
+    ));
+    assert_eq!(
+        end_aligned(&model, &i("W-9"), 1, across(5000)),
+        Err(ModifyError::Missing(i("W-9")))
+    );
+}
+
 #[test]
 fn a_flip_turns_the_walls_side_over() {
     let model = document(vec![

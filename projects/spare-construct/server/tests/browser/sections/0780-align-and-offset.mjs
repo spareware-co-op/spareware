@@ -259,59 +259,32 @@ await anna.keyboard.press('Escape');
 
 // A wall's end aligned on its own (piece A212): the grid across the wall as the reference, then the
 // wall near its end: only that end moves, onto the grid, and the wall grows; undone.
-const aoEnds = async (page) => {
-  const found = await box(page, aoWall);
-  return page.evaluate(([sx, sw]) => {
-    const svg = document.querySelector('#pv-canvas svg');
-    const x = (at) => {
-      const point = svg.createSVGPoint();
-      point.x = at;
-      point.y = 0;
-      return point.matrixTransform(svg.getScreenCTM().inverse()).x;
-    };
-    return { left: x(sx), right: x(sx + sw) };
-  }, [found.x, found.width]);
+// The wall's ends along x as a page holds its record, in model millimetres.
+const aoEndsX = (page) =>
+  page.evaluate((id) => {
+    const piece = window.spare.elements.get(id);
+    const mm = (text) => Number(String(text).split(':').pop()) / 6400;
+    const { start, end } = piece?.el.recipe.args ?? {};
+    return start && end ? [mm(start[0]) + piece.el.placement.x, mm(end[0]) + piece.el.placement.x] : null;
+  }, aoWall);
+const aoEndsAre = async (want, label) => {
+  for (const page of [anna, ben]) {
+    let got = null;
+    for (let tries = 0; tries < 150; tries += 1) {
+      got = await aoEndsX(page);
+      if (got && Math.abs(got[0] - want[0]) < 0.01 && Math.abs(got[1] - want[1]) < 0.01) break;
+      await page.waitForTimeout(200);
+    }
+    check(got && Math.abs(got[0] - want[0]) < 0.01 && Math.abs(got[1] - want[1]) < 0.01, `${label} (${page === anna ? 'Anna' : 'Ben'}: ${JSON.stringify(got)})`);
+  }
 };
-const aoEndsBefore = await aoEnds(anna);
+const aoEndsBefore = await aoEndsX(anna);
 await aoClick(anna, aoX + 3500, aoY + 1500);
 await anna.waitForSelector('#pv-canvas [data-align-reference-line]', { state: 'attached' });
 await aoClick(anna, aoX + 2300, aoStart.middle);
-const aoNearX = Math.max(15, await aoNear(anna));
-for (const page of [anna, ben]) {
-  await page.waitForFunction(
-    ([id, want, near]) => {
-      const body = document.querySelector(`#pv-canvas g.element[data-id="${id}"] .body`);
-      if (!body) return false;
-      const box = body.getBoundingClientRect();
-      const svg = document.querySelector('#pv-canvas svg');
-      const point = svg.createSVGPoint();
-      point.x = box.x + box.width;
-      point.y = box.y;
-      return Math.abs(point.matrixTransform(svg.getScreenCTM().inverse()).x - want) < near;
-    },
-    [aoWall, aoX + 3500, aoNearX],
-    { timeout: 30000 },
-  );
-}
-const aoEndsAfter = await aoEnds(anna);
-check(
-  Math.abs(aoEndsAfter.left - aoEndsBefore.left) < aoNearX,
-  `Anna aligns the wall's end onto the grid across it: that end alone moves, in both browsers (${JSON.stringify([aoEndsBefore, aoEndsAfter])})`,
-);
+await aoEndsAre([aoEndsBefore[0], aoX + 3500], "Anna aligns the wall's end onto the grid across it: that end alone moves, in both browsers");
 await aoUndo();
-await anna.waitForFunction(
-  ([id, want, near]) => {
-    const box = document.querySelector(`#pv-canvas g.element[data-id="${id}"] .body`)?.getBoundingClientRect();
-    if (!box) return false;
-    const svg = document.querySelector('#pv-canvas svg');
-    const point = svg.createSVGPoint();
-    point.x = box.x + box.width;
-    point.y = box.y;
-    return Math.abs(point.matrixTransform(svg.getScreenCTM().inverse()).x - want) < near;
-  },
-  [aoWall, aoEndsBefore.right, aoNearX],
-);
-pass('and her undo takes the wall back to its length');
+await aoEndsAre(aoEndsBefore, 'and her undo takes the wall back to its length');
 await anna.keyboard.press('Escape');
 
 // Offset, 500 mm, Copy on: a click on the wall's upper half makes a copy 500 mm up the plan.
