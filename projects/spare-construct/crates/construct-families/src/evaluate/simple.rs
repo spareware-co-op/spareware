@@ -49,9 +49,16 @@ fn touch((a, b): (Point, Point), (c, d): (Point, Point)) -> bool {
 /// Whether the loop through `ring` (each point to the next, the last back to the first) crosses
 /// or touches itself: two sides that do not follow each other share a point, or a side runs back
 /// along the side before it (the three points on one line, the far ends on the same side of the
-/// shared one).
+/// shared one). A loop whose corners all lie on one line encloses nothing, and is left to the
+/// refusal that says so (`NoArea`): it is not said to cross itself.
 pub(crate) fn crosses_itself(ring: &[Point]) -> bool {
     let n = ring.len();
+    if let Some((&first, rest)) = ring.split_first() {
+        let far = rest.iter().copied().find(|&p| p != first);
+        if far.is_none_or(|far| rest.iter().all(|&p| orient(first, far, p) == 0)) {
+            return false;
+        }
+    }
     let side =
         |k: usize| -> Option<(Point, Point)> { Some((*ring.get(k % n)?, *ring.get((k + 1) % n)?)) };
     for i in 0..n {
@@ -149,10 +156,16 @@ mod tests {
         ]));
     }
 
-    /// A loop of fewer than three points has nothing to cross; its sides fold onto each other.
+    /// A loop whose corners all lie on one line, or on one point, encloses nothing: it is left to
+    /// the refusal that says so, not said to cross itself.
     #[test]
-    fn two_points_fold_back_on_themselves() {
-        assert!(crosses_itself(&[[0, 0], [10, 0]]));
+    fn a_loop_on_one_line_is_left_to_the_no_area_refusal() {
+        assert!(!crosses_itself(&[[0, 0], [10, 0]]));
+        assert!(!crosses_itself(&[[0, 0], [10, 0], [5, 0], [20, 0]]));
+        assert!(!crosses_itself(&[[0, 0], [10, 10], [-5, -5]]));
+        assert!(!crosses_itself(&[[3, 3], [3, 3], [3, 3]]));
         assert!(!crosses_itself(&[]));
+        // One corner off the line is enough for the loop to be asked.
+        assert!(crosses_itself(&[[0, 0], [10, 0], [5, 0], [20, 0], [20, 1]]));
     }
 }
