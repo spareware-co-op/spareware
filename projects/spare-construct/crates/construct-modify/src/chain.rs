@@ -215,7 +215,7 @@ fn new_ends(
     let mut out = Vec::with_capacity(count);
     for (k, link) in links.iter().enumerate() {
         let [a, b] = link.along();
-        let moved = *moves.get(k).ok_or(ModifyError::NoDirection)?;
+        let step = *moves.get(k).ok_or(ModifyError::NoDirection)?;
         let direction = minus(&big(a), &big(b));
         // The corner with the wall before and after it, where the chain joins them.
         let corner = |other: usize, at: Steps| -> Result<Steps, ModifyError> {
@@ -223,18 +223,18 @@ fn new_ends(
             let [oa, ob] = link_o.along();
             let ov = *moves.get(other).ok_or(ModifyError::NoDirection)?;
             let od = minus(&big(oa), &big(ob));
-            match meeting(shifted(a, moved)?, &direction, shifted(oa, ov)?, &od)? {
+            match meeting(shifted(a, step)?, &direction, shifted(oa, ov)?, &od)? {
                 Some(p) => Ok(p),
-                None => shifted(at, moved),
+                None => shifted(at, step),
             }
         };
         let start = if k == 0 && !closed {
-            shifted(a, moved)?
+            shifted(a, step)?
         } else {
             corner(if k == 0 { count - 1 } else { k - 1 }, a)?
         };
         let end = if k + 1 == count && !closed {
-            shifted(b, moved)?
+            shifted(b, step)?
         } else {
             corner(if k + 1 == count { 0 } else { k + 1 }, b)?
         };
@@ -243,7 +243,7 @@ fn new_ends(
         } else {
             [start, end]
         };
-        out.push((ends, moved));
+        out.push((ends, step));
     }
     Ok(out)
 }
