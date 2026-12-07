@@ -131,8 +131,16 @@ const opClicks = async (page, corners) => {
   for (const [x, y] of corners) {
     const at = await onPlan(page, x, y);
     await page.mouse.move(at.x, at.y, { steps: 3 });
-    await page.waitForTimeout(50);
-    opMarks.push(await page.evaluate(() => document.querySelector('#pv-canvas g.snap-mark')?.dataset.at ?? 'none'));
+    // The page marks the snap as the pointer comes; wait a moment for it before the click.
+    await page.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+    opMarks.push(
+      await page.evaluate(([px, py]) => {
+        const mark = document.querySelector('#pv-canvas g.snap-mark')?.dataset.at ?? 'none';
+        const under = document.elementFromPoint(px, py);
+        const what = under ? `${under.tagName.toLowerCase()}${under.id ? `#${under.id}` : ''}.${under.getAttribute('class') ?? ''}` : 'nothing';
+        return `${mark} (under the pointer: ${what})`;
+      }, [at.x, at.y]),
+    );
     await page.mouse.click(at.x, at.y);
   }
 };
