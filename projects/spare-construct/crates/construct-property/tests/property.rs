@@ -10,11 +10,13 @@
 )]
 
 use construct_params::{Area, Length};
-use construct_site::{
+
+/// The grid's reach, in steps.
+const LIMIT: i64 = construct_grids::LIMIT.steps();
+use construct_property::{
     Arc, Bearing, Form, MOST_LENGTH, MOST_SIDES, Point, PropertyError, PropertyLine, Row, Side,
     Turn, property_of, property_recipe, property_record,
 };
-use construct_solver::COORD_LIMIT;
 use kit_core::Id;
 use serde_json::json;
 
@@ -397,10 +399,7 @@ fn every_side_is_checked_in_order() {
             what: "radius"
         })
     );
-    let far = Point {
-        x: COORD_LIMIT + 1,
-        y: 0,
-    };
+    let far = Point { x: LIMIT + 1, y: 0 };
     assert_eq!(
         new(vec![line(at(1, 0)), line(far)]),
         Err(PropertyError::Far { corner: 2 })
@@ -549,10 +548,7 @@ fn a_table_checks_each_row() {
     );
     // The last row may reach past the grid's reach.
     let far = PropertyLine::new(
-        Point {
-            x: COORD_LIMIT - 1,
-            y: 0,
-        },
+        Point { x: LIMIT - 1, y: 0 },
         Form::Table {
             rows: vec![row(1, "N 90 E")],
             close: false,
@@ -873,4 +869,74 @@ fn every_refusal_is_in_words() {
         .to_string()
         .starts_with("side 1's distance must be above zero and at most ")
     );
+}
+
+#[test]
+fn a_line_is_drawn_through_its_corners_and_along_its_arcs() {
+    // Straight sides: just the corners, the start again at the end of a closed line.
+    let square = PropertyLine::new(
+        at(0, 0),
+        Form::Sketch(vec![line(at(10, 0)), line(at(10, 10)), line(at(0, 0))]),
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(square.drawn(), [at(0, 0), at(10, 0), at(10, 10), at(0, 0)]);
+    // An arc of radius 20 m on a 20 m chord, each way and each length: every point between its
+    // ends on its circle to a step, on the side the arc bows to, and chords within 1 mm of it.
+    let r = 20_000.0 * MM as f64;
+    for (turn, large, centre_y) in [
+        (Turn::Left, false, 17_320.508_075_688_77),
+        (Turn::Right, false, -17_320.508_075_688_77),
+        (Turn::Left, true, -17_320.508_075_688_77),
+        (Turn::Right, true, 17_320.508_075_688_77),
+    ] {
+        let lot = PropertyLine::new(
+            at(0, 0),
+            Form::Sketch(vec![arc(at(20, 0), 20, turn, large)]),
+            vec![],
+        )
+        .unwrap();
+        let drawn = lot.drawn();
+        assert_eq!(drawn.first(), Some(&at(0, 0)));
+        assert_eq!(drawn.last(), Some(&at(20, 0)));
+        let (cx, cy) = (10_000.0 * MM as f64, centre_y * MM as f64);
+        let inner = &drawn[1..drawn.len() - 1];
+        assert!(inner.len() > 10, "{turn:?} {large}: {}", inner.len());
+        for p in inner {
+            let d = (p.x as f64 - cx).hypot(p.y as f64 - cy);
+            assert!((d - r).abs() < 2.0, "{turn:?} {large}: {p:?} {d}");
+            // Run east and turning left (anticlockwise), an arc keeps below the chord, short or
+            // long: the long one goes round its centre south of the chord.
+            let below = p.y < 0;
+            assert_eq!(below, turn == Turn::Left, "{turn:?} {large}: {p:?}");
+        }
+        for pair in drawn.windows(2) {
+            let mx = (pair[0].x + pair[1].x) as f64 / 2.0;
+            let my = (pair[0].y + pair[1].y) as f64 / 2.0;
+            assert!(
+                r - (mx - cx).hypot(my - cy) <= MM as f64 + 2.0,
+                "{turn:?} {large}"
+            );
+        }
+        // Successive points run one way round.
+        let angle = |p: &Point| (p.y as f64 - cy).atan2(p.x as f64 - cx);
+        let mut sweep = 0.0;
+        for pair in drawn.windows(2) {
+            let mut d = angle(&pair[1]) - angle(&pair[0]);
+            if d > std::f64::consts::PI {
+                d -= 2.0 * std::f64::consts::PI;
+            }
+            if d < -std::f64::consts::PI {
+                d += 2.0 * std::f64::consts::PI;
+            }
+            sweep += d;
+        }
+        let expected = if large { 5.0 } else { 1.0 } * std::f64::consts::PI / 3.0;
+        let signed = if turn == Turn::Left {
+            expected
+        } else {
+            -expected
+        };
+        assert!((sweep - signed).abs() < 1e-6, "{turn:?} {large}: {sweep}");
+    }
 }

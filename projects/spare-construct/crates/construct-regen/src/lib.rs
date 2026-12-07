@@ -165,6 +165,7 @@ pub mod parameters;
 pub mod pass_plan;
 #[cfg(feature = "server")]
 pub mod profiles;
+pub mod property_plan;
 pub mod railing_plan;
 #[cfg(feature = "server")]
 pub mod railings;

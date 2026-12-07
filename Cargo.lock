@@ -541,6 +541,7 @@ dependencies = [
  "construct-params",
  "construct-phases",
  "construct-profiles",
+ "construct-property",
  "construct-railings",
  "construct-regen",
  "construct-roofs",
@@ -888,6 +889,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "construct-property"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-dimensions",
+ "construct-grids",
+ "construct-model",
+ "construct-params",
+ "kit-core",
+ "num-bigint",
+ "serde_json",
+]
+
+[[package]]
 name = "construct-railings"
 version = "0.0.0"
 dependencies = [
@@ -926,6 +941,7 @@ dependencies = [
  "construct-openings",
  "construct-params",
  "construct-profiles",
+ "construct-property",
  "construct-railings",
  "construct-regen",
  "construct-roofs",
@@ -1043,14 +1059,12 @@ version = "0.0.0"
 dependencies = [
  "bolero",
  "construct-categories",
- "construct-dimensions",
  "construct-materials",
  "construct-model",
  "construct-params",
  "construct-solver",
  "construct-types",
  "kit-core",
- "num-bigint",
  "robust",
  "serde_json",
  "spade",

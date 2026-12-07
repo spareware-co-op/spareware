@@ -18,8 +18,8 @@ use construct_model::geometry::Geometry;
 use construct_model::keys::Place;
 use construct_model::rows::{Project, Team};
 use construct_params::{Area, Length};
+use construct_property::{Bearing, Form, Point, PropertyLine, Turn, property_of};
 use construct_regen::stand_in::Boxes;
-use construct_site::{Bearing, Form, Point, PropertyLine, Turn, property_of};
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Question};
 use kit_store::memory::Memory;
@@ -299,7 +299,7 @@ async fn every_refusal_is_in_words_and_changes_nothing() {
     assert_eq!(
         stack.refused("property.create", again.clone()).await,
         "Lot 1: side 2's distance must be above zero and at most 100000000 mm."
-            .replace("100000000 mm", &construct_site::MOST_LENGTH.to_string())
+            .replace("100000000 mm", &construct_property::MOST_LENGTH.to_string())
     );
     again["rows"][1]["distance"] = json!("twenty");
     assert!(

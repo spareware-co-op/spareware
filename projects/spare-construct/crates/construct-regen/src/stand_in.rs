@@ -1418,7 +1418,10 @@ pub(crate) fn box_names() -> Vec<FaceName> {
 ///
 /// As [`Geometry::build`]: a recipe it cannot build has no faces.
 pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
-    if construct_openings::is_void(recipe) || crate::flat::is_flat(recipe) {
+    if construct_openings::is_void(recipe)
+        || crate::flat::is_flat(recipe)
+        || crate::property_plan::is_property(recipe)
+    {
         return Ok(Vec::new());
     }
     if families::is_instance(recipe) {
@@ -1816,6 +1819,9 @@ impl Geometry for Boxes {
         }
         if let Some(flat) = crate::flat::build(recipe) {
             return flat;
+        }
+        if let Some(property) = crate::property_plan::build(recipe) {
+            return property;
         }
         if floor_plan::is_floor(recipe) {
             return floor(recipe);

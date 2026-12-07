@@ -1,4 +1,4 @@
-//! Property lines (job 28.31, piece A231): the legal boundary of a lot, drawn as a sketch of
+//! Spare Construct: property lines (job 28.31, piece A231): the legal boundary of a lot, drawn as a sketch of
 //! straight sides and arcs, or entered as a surveyor's table of distances and bearings, with its
 //! area when it closes and a setback distance for each side.
 //!
@@ -40,26 +40,54 @@
 //! on no level, in the property lines category ([`construct_categories::PROPERTY_LINES`]), its
 //! recipe (op [`PROPERTY_OP`], version [`OP_VERSION`]) holding [`START_ARG`] (`[x, y]` in grid
 //! steps), [`SIDES_ARG`] or [`ROWS_ARG`] and [`CLOSE_ARG`], and [`SETBACKS_ARG`]. FORMAT.md beside
-//! this crate has every spelling. A recipe not in its one spelling is refused, never repaired.
+//! this crate has every spelling.
+//!
+//! Depends on construct-model (records and recipes), construct-params (lengths, angles, areas),
+//! construct-dimensions (its whole-number trigonometry), construct-grids (the grid's reach),
+//! construct-categories (the category), kit-core and num-bigint: light enough for the browser's
+//! build, so the page works out a table's corners as the server does. A recipe not in its one spelling is refused, never repaired.
 
 #![allow(
     clippy::arithmetic_side_effects,
     reason = "the arcs' areas and lengths are worked on whole numbers of any size (num-bigint, as               construct-dimensions' trigonometry is), which cannot overflow, every divisor above               zero; the fixed-width values here are angles within one turn (below 2^32 angle               units) and corners within the grid's reach (2^40 steps), whose sums and products               fit 64 and 128 bits"
 )]
 
-use crate::points::{read_length, write_length};
 use construct_categories::PROPERTY_LINES;
 use construct_dimensions::trig::{self, FULL_TURN, HALF_TURN, WORK};
+use construct_grids::LIMIT;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
 use construct_params::{Angle, Area, Length, Value as Param};
-use construct_solver::{COORD_LIMIT, Point};
-use construct_types::CATEGORY_KEY;
 use kit_core::Id;
 use num_bigint::BigInt;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fmt;
+
+/// The key of a record's category in its props.
+const CATEGORY_KEY: &str = "@category";
+
+/// A point in plan, in grid steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Point {
+    /// Along x.
+    pub x: i64,
+    /// Along y.
+    pub y: i64,
+}
+
+/// A length in construct-params' stored spelling.
+fn write_length(length: Length) -> String {
+    Param::Length(length).stored()
+}
+
+/// A length from construct-params' stored spelling; `None` for anything else.
+fn read_length(text: &str) -> Option<Length> {
+    match Param::from_stored(text)? {
+        Param::Length(length) => Some(length),
+        _ => None,
+    }
+}
 
 /// A property line's element kind.
 pub const PROPERTY_KIND: &str = "property.line";
@@ -626,10 +654,94 @@ impl PropertyLine {
     }
 }
 
+/// How far a drawn chord may stray from its arc: a millimetre, 6,400 grid steps.
+pub const CHORD: i64 = 6_400;
+
+/// The most chords one arc is drawn with.
+const MOST_CHORDS: u64 = 4_096;
+
+impl PropertyLine {
+    /// The line as it is drawn in plan: its corners, in grid steps, from the start along each
+    /// side to its end (a closed line's start again at the end), each arc by chords that stray
+    /// from it by at most [`CHORD`] (and at most 4,096 of them), every point between an arc's
+    /// ends the nearest step to a point on it found in whole numbers.
+    #[must_use]
+    pub fn drawn(&self) -> Vec<Point> {
+        let mut out = vec![self.start];
+        let mut from = self.start;
+        for side in &self.sides {
+            if let Some(arc) = side.arc {
+                out.extend(arc_points(from, side.to, arc));
+            }
+            out.push(side.to);
+            from = side.to;
+        }
+        out
+    }
+}
+
+/// The points strictly between an arc's ends, `from` to `to`, chords at most [`CHORD`] from it.
+fn arc_points(from: Point, to: Point, arc: Arc) -> Vec<Point> {
+    let c2 = chord2(from, to);
+    let big = |v: i64| BigInt::from(v);
+    let r = big(arc.radius.steps());
+    let theta = sweep(c2, arc);
+    // How many chords: a chord of angle φ strays r(1 - cos φ/2) <= r φ²/8, at most CHORD when
+    // φ <= sqrt(8 CHORD / r); so n = θ sqrt(r / 8 CHORD) chords, rounded up.
+    let q = ((&r << (2 * WORK)) / big(8 * CHORD)).sqrt();
+    let n = ((&theta * q) >> (2 * WORK)) + 1;
+    let n = u64::try_from(&n)
+        .unwrap_or(MOST_CHORDS)
+        .clamp(1, MOST_CHORDS);
+    if n == 1 {
+        return Vec::new();
+    }
+    // The centre: from the chord's middle along its left normal by h / c times the chord, where
+    // h = sqrt(r² - c²/4); on the left for a short arc turning left or a long arc turning right.
+    let (dx, dy) = (big(to.x) - big(from.x), big(to.y) - big(from.y));
+    let rest = (&r * &r * BigInt::from(4) - BigInt::from(c2)).max(BigInt::ZERO);
+    let ratio = ((rest << (2 * WORK)).sqrt() << WORK) / (BigInt::from(c2) << (2 * WORK)).sqrt();
+    let left = matches!(
+        (arc.turn, arc.large),
+        (Turn::Left, false) | (Turn::Right, true)
+    );
+    let sign = if left {
+        BigInt::from(1)
+    } else {
+        BigInt::from(-1)
+    };
+    let half = BigInt::from(1) << (WORK - 1);
+    // Twice the centre, in the working's fixed point, then halved and rounded once.
+    let cx = ((big(from.x) + big(to.x)) << WORK) - &sign * &dy * &ratio;
+    let cy = ((big(from.y) + big(to.y)) << WORK) + &sign * &dx * &ratio;
+    let centre = [
+        i64::try_from(&((cx + &half) >> (WORK + 1))).unwrap_or(from.x),
+        i64::try_from(&((cy + &half) >> (WORK + 1))).unwrap_or(from.y),
+    ];
+    let start = trig::direction(
+        &(big(from.x) - big(centre[0])),
+        &(big(from.y) - big(centre[1])),
+    )
+    .unwrap_or_default();
+    let turn = trig::radians_of(FULL_TURN).unwrap_or_default();
+    let mut out = Vec::new();
+    for k in 1..n {
+        let step = &theta * BigInt::from(k) / BigInt::from(n);
+        let angle = match arc.turn {
+            Turn::Left => &start + step,
+            Turn::Right => &start - step + &turn,
+        } % &turn;
+        if let Some([x, y]) = trig::point_at_radians(centre, arc.radius.steps(), &angle) {
+            out.push(Point { x, y });
+        }
+    }
+    out
+}
+
 /// Refuses a corner (number `corner`) beyond the grid's reach.
 fn far(p: Point, corner: usize) -> Result<(), PropertyError> {
-    if p.x.unsigned_abs() > COORD_LIMIT.unsigned_abs()
-        || p.y.unsigned_abs() > COORD_LIMIT.unsigned_abs()
+    if p.x.unsigned_abs() > LIMIT.steps().unsigned_abs()
+        || p.y.unsigned_abs() > LIMIT.steps().unsigned_abs()
     {
         return Err(PropertyError::Far { corner });
     }

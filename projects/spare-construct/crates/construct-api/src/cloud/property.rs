@@ -1,5 +1,5 @@
 //! The commands that make and change a property line (job 28.31, piece A231): the boundary of a
-//! lot, sketched or from a surveyor's table of distances and bearings, checked as construct-site's
+//! lot, sketched or from a surveyor's table of distances and bearings, checked as construct-property's
 //! [`PropertyLine`]. They go through the same edit log as `element.*`, with the same access check
 //! (`model.edit`) and the same claims: a property line another person is working on is refused.
 //! Each is one entry of one record, so one undo takes it back ([`crate::cloud::undo`]).
@@ -14,7 +14,7 @@
 //! ([`Bearing::parse`]). A side is `{"x","y"}` to its end, with `radius`, `turn` (`left` or
 //! `right`) and `large` (default false) for an arc; a row is `{"distance","bearing"}`, with
 //! `radius` and `turn` for an arc. `setbacks` is one length for each side of a closed line, or
-//! `[]` for none. A refusal is the command's result, in construct-site's words after the line's
+//! `[]` for none. A refusal is the command's result, in construct-property's words after the line's
 //! name, and changes nothing.
 //!
 //! A property line is deleted with `element.delete` (or the delete tool), as any one record is.
@@ -31,11 +31,11 @@ use crate::cloud::tool::Tool;
 use construct_levels::parse_length;
 use construct_model::element::Element;
 use construct_params::{Length, Units};
-use construct_regen::parameters as records;
-use construct_site::{
+use construct_property::{
     Arc, Bearing, Form, PROPERTY_KIND, PROPERTY_OP, Point, PropertyLine, Row, Side, Turn,
     is_property, property_of, property_record,
 };
+use construct_regen::parameters as records;
 use kit_core::Id;
 use kit_ops::{Change, Claim, Edit};
 use kit_store::{Place, StoreError, Txn, read_row, to_row};

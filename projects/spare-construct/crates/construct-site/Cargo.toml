@@ -10,9 +10,6 @@ license.workspace = true
 construct-categories = { path = "../construct-categories" }
 # A site's material is a material ID of the library. Same workspace.
 construct-materials = { path = "../construct-materials" }
-# A property line's bearings and arcs: its trigonometry in whole numbers, with a proved bound
-# (src/property.rs). Same workspace.
-construct-dimensions = { path = "../construct-dimensions" }
 # A site's record and its recipe are construct-model's, unchanged. Same workspace.
 construct-model = { path = "../construct-model" }
 # Lengths in grid steps and their stored spelling. Same workspace.
@@ -26,9 +23,6 @@ kit-core = { path = "../../../kit/crates/kit-core" }
 # Shewchuk's adaptive predicate, the one spade itself uses, at the version spade locks. MIT OR
 # Apache-2.0.
 robust = "=1.2.0"
-# An arc's area and length in whole numbers of any size (src/property.rs), as
-# construct-dimensions works them. MIT OR Apache-2.0.
-num-bigint = "0.4.8"
 # The stored text is JSON. MIT OR Apache-2.0.
 serde_json = "1.0.154"
 # The Delaunay triangulation of a site's points (src/surface.rs): exact orientation and circle
