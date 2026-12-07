@@ -74,7 +74,7 @@ const radiusMm = () => (tool().radiusOn ? mmOf(tool().radius) : null);
 function wallTab() {
   const button = ([way, label, icon], tip) => ({ label, icon, act: 'stackwallway', a: way, pressed: tool().shape === way, tip });
   const items = WAYS.map((way) => button(way, `Draw walls: ${way[1].toLowerCase()}.`));
-  const placements = PLACEMENTS.map((way) => button(way, way[0] === 'room' ? 'Place walls along the inside of a room's boundary.' : 'Place a wall against the face of a wall.'));
+  const placements = PLACEMENTS.map((way) => button(way, way[0] === 'room' ? 'Place walls along the inside of a room’s boundary.' : 'Place a wall against the face of a wall.'));
   return {
     panels: [
       { label: 'Draw', items: [{ stack: items.slice(0, 4) }, { stack: items.slice(4) }] },
