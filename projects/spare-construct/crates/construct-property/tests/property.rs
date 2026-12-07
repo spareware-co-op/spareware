@@ -711,6 +711,7 @@ fn a_record_is_written_and_read_in_its_one_spelling() {
         )
     );
     assert_eq!(property_of(&record).unwrap(), table);
+    assert_eq!(table.sides()[1].arc.unwrap().radius, m(15));
 
     let sketch = PropertyLine::new(
         at(0, 0),
@@ -996,4 +997,265 @@ fn a_line_is_drawn_through_its_corners_and_along_its_arcs() {
     )
     .unwrap();
     assert_eq!(flat.drawn(), [at(0, 0), Point { x: 64_000, y: 0 }]);
+}
+
+#[test]
+fn the_limits_themselves_are_allowed() {
+    let edge = Point {
+        x: LIMIT,
+        y: -LIMIT,
+    };
+    assert!(PropertyLine::new(edge, Form::Sketch(vec![line(at(0, 0))]), vec![]).is_ok());
+    let edge = Point {
+        x: -LIMIT,
+        y: LIMIT,
+    };
+    assert!(PropertyLine::new(at(0, 0), Form::Sketch(vec![line(edge)]), vec![]).is_ok());
+    let zigzag: Vec<Side> = (1..=i64::try_from(MOST_SIDES).unwrap())
+        .map(|k| line(Point { x: k, y: k % 2 }))
+        .collect();
+    assert!(PropertyLine::new(at(0, 0), Form::Sketch(zigzag), vec![]).is_ok());
+    let longest = Row {
+        distance: MOST_LENGTH,
+        bearing: bearing("N 0 E"),
+        arc: Some((MOST_LENGTH, Turn::Left)),
+    };
+    assert!(
+        PropertyLine::new(
+            at(0, 0),
+            Form::Table {
+                rows: vec![longest],
+                close: false
+            },
+            vec![]
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn lengths_are_the_nearest_step() {
+    // A side of (2, 2) steps is sqrt 8 = 2.83 steps long: 3 to the nearest.
+    let short = PropertyLine::new(
+        Point { x: 0, y: 0 },
+        Form::Sketch(vec![line(Point { x: 2, y: 2 })]),
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(short.gap().perimeter, Length::from_steps(3));
+    assert_eq!(short.gap().distance, Length::from_steps(3));
+    // A half circle of radius 64,000,001 steps: pi r = 201,061,932.97 steps, so 201,061,933,
+    // after its 128,000,002-step diameter.
+    let radius = 64_000_001;
+    let half = PropertyLine::new(
+        Point { x: 0, y: 0 },
+        Form::Sketch(vec![
+            line(Point {
+                x: 2 * radius,
+                y: 0,
+            }),
+            Side {
+                to: Point { x: 0, y: 0 },
+                arc: Some(Arc {
+                    radius: Length::from_steps(radius),
+                    turn: Turn::Left,
+                    large: false,
+                }),
+            },
+        ]),
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(
+        half.gap().perimeter,
+        Length::from_steps(128_000_002 + 201_061_933)
+    );
+}
+
+#[test]
+fn a_half_circle_row_whose_ends_round_apart_takes_the_least_radius_that_reaches() {
+    // 14,000,000 steps along N 45° E: each leg is 9,899,494.94 to the nearest step, 9,899,495,
+    // so the ends stand sqrt(196,000,002,510,050) = 14,000,000.09 steps apart, more than twice
+    // the radius of 7,000,000 given. The radius grows to 7,000,001, the least that reaches.
+    let lot = PropertyLine::new(
+        Point { x: 0, y: 0 },
+        Form::Table {
+            rows: vec![Row {
+                distance: Length::from_steps(14_000_000),
+                bearing: bearing("N 45 E"),
+                arc: Some((Length::from_steps(7_000_000), Turn::Left)),
+            }],
+            close: false,
+        },
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(
+        lot.sides()[0],
+        Side {
+            to: Point {
+                x: 9_899_495,
+                y: 9_899_495
+            },
+            arc: Some(Arc {
+                radius: Length::from_steps(7_000_001),
+                turn: Turn::Left,
+                large: false
+            })
+        }
+    );
+    // A radius that reaches already is kept as given.
+    let lot = PropertyLine::new(
+        at(0, 0),
+        Form::Table {
+            rows: vec![Row {
+                distance: m(20),
+                bearing: bearing("N 45 E"),
+                arc: Some((m(15), Turn::Right)),
+            }],
+            close: false,
+        },
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(lot.sides()[0].arc.unwrap().radius, m(15));
+}
+
+#[test]
+fn a_recipe_of_another_op_is_refused_by_its_op() {
+    let lot = PropertyLine::new(at(0, 0), Form::Sketch(vec![line(at(1, 0))]), vec![]).unwrap();
+    let mut recipe = property_recipe(&lot);
+    recipe.op = "block".into();
+    assert_eq!(
+        construct_property::line_of(&recipe)
+            .unwrap_err()
+            .to_string(),
+        "the property line's stored form does not read: a block recipe of version 1 is not a \
+         property.line recipe of version 1"
+    );
+    let mut recipe = property_recipe(&lot);
+    recipe.owner = "workshop".into();
+    assert!(construct_property::line_of(&recipe).is_err());
+}
+
+/// A plain reference for the straight sides' checks, by other means than the crate's: two
+/// segments meet when the parameters of their meeting point both lie in [0, 1], or, on one line,
+/// when their spans overlap; two sides that follow one another fold back when they lie on one line
+/// and run over each other past their shared corner.
+#[allow(
+    clippy::many_single_char_names,
+    reason = "the textbook letters of segment intersection: p + t r meets q + u s"
+)]
+fn reference(start: Point, ends: &[Point]) -> Result<(), PropertyError> {
+    let mut segs = Vec::new();
+    let mut from = start;
+    for &to in ends {
+        segs.push((from, to));
+        from = to;
+    }
+    let closed = from == start;
+    let n = segs.len();
+    let sub = |a: Point, b: Point| [i128::from(a.x - b.x), i128::from(a.y - b.y)];
+    let cross = |u: [i128; 2], v: [i128; 2]| u[0] * v[1] - u[1] * v[0];
+    let dot = |u: [i128; 2], v: [i128; 2]| u[0] * v[0] + u[1] * v[1];
+    // t = num / den lies in [0, 1].
+    let unit = |num: i128, den: i128| {
+        let (num, den) = if den < 0 { (-num, -den) } else { (num, den) };
+        0 <= num && num <= den
+    };
+    for i in 0..n {
+        for j in i + 1..n {
+            let (p, p2) = segs[i];
+            let (q, q2) = segs[j];
+            let (r, s) = (sub(p2, p), sub(q2, q));
+            let next = j == i + 1;
+            let wraps = closed && i == 0 && j == n - 1;
+            if next || wraps {
+                let (shared, a, b) = if next { (p2, p, q2) } else { (p, p2, q) };
+                let (u, v) = (sub(a, shared), sub(b, shared));
+                if cross(u, v) == 0 && dot(u, v) > 0 {
+                    return Err(PropertyError::FoldsBack {
+                        side: if next { j } else { i } + 1,
+                    });
+                }
+                continue;
+            }
+            let qp = sub(q, p);
+            let rs = cross(r, s);
+            let hit = if rs == 0 {
+                if cross(qp, r) != 0 {
+                    false
+                } else {
+                    // On one line: q and q2 as parameters along p..p2, num / r·r.
+                    let rr = dot(r, r);
+                    let t0 = dot(qp, r);
+                    let t1 = t0 + dot(s, r);
+                    let (lo, hi) = (t0.min(t1), t0.max(t1));
+                    lo <= rr && hi >= 0
+                }
+            } else {
+                unit(cross(qp, s), rs) && unit(cross(qp, r), rs)
+            };
+            if hit {
+                return Err(PropertyError::Cross {
+                    first: i + 1,
+                    second: j + 1,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn straight_sides_are_checked_as_a_plain_reference_checks_them() {
+    // Lines of 2 to 5 sides on a small grid, many of them touching, crossing, running along one
+    // line or folding back; open and closed. A pseudo-random sequence (a linear congruential
+    // generator) picks them, the same every run.
+    let mut seed: u64 = 12_345;
+    let mut next = |n: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        i64::try_from((seed >> 33) % n).unwrap()
+    };
+    let (mut refused, mut kept) = (0, 0);
+    for _ in 0..20_000 {
+        let sides = 2 + next(4);
+        let start = Point {
+            x: next(4),
+            y: next(4),
+        };
+        let mut ends: Vec<Point> = (0..sides)
+            .map(|_| Point {
+                x: next(4),
+                y: next(4),
+            })
+            .collect();
+        if next(3) == 0 {
+            *ends.last_mut().unwrap() = start;
+        }
+        // Sides of no length are refused before these checks.
+        let mut from = start;
+        if ends.iter().any(|&to| {
+            let same = to == from;
+            from = to;
+            same
+        }) {
+            continue;
+        }
+        let got = PropertyLine::new(
+            start,
+            Form::Sketch(ends.iter().map(|&to| line(to)).collect()),
+            vec![],
+        )
+        .map(|_| ());
+        assert_eq!(got, reference(start, &ends), "{start:?} {ends:?}");
+        if got.is_ok() {
+            kept += 1;
+        } else {
+            refused += 1;
+        }
+    }
+    assert!(refused > 1_000 && kept > 1_000, "{refused} {kept}");
 }

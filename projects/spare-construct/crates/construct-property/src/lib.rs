@@ -730,7 +730,7 @@ fn arc_points(from: Point, to: Point, arc: Arc) -> Vec<Point> {
         let angle = match arc.turn {
             Turn::Left => &start + step,
             Turn::Right => &start - step + &turn,
-        } % &turn;
+        };
         if let Some([x, y]) = trig::point_at_radians(centre, arc.radius.steps(), &angle) {
             out.push(Point { x, y });
         }
@@ -777,6 +777,16 @@ fn root(n: i128) -> i64 {
     // sqrt(4n) rounded down, halved and rounded: the nearest whole number to sqrt(n).
     let twice = big.sqrt();
     i64::try_from(&((twice + 1) >> 1u32)).unwrap_or(i64::MAX)
+}
+
+/// The least whole radius `r` with `4 r² >= c2`: half the chord, rounded up.
+fn least_radius(c2: i128) -> i64 {
+    let c2 = BigInt::from(c2.max(0));
+    let mut root = c2.sqrt();
+    if &root * &root < c2 {
+        root += 1;
+    }
+    i64::try_from(&((root + 1) >> 1u32)).unwrap_or(i64::MAX)
 }
 
 /// A side's length, the nearest step: its chord, or its arc's length.
@@ -851,14 +861,9 @@ fn worked(start: Point, rows: &[Row], close: bool) -> Result<Vec<Side>, Property
                     return Err(PropertyError::RadiusShort { side: number });
                 }
                 // The rounded ends may stand a hair further apart than the chord given; the
-                // radius then grows to half the chord between them, the arc a half circle.
-                let c2 = chord2(at, to);
-                let r = i128::from(radius.steps());
-                let radius = if r * r * 4 < c2 {
-                    Length::from_steps(root(c2).saturating_add(1) / 2)
-                } else {
-                    radius
-                };
+                // radius then grows to the least whole step that reaches half the chord between
+                // them, the arc a half circle (to within a step).
+                let radius = Length::from_steps(radius.steps().max(least_radius(chord2(at, to))));
                 Some(Arc {
                     radius,
                     turn,
@@ -928,7 +933,7 @@ fn crossings(start: Point, sides: &[Side]) -> Result<(), PropertyError> {
     for (i, &(a, b, straight_i)) in segments.iter().enumerate() {
         for (j, &(c, d, straight_j)) in segments.iter().enumerate().skip(i.saturating_add(1)) {
             let next = j == i.saturating_add(1);
-            let wraps = closed && i == 0 && j.saturating_add(1) == n && n > 2;
+            let wraps = closed && i == 0 && j.saturating_add(1) == n;
             if !(straight_i && straight_j) {
                 continue;
             }
@@ -940,7 +945,7 @@ fn crossings(start: Point, sides: &[Side]) -> Result<(), PropertyError> {
                         * (i128::from(far_j.x) - i128::from(shared.x))
                         + (i128::from(far_i.y) - i128::from(shared.y))
                             * (i128::from(far_j.y) - i128::from(shared.y));
-                    if dot > 0 {
+                    if dot.signum() == 1 {
                         return Err(PropertyError::FoldsBack {
                             side: if next { j } else { i }.saturating_add(1),
                         });
