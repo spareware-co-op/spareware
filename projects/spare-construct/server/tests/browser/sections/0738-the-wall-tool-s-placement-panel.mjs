@@ -42,6 +42,7 @@ const wpTool = async () => {
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   await anna.waitForFunction(() => S.tool === 'wall' && !S.pend && Boolean(document.querySelector('#optbar [data-key="wall-chain"]')));
+  await wallTopAsBefore(anna);
 };
 const wpWay = async (way) => {
   await anna.click(`#ribbon [data-rb-body="tool"] [data-act="stackwallway"][data-a="${way}"]`);

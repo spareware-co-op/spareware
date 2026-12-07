@@ -67,6 +67,9 @@ const wtTool = async () => {
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   await anna.waitForFunction(() => S.tool === 'wall' && !S.pend && Boolean(document.querySelector('#optbar [data-key="wall-chain"]')));
+  // The top picked in an earlier section is kept while the page is open: on this deck, the highest
+  // level, a level below would put the top under the base.
+  await wallTopAsBefore(anna);
 };
 const wtWay = async (way) => {
   await anna.click(`#ribbon [data-rb-body="tool"] [data-act="stackwallway"][data-a="${way}"]`);
