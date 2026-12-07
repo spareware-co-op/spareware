@@ -36,7 +36,7 @@ use std::collections::BTreeMap;
 pub const ENDS: [&str; 2] = ["start", "end"];
 
 /// Bits after the point a length is worked out with.
-const BITS: u32 = 20;
+pub(crate) const BITS: u32 = 20;
 
 /// Each wall rewritten, by ID, with its ends before and after, points of the model.
 type Moves = BTreeMap<Id, ([Steps; 2], [Steps; 2])>;
@@ -211,7 +211,7 @@ fn walls_moved(
 
 /// A wall's ends in the model, in grid steps, and whether it is straight: a layered or a stacked
 /// wall's line, or a curved wall's two ends; none for any other record.
-fn wall_ends(record: &Element) -> Result<Option<(bool, [Steps; 2])>, ModifyError> {
+pub(crate) fn wall_ends(record: &Element) -> Result<Option<(bool, [Steps; 2])>, ModifyError> {
     let recipe = &record.recipe;
     let straight = wall_plan::is_layered(recipe) || stack::is_stacked(recipe);
     if !straight && !arc::is_arc(recipe) {
@@ -234,7 +234,7 @@ fn wall_ends(record: &Element) -> Result<Option<(bool, [Steps; 2])>, ModifyError
 }
 
 /// `record` with its ends at `ends`, points of the model, written in its own frame.
-fn with_ends(record: &Element, ends: [Steps; 2]) -> Result<Element, ModifyError> {
+pub(crate) fn with_ends(record: &Element, ends: [Steps; 2]) -> Result<Element, ModifyError> {
     let [ox, oy] = origin(record)?;
     let mut out = record.clone();
     for (name, [x, y]) in ENDS.into_iter().zip(ends) {
@@ -273,7 +273,7 @@ fn length_change(before: [Steps; 2], after: [Steps; 2]) -> Result<i64, ModifyErr
 /// The length of the line from `a` to `b` times 2^[`BITS`], rounded down: the whole square root of
 /// its square shifted up twice as far. Every point is within the model's limit, 2^40 steps, so the
 /// square is under 2^83 and shifted under 2^123; a longer line is refused.
-fn fixed_length([a, b]: [Steps; 2]) -> Result<u128, ModifyError> {
+pub(crate) fn fixed_length([a, b]: [Steps; 2]) -> Result<u128, ModifyError> {
     let side = |p: i64, q: i64| -> Option<u128> {
         let d = q.checked_sub(p)?.unsigned_abs();
         u128::from(d).checked_mul(u128::from(d))
