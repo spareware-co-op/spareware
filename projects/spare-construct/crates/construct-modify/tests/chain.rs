@@ -256,3 +256,18 @@ fn what_is_not_a_chain_is_refused() {
         Err(ModifyError::Nothing)
     );
 }
+
+/// A loop with a tail can be walked wall by wall, but three walls meet where the tail joins it: not
+/// one chain.
+#[test]
+fn a_loop_with_a_tail_is_not_one_chain() {
+    let model = document(vec![
+        wall("W-t", [-1000, 0], [0, 0]),
+        wall("W-a", [0, 0], [1000, 0]),
+        wall("W-b", [1000, 0], [1000, 1000]),
+        wall("W-c", [1000, 1000], [0, 0]),
+    ]);
+    let walls = [i("W-t"), i("W-a"), i("W-b"), i("W-c")];
+    let got = offset_chain(&model, &SENSE, &i("W-a"), &walls, MM, at(600, 300), None);
+    assert!(matches!(got, Err(ModifyError::Refused { why, .. }) if why.contains("not one chain")));
+}

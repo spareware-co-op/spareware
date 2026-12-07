@@ -108,20 +108,16 @@ fn ordered(
         at = if reversed { s } else { e };
         links.push(Link { id, ends, reversed });
     }
-    // Every wall's end met another's, or the chain's own ends: at most two ends are free.
-    let free = links
-        .iter()
-        .flat_map(|l| l.ends.iter().copied())
-        .filter(|&p| {
-            links
-                .iter()
-                .flat_map(|l| l.ends.iter())
-                .filter(|&&q| q == p)
-                .count()
-                == 1
-        })
-        .count();
-    if free > 2 || (closed && free > 0) {
+    // The walk took every wall, each from where the one before it ended; a chain still has no point
+    // where more than two walls meet (a loop with a tail, or two loops at a corner, walks through).
+    let met = |p: &Steps| {
+        links
+            .iter()
+            .flat_map(|l| l.ends.iter())
+            .filter(|&q| q == p)
+            .count()
+    };
+    if links.iter().flat_map(|l| l.ends.iter()).any(|p| met(p) > 2) {
         return Err(not_one_chain(document, walls));
     }
     Ok((links, closed))
