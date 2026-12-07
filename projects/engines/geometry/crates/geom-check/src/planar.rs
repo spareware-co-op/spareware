@@ -20,9 +20,14 @@
 //!   of a convex body.
 //! - **Two crossing faces.** Their stretches on their planes' line may overlap only where the two
 //!   faces share edges and vertices.
-//! - **Two faces on one plane.** Each side of each face, as a stretch of its own line, against the
-//!   other face's stretches on that line, by the same rule; and two that share an edge must lie on
-//!   opposite sides of it.
+//! - **Two faces on one plane.** If the line of a side of either has the two faces on its two
+//!   sides, and what each holds of the line meets the other only at vertices and edges they
+//!   share, they meet only there: a sign for each corner, no line cut, as for a face that keeps
+//!   to one side of another's plane. So the neighbouring triangles of a level or evenly sloped
+//!   ground are settled (job A230).
+//!   Otherwise each side of each face, as a stretch of its own line, against the other face's
+//!   stretches on that line, by the same rule; and two that share an edge must lie on opposite
+//!   sides of it.
 //! - **Two edges of one face.** Each is a stretch of its own line; they may meet only at a vertex
 //!   they share.
 //! - **A flat face its rounded corners have bent.** A Certified face whose grid corners leave one
@@ -86,7 +91,8 @@
 //! to the query alone, as `geom_topo::query` applies it.
 //!
 //! Cost: an outline is linear in its face's fins, a pair of faces linear in their sides plus the
-//! sorting of their crossings, a pair of faces on one plane the product of their sides. A face is
+//! sorting of their crossings, a pair of faces on one plane the product of their sides (a sign
+//! for each corner of both against each side's line first, which settles the usual pair). A face is
 //! first read without keeping its outline ([`read`]), and a pair of faces whose corners are grid
 //! points is tested from their fins as far as their boxes, planes and corners go ([`look`]): a
 //! pair one of whose faces keeps to one side of the other's plane costs a sign for each of its
@@ -1047,16 +1053,30 @@ impl Outline {
     /// or with a corner or a side on it that the other does not share, is left to the cut; so is
     /// one with every corner on it, a face folded onto the planes' line.
     fn rests_on(&self, other: &Outline, sink: &mut Sink<'_, '_>) -> Result<bool, Stuck> {
-        let rounds = self.rounds().map(|(side, end)| {
+        rests(self.read_round(), &other.plane, other.held(), sink)
+    }
+
+    /// Its sides as [`rests`] reads them, from its outline.
+    fn read_round(&self) -> impl Iterator<Item = Result<Round<&Corner>, Stuck>> {
+        self.rounds().map(|(side, end)| {
             Ok(Round {
                 start: &side.start.at,
                 end: &end.at,
                 vertex: side.start.vertex,
                 edge: side.edge,
             })
-        });
-        let held = (|v| other.has_vertex(v), |e| other.has_edge(e));
-        rests(rounds, &other.plane, held, sink)
+        })
+    }
+
+    /// Whether this face has a vertex, and whether it has an edge, as [`rests`] asks of the other
+    /// face.
+    fn held(
+        &self,
+    ) -> (
+        impl Fn(Ix<Vertex>) -> bool + '_,
+        impl Fn(Ix<Edge>) -> bool + '_,
+    ) {
+        (|v| self.has_vertex(v), |e| self.has_edge(e))
     }
 }
 
@@ -1079,6 +1099,17 @@ fn rests<C: Borrow<Corner>>(
     held: (impl Fn(Ix<Vertex>) -> bool, impl Fn(Ix<Edge>) -> bool),
     sink: &mut Sink<'_, '_>,
 ) -> Result<bool, Stuck> {
+    Ok(rested(rounds, plane, held, sink)?.is_some())
+}
+
+/// The side of `plane` a face whose sides are `rounds` lies on, if it reaches the plane only where
+/// it shares a vertex or an edge with the other face, as [`rests`] asks: `None` if it does not.
+fn rested<C: Borrow<Corner>>(
+    rounds: impl Iterator<Item = Result<Round<C>, Stuck>>,
+    plane: &Plane,
+    held: (impl Fn(Ix<Vertex>) -> bool, impl Fn(Ix<Edge>) -> bool),
+    sink: &mut Sink<'_, '_>,
+) -> Result<Option<Sign>, Stuck> {
     let (has_vertex, has_edge) = held;
     let (mut above, mut below) = (false, false);
     for round in rounds {
@@ -1092,12 +1123,140 @@ fn rests<C: Borrow<Corner>>(
                 let shared = round.vertex.is_some_and(&has_vertex)
                     && (!along || round.edge.is_some_and(&has_edge));
                 if !shared {
-                    return Ok(false);
+                    return Ok(None);
                 }
             }
         }
     }
-    Ok(above != below)
+    Ok(match (above, below) {
+        (true, false) => Some(Sign::Positive),
+        (false, true) => Some(Sign::Negative),
+        _ => None,
+    })
+}
+
+/// Whether two faces on one plane lie on the two sides of `line`, a plane that crosses theirs
+/// along the line of a side with grid corners `ends`, and meet on it only where they share a
+/// vertex or an edge. Each face is given by a way to read its sides and by what it has, as
+/// [`rests`] asks of the other.
+///
+/// Why that keeps them apart but for what they share. Each face lies on its own closed side of
+/// `line`, so the two can meet only on it, and each holds of it only its corners on it and its
+/// sides along it ([`Outline::rests_on`] says why: the argument is the same on one plane, `line`
+/// crossing it). They are apart but for what they share when one of them reaches it only at what
+/// they share ([`rested`]): at a vertex or along an edge the other has. Or when what each holds
+/// of it, which lies between its least and greatest corner on it, misses what the other holds, or
+/// touches it only at one corner, of one vertex both have: ordered along the line by a coordinate
+/// in which `ends` differ, which every point of the line has in the same order. Two faces that
+/// share an edge lie on opposite sides of it, as [`coplanar`] asks. A step left undecided, and a
+/// corner on the line that is not a grid point, leave the pair to [`coplanar`]'s test.
+///
+/// The neighbours of a level or evenly sloped ground, two triangles on one plane sharing a side
+/// or a corner, or only touching boxes, are settled here by the line of a side of one, with a sign
+/// for each corner and no line cut (job A230).
+#[allow(
+    clippy::type_complexity,
+    reason = "each face's sides and the two tests of what it has, as rests takes them"
+)]
+fn parted<C: Borrow<Corner>, D: Borrow<Corner>, I, J>(
+    (line, ends): (&Plane, Option<[P3; 2]>),
+    first: (
+        impl Fn() -> I,
+        (impl Fn(Ix<Vertex>) -> bool, impl Fn(Ix<Edge>) -> bool),
+    ),
+    second: (
+        impl Fn() -> J,
+        (impl Fn(Ix<Vertex>) -> bool, impl Fn(Ix<Edge>) -> bool),
+    ),
+    sink: &mut Sink<'_, '_>,
+) -> Result<bool, Stopped>
+where
+    I: Iterator<Item = Result<Round<C>, Stuck>>,
+    J: Iterator<Item = Result<Round<D>, Stuck>>,
+{
+    let side = |found: Result<Option<Sign>, Stuck>| match found {
+        Ok(sign) => Ok(sign),
+        Err(Stuck::Undecided) => Ok(None),
+        Err(Stuck::Stopped(stop)) => Err(stop),
+    };
+    // Which side each lies on, whatever it holds of the line.
+    let any = || (|_| true, |_| true);
+    let one = side(rested(first.0(), line, any(), sink))?;
+    let other = side(rested(second.0(), line, any(), sink))?;
+    if one.is_none() || other.is_none() || one == other {
+        return Ok(false);
+    }
+    if side(rested(first.0(), line, first.1, sink))?.is_some()
+        || side(rested(second.0(), line, second.1, sink))?.is_some()
+    {
+        return Ok(true);
+    }
+    let Some(axis) = ends.and_then(|[p, q]| (0..3).find(|&k| coordinate(p, k) != coordinate(q, k)))
+    else {
+        return Ok(false);
+    };
+    let held = |found: Result<Option<[Reach; 2]>, Stuck>| match found {
+        Ok(reach) => Ok(Some(reach)),
+        Err(Stuck::Undecided) => Ok(None),
+        Err(Stuck::Stopped(stop)) => Err(stop),
+    };
+    let Some(own) = held(reach(first.0(), line, axis, sink))? else {
+        return Ok(false);
+    };
+    let Some(theirs) = held(reach(second.0(), line, axis, sink))? else {
+        return Ok(false);
+    };
+    let touch = |high: Reach, low: Reach| high.0 == low.0 && high.1.is_some() && high.1 == low.1;
+    Ok(match (own, theirs) {
+        (None, _) | (_, None) => true,
+        (Some([low, high]), Some([least, most])) => {
+            high.0 < least.0 || most.0 < low.0 || touch(high, least) || touch(most, low)
+        }
+    })
+}
+
+/// A corner of a face on a line, by its coordinate along the line and its vertex.
+type Reach = (i64, Option<Ix<Vertex>>);
+
+/// Coordinate `axis` of `p`: x, y, then z.
+fn coordinate(p: P3, axis: usize) -> i64 {
+    match axis {
+        0 => p.x.get(),
+        1 => p.y.get(),
+        _ => p.z.get(),
+    }
+}
+
+/// The least and the greatest by coordinate `axis` of the corners on `line` of a face whose sides
+/// are `rounds`, or `None` if it has none on it. A corner on it that is not a grid point is
+/// undecided.
+fn reach<C: Borrow<Corner>>(
+    rounds: impl Iterator<Item = Result<Round<C>, Stuck>>,
+    line: &Plane,
+    axis: usize,
+    sink: &mut Sink<'_, '_>,
+) -> Result<Option<[Reach; 2]>, Stuck> {
+    let mut found: Option<[Reach; 2]> = None;
+    for round in rounds {
+        sink.charge()?;
+        let round = round?;
+        let corner = round.start.borrow();
+        if known(corner.side(line).ok())? != Sign::Zero {
+            continue;
+        }
+        let Corner::Grid(p) = corner else {
+            return Err(Stuck::Undecided);
+        };
+        let here = (coordinate(*p, axis), round.vertex);
+        found = Some(match found {
+            None => [here, here],
+            Some([low, high]) => [
+                if here.0 < low.0 { here } else { low },
+                if here.0 > high.0 { here } else { high },
+            ],
+        });
+    }
+    Ok(found)
 }
 
 /// The sides of plain face `f` ([`Read::Plain`]) as [`Outline::rounds`] gives them of its
@@ -1182,9 +1341,22 @@ fn same_side(
     Ok(false)
 }
 
-/// How two faces on one plane meet: each side of each, as a stretch of its own line, against the
-/// other; then each side, which must keep them on opposite sides of it if they both reach it.
+/// How two faces on one plane meet: apart if the line of a side of either, `f`'s sides first, has
+/// them on its two sides, meeting on it only at what they share ([`parted`]); otherwise each side
+/// of each, as a stretch of its own line, against the other; then each side, which must keep them
+/// on opposite sides of it if they both reach it.
 fn coplanar(f: &Outline, g: &Outline, sink: &mut Sink<'_, '_>) -> Result<Meet, Stuck> {
+    for (side, end) in f.rounds().chain(g.rounds()) {
+        let ends = match (&side.start.at, &end.at) {
+            (Corner::Grid(p), Corner::Grid(q)) => Some([*p, *q]),
+            _ => None,
+        };
+        let first = (|| f.read_round(), g.held());
+        let second = (|| g.read_round(), f.held());
+        if parted((&side.across, ends), first, second, sink)? {
+            return Ok(Meet::Apart);
+        }
+    }
     for (one, other) in [(f, g), (g, f)] {
         for (side, end) in one.rounds() {
             let cut = Cut {
@@ -1270,7 +1442,11 @@ pub(crate) enum Left {
 /// their planes and their corners say. These are [`faces_meet`]'s tests and [`crossing`]'s first,
 /// in the same order, charged alike, and asked of the faces' fins rather than their outlines,
 /// which give the same corners, vertices and edges: so a pair they settle needs no outline kept,
-/// and what they leave is the rest of those tests ([`finish`]).
+/// and what they leave is the rest of those tests ([`finish`]). Two faces on one plane are tried
+/// against the line of each side, as [`coplanar`] tries them first, that line's plane stood on
+/// the side's two grid corners ([`stood_on`]) where an outline's is the plane across its edge:
+/// any plane that crosses the faces' plane along the line gives each corner the same side, up to
+/// one turn of every sign.
 pub(crate) fn look(
     a: &Arenas,
     first: (Ix<Face>, &Plane),
@@ -1292,7 +1468,27 @@ pub(crate) fn look(
             })
         })(),
         Pair::Apart => Ok(Look::Found(Meet::Apart)),
-        _ => Ok(Look::Left(Left::Coplanar)),
+        _ => (|| -> Result<Look, Stuck> {
+            for round in fin_rounds(a, f).chain(fin_rounds(a, g)) {
+                let Ok(Round {
+                    start: Corner::Grid(from),
+                    end: Corner::Grid(to),
+                    ..
+                }) = round
+                else {
+                    continue;
+                };
+                let Some(line) = stood_on(plane, from, to) else {
+                    continue;
+                };
+                let first = (|| fin_rounds(a, f), has(a, g));
+                let second = (|| fin_rounds(a, g), has(a, f));
+                if parted((&line, Some([from, to])), first, second, sink)? {
+                    return Ok(Look::Found(Meet::Apart));
+                }
+            }
+            Ok(Look::Left(Left::Coplanar))
+        })(),
     };
     settled(found, Look::Found(Meet::Unknown))
 }

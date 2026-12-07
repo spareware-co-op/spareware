@@ -1,7 +1,7 @@
 // Which sections of the two-browser test a change runs, for the workflow (construct-server.yml's
 // job `sections-plan`).
 //
-//   node select.mjs --base <commit> --changed <file> --metadata <file> [--states <folder>]
+//   node select.mjs --base <commit> --changed <file> --metadata <file> [--states <folder>] [--targeted]
 //   node select.mjs --every
 //   node select.mjs --state-names
 //   node select.mjs --write-metadata <file>
@@ -11,11 +11,14 @@
 //                       server is built from (MANIFESTS), one a line: the crates, and what each
 //                       depends on (--write-metadata writes it)
 //     --states          the folder of saved states the run starts from (sections.mjs names them)
+//     --targeted        a pull request's plan: only what the change reaches, each stretch of it
+//                       alone (TARGETED_STACK says how)
 //     --every           every section, from the seed (the states made anew)
 //     --state-names     the names of every state the test can start from now, one a line (the
 //                       states of sections no longer in the test are pruned by these)
 //     --write-metadata  run cargo metadata on each of MANIFESTS, into that file
-// It prints the jobs as JSON, at most one: [{ start, first, sections, state }], a run from the
+// It prints the jobs as JSON, at most one (targeted, one a stretch of chosen sections, each with its
+// last section as `stop`): [{ start, first, sections, state }], a run from the
 // section `start` (on the state saved after the section before it, named `state`, or on the seed,
 // null) to the end of the test, where `first` is the first section the change reaches. On stderr it
 // says why each section was chosen.
@@ -39,7 +42,8 @@
 // (NO_SECTION) run none.
 //
 // The chosen sections run in one process, from the first of them to the end of the test, so what a
-// section changes reaches every section after it. A run could stop early once a section hands on
+// section changes reaches every section after it; a pull request's targeted plan runs each stretch
+// of them alone (TARGETED_STACK says why that is enough there). A run could stop early once a section hands on
 // the same state as the saved one; that needs the server's rows compared with ids and times made
 // alike, which is not done, so a run always goes on to the end.
 //
@@ -152,6 +156,29 @@ export const STACK = [
   '/projects/kit/services/',
   '/Cargo.lock',
 ];
+// A pull request's run is targeted (--targeted): every section runs only for a change to what
+// starts and drives the test itself, this list. Any other path runs the sections whose Covers lines
+// name it, and a crate the sections that name that crate or a crate that depends on it, followed no
+// further than a crate of the stack (STACK's crates: the edit path, the regeneration, the server,
+// which every crate is built into; a change in one of those runs the sections that name the file
+// changed). A path no Covers line names runs no section there: it is named in the plan's words, and
+// main's run on the push that lands it goes over the test from the first section it reaches to the
+// end, as before. Each chosen section runs on the state main saved before it, and stops after the
+// last chosen section of its stretch (jobs, below), so a pull request runs what it changes, not the
+// test after it.
+export const TARGETED_STACK = [
+  'server/tests/browser/',
+  'server/scripts/',
+  'server/config/',
+  'server/src/seed.rs',
+  'server/examples/',
+  'server/build.rs',
+  '/.github/workflows/construct-server.yml',
+];
+// At most this many runs of one engine in a targeted plan: past it, the two nearest stretches are
+// joined (with the sections between them), so a wide change costs a few long runs, not many builds.
+export const MAX_RUNS = 6;
+
 // Words for people, and tests that build nothing the server or the page runs: a change to these
 // alone runs no section. Globs from the repository's root. The plan's own tests (*.test.mjs here)
 // are here: a change to them is run by the plan job, which runs them first. So is the plan of the
@@ -167,6 +194,10 @@ export const NO_SECTION = [
   // The script that cut the test into its files (and moves a branch's sections): no run uses it,
   // and the plan job runs its tests (split.test.mjs).
   `${CONSTRUCT}server/tests/browser/split.mjs`,
+  // The plan's own code (this file, and states.mjs, which chooses and keeps the saved states): the
+  // plan job runs their tests before it plans, and a fault in them fails the plan, not a section.
+  `${CONSTRUCT}server/tests/browser/select.mjs`,
+  `${CONSTRUCT}server/tests/browser/states.mjs`,
 ];
 
 const fromRoot = (p) => (p.startsWith('/') ? p.slice(1) : `${CONSTRUCT}${p}`);
@@ -314,21 +345,28 @@ export function includedFiles(crates, list, readText, { tests = false } = {}) {
 // The crates a change to `file` reaches: the crate it is in (the deepest crate folder holding it),
 // the crates that compile it in, and every crate that depends on any of those, at any depth.
 export function cratesReached(file, crates, included = {}) {
+  return dependents(holdingCrates(file, crates, included), crates);
+}
+
+// The crate folders a file is part of: the crate whose folder holds it (the deepest), and each crate
+// that compiles it in.
+export function holdingCrates(file, crates, included = {}) {
   const start = new Set(included[file] ?? []);
   const holding = crates.filter((c) => file.startsWith(c.dir)).sort((a, b) => b.dir.length - a.dir.length)[0];
   if (holding) start.add(holding.dir);
-  return dependents(start, crates);
+  return start;
 }
 
 // The crate folders `start` and every crate that depends on one of them (a dependency or a
 // build-dependency), at any depth, in the order reached: a crate comes after one it depends on.
-export function dependents(start, crates) {
+// With `stopAt` (a set of crate folders), a crate in it is not reached, nor anything only through it.
+export function dependents(start, crates, stopAt = new Set()) {
   const reached = new Set(start);
   let grew = true;
   while (grew) {
     grew = false;
     for (const c of crates) {
-      if (!reached.has(c.dir) && c.deps.some((d) => reached.has(d))) {
+      if (!reached.has(c.dir) && !stopAt.has(c.dir) && c.deps.some((d) => reached.has(d))) {
         reached.add(c.dir);
         grew = true;
       }
@@ -434,7 +472,10 @@ export function workflowPaths(text) {
 // ({ file: [module] }, moduleImports) and the workflow's paths (a matcher): see the header for the
 // rules.
 export function choose(base, head, changed, context = {}) {
-  const { crates = [], included = {}, imports = {}, inWorkflow = () => true } = context;
+  const { crates = [], included = {}, imports = {}, inWorkflow = () => true, targeted = false } = context;
+  const stack = targeted ? TARGETED_STACK : STACK;
+  const uncovered = [];
+  const links = [];
   const why = new Map();
   const add = (s, words) => {
     if (!why.has(s.index)) why.set(s.index, []);
@@ -444,21 +485,24 @@ export function choose(base, head, changed, context = {}) {
   const noSection = picomatch(NO_SECTION, { dot: true });
   const stackCrates = new Set();
   for (const c of crates) if (STACK.some((p) => reaches(p, c.dir))) stackCrates.add(c.dir);
+  // Targeted, the stack's crates are where a crate's reach stops (TARGETED_STACK's words).
+  const reachOf = (file) =>
+    targeted ? dependents(holdingCrates(file, crates, included), crates, stackCrates).filter((d) => !stackCrates.has(d)) : cratesReached(file, crates, included);
   const byPath = new Map();
   for (const file of changed) {
     if (file.startsWith(SECTIONS) || !inWorkflow(file) || noSection(file)) continue;
-    if (STACK.some((p) => touches(file, p))) {
+    if (stack.some((p) => touches(file, p))) {
       all.push(file);
       continue;
     }
-    const reached = cratesReached(file, crates, included);
-    const stackHit = reached.find((dir) => stackCrates.has(dir));
+    const reached = reachOf(file);
+    const stackHit = targeted ? undefined : reached.find((dir) => stackCrates.has(dir));
     if (stackHit) {
       all.push(`${file} (in ${stackHit} or a crate it is built into)`);
       continue;
     }
     const importers = importersOf(file, imports);
-    const stackImporter = importers.find((m) => STACK.some((p) => touches(m, p)));
+    const stackImporter = importers.find((m) => stack.some((p) => touches(m, p)));
     if (stackImporter) {
       all.push(`${file} (brought in by ${stackImporter}, which every section runs on)`);
       continue;
@@ -469,8 +513,9 @@ export function choose(base, head, changed, context = {}) {
         s.covers.some((p) => reached.some((dir) => reaches(p, dir))) ||
         s.covers.some((p) => importers.some((m) => touches(m, p))),
     );
-    if (!claimed.length) all.push(`${file} (no section's Covers names it)`);
-    else byPath.set(file, claimed);
+    if (claimed.length) byPath.set(file, claimed);
+    else if (targeted) uncovered.push(file);
+    else all.push(`${file} (no section's Covers names it)`);
   }
   if (base && base.prelude !== head.prelude) all.push(`the test's prelude (${HELPERS})`);
   if (all.length) {
@@ -509,7 +554,16 @@ export function choose(base, head, changed, context = {}) {
     }
     const used = [...changedNames].filter((n) => !s.declares.has(n) && mentions(s.text, n));
     if (used.length) add(s, `it uses ${used.slice(0, 4).join(', ')}${used.length > 4 ? ', ...' : ''}, which changed`);
+    // A section before it that declares one: the two run in one stretch, so the use sees the new value.
+    for (const n of used) {
+      const from = head.sections.find((d) => d.index < s.index && d.declares.has(n));
+      if (from) links.push([from.index, s.index]);
+    }
   }
+  // Targeted, the paths that ran no section (TARGETED_STACK's words), for the plan to name.
+  why.uncovered = uncovered;
+  // Targeted, [declared, used]: a section that uses a name a section before it declares anew.
+  why.links = links;
   return why;
 }
 
@@ -517,10 +571,16 @@ export function choose(base, head, changed, context = {}) {
 // on the state saved after the section before it, or, when that state is not saved (a section
 // added before it, or no states saved yet), from the nearest section before it whose state before
 // it is saved, or from the first section, on the seed.
-export function jobs(sections, chosen, saved) {
+//
+// Targeted (TARGETED_STACK's words), a run for each stretch of chosen sections, each from the first
+// of its stretch (or the nearest section before it whose state before it is saved) through the last,
+// `stop`; a stretch that starts where or before the one before it stops runs on from it. Past
+// MAX_RUNS, the two stretches with the fewest sections between them are one run.
+export function jobs(sections, chosen, saved, { targeted = false, links = [] } = {}) {
   const picked = [...chosen].sort((a, b) => a - b);
   if (!picked.length) return [];
   const hasState = (i) => i === 0 || saved(stateName(sections[i - 1].label));
+  if (targeted) return stretches(sections, picked, hasState, links);
   let start = picked[0];
   while (!hasState(start)) start -= 1;
   return [
@@ -531,6 +591,40 @@ export function jobs(sections, chosen, saved) {
       state: start === 0 ? null : stateName(sections[start - 1].label),
     },
   ];
+}
+
+// The stretches of `picked` (indexes, in order): each joined to the one before when its start, walked
+// back to a saved state, reaches it, and every stretch between the two ends of a link joined into one.
+function stretches(sections, picked, hasState, links) {
+  const runs = [];
+  for (const i of picked) {
+    let start = i;
+    while (!hasState(start)) start -= 1;
+    const last = runs.at(-1);
+    if (last && start <= last.stop + 1) last.stop = i;
+    else runs.push({ start, first: i, stop: i });
+  }
+  for (const [from, to] of links) {
+    const a = runs.findIndex((r) => r.start <= from && from <= r.stop);
+    const b = runs.findIndex((r) => r.start <= to && to <= r.stop);
+    if (a >= 0 && b > a) {
+      runs[a].stop = runs[b].stop;
+      runs.splice(a + 1, b - a);
+    }
+  }
+  while (runs.length > MAX_RUNS) {
+    let at = 0;
+    for (let k = 1; k < runs.length - 1; k += 1) if (runs[k + 1].start - runs[k].stop < runs[at + 1].start - runs[at].stop) at = k;
+    runs[at].stop = runs[at + 1].stop;
+    runs.splice(at + 1, 1);
+  }
+  return runs.map((r) => ({
+    start: sections[r.start].label,
+    first: sections[r.first].label,
+    stop: sections[r.stop].label,
+    sections: r.stop - r.start + 1,
+    state: r.start === 0 ? null : stateName(sections[r.start - 1].label),
+  }));
 }
 
 // The names of the states a run can start from now: the state saved after each section but the last.
@@ -546,6 +640,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.exit(0);
   }
   const head = read(testText());
+  const targeted = process.argv.includes('--targeted');
   if (process.argv.includes('--state-names')) {
     console.log(stateNames(head.sections).join('\n'));
     process.exit(0);
@@ -568,7 +663,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const changedFile = arg('--changed');
     const metadataFile = arg('--metadata');
     if (!baseCommit || !changedFile || !metadataFile) {
-      console.error('usage: node select.mjs --base <commit> --changed <file> --metadata <file> [--states <folder>] | --every | --state-names');
+      console.error('usage: node select.mjs --base <commit> --changed <file> --metadata <file> [--states <folder>] [--targeted] | --every | --state-names');
       process.exit(2);
     }
     const baseText = testTextAt(baseCommit);
@@ -580,15 +675,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const imports = moduleImports(pageModules(list), readText);
     const inWorkflow = workflowPaths(readText(WORKFLOW));
     const changed = fs.readFileSync(changedFile, 'utf8').split('\n').map((l) => l.trim()).filter(Boolean);
-    chosen = choose(baseText === null ? null : read(baseText), head, changed, { crates, included, imports, inWorkflow });
+    chosen = choose(baseText === null ? null : read(baseText), head, changed, { crates, included, imports, inWorkflow, targeted });
     console.error(`${changed.length} paths changed since ${baseCommit}`);
+    if (chosen.uncovered?.length) console.error(`no section's Covers names these, so none runs for them here (main's run does):\n  ${chosen.uncovered.join('\n  ')}`);
   }
   for (const [i, words] of [...chosen].sort((a, b) => a[0] - b[0])) console.error(`  ${head.sections[i].label}: ${words.join('; ')}`);
   const states = arg('--states');
   const saved = (name) => Boolean(states) && fs.existsSync(path.join(states, name, 'meta.json'));
   const list = process.argv.includes('--every')
     ? [{ start: head.sections[0].label, first: head.sections[0].label, sections: head.sections.length, state: null }]
-    : jobs(head.sections, chosen.keys(), saved);
-  console.error(`${chosen.size} of ${head.sections.length} sections chosen${list.length ? `; the run starts at "${list[0].start}" and goes on to the end` : ''}`);
+    : jobs(head.sections, chosen.keys(), saved, { targeted, links: chosen.links ?? [] });
+  const runs = list.map((j) => `"${j.start}" ${j.stop ? `through "${j.stop}"` : 'to the end'}`).join('; ');
+  console.error(`${chosen.size} of ${head.sections.length} sections chosen${list.length ? `; runs: ${runs}` : ''}`);
   console.log(JSON.stringify(list));
 }
