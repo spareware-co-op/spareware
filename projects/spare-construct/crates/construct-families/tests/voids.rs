@@ -630,6 +630,42 @@ fn the_checker_refuses_a_void_that_names_what_is_not_there() {
     );
 }
 
+/// A loop that crosses itself as its sketch is drawn is refused by the checker (piece A213), for
+/// the grate's extrusion and the void that share it: the grate's square drawn with two of its
+/// corners' heights swapped is a bow tie. Drawn as a square, nothing of the kind is said.
+#[test]
+fn the_checker_refuses_a_profile_that_crosses_itself() {
+    let bow = problems(&edit(WASTE, |v| {
+        let sketches = v["sketches"].as_array_mut().unwrap();
+        let plan = sketches.iter_mut().find(|s| s["key"] == "plan").unwrap();
+        for point in plan["points"].as_array_mut().unwrap() {
+            match point["key"].as_str().unwrap() {
+                "g2" => point["y"] = json!("length:q0:320000"),
+                "g3" => point["y"] = json!("length:q0:-320000"),
+                _ => {}
+            }
+        }
+    }));
+    assert_has(&bow, "/voids/0/profile", |k| {
+        matches!(k, ProblemKind::CrossesItself)
+    });
+    assert_has(&bow, "/steps/0/profile", |k| {
+        matches!(k, ProblemKind::CrossesItself)
+    });
+    assert_eq!(
+        ProblemKind::CrossesItself.to_string(),
+        "its loop crosses or touches itself: draw it as one loop whose lines meet only where one \
+         ends and the next begins"
+    );
+    let square = problems(WASTE);
+    assert!(
+        !square
+            .iter()
+            .any(|p| matches!(p.kind(), ProblemKind::CrossesItself)),
+        "{square:#?}"
+    );
+}
+
 /// A family that hangs from a ceiling reads, writes and checks as one, and has no opening: what
 /// it cuts there is its voids'.
 #[test]

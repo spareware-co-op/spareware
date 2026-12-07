@@ -147,6 +147,8 @@ pub enum Reason {
     NotSolved(SolveError),
     /// An extrusion's profile or hole is not one closed loop of three or more lines.
     NotALoop,
+    /// A profile's, a hole's or a void's loop crosses or touches itself (piece A213).
+    CrossesItself,
     /// An extrusion starts and ends at the same height.
     NoThickness,
     /// A point or vector lies beyond the range the geometry engine takes.
@@ -222,6 +224,7 @@ impl fmt::Display for Reason {
                 "the sketch cannot be solved at these values from where it is drawn: {e}"
             ),
             Self::NotALoop => f.write_str("the lines are not one closed loop"),
+            Self::CrossesItself => f.write_str(super::simple::CROSSES),
             Self::NoThickness => f.write_str("it starts and ends at the same height"),
             Self::OutOfRange => f.write_str("it lies beyond the geometry engine's range"),
             Self::NotAMaterial { key } => write!(f, "{key} is not a material parameter"),

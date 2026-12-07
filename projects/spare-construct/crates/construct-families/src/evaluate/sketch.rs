@@ -460,6 +460,15 @@ impl Drawn {
             ends.push((line.start, line.end));
         }
         let order = in_loop(&ends).ok_or(Reason::NotALoop)?;
+        // A loop that crosses or touches itself has no inside to build or cut (piece A213).
+        let mut ring = Vec::with_capacity(order.len());
+        for &id in &order {
+            let p = self.sketch.point(id).ok_or(Reason::NotALoop)?;
+            ring.push([p.x, p.y]);
+        }
+        if super::simple::crosses_itself(&ring) {
+            return Err(Reason::CrossesItself);
+        }
         let level = self
             .offset
             .checked_add(height)

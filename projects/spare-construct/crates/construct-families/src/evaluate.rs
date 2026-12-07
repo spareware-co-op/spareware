@@ -68,6 +68,7 @@ mod extent;
 mod hosting;
 mod limits;
 mod seat;
+pub(crate) mod simple;
 mod sketch;
 mod symbols;
 mod turn;

@@ -8,6 +8,7 @@
 //! types and table rows share one set of keys and one of names). Each problem names its place as a JSON Pointer, and every
 //! problem is reported, in document order.
 
+use crate::evaluate::simple::{CROSSES, crosses_itself};
 use crate::model::{
     Base, Constraint, Hosting, Key, MaterialRef, Operation, Parameter, ParameterValue, Recipe,
     Sketch, View,
@@ -136,6 +137,8 @@ pub enum ProblemKind {
     /// A profile is not one closed loop of three or more lines, each sharing a point with the
     /// next and the last with the first.
     NotALoop,
+    /// A profile's loop, as its sketch is drawn, crosses or touches itself (piece A213).
+    CrossesItself,
     /// The sketch is not on a plane of the base this needs (a plan symbol on xy, an elevation
     /// symbol or an opening on xz).
     WrongPlane {
@@ -204,6 +207,7 @@ impl fmt::Display for ProblemKind {
             Self::Formula(e) => write!(f, "{e}"),
             Self::Cycle { keys } => write!(f, "{} are worked out from each other", keys.join(", ")),
             Self::NotALoop => f.write_str("the lines are not one closed loop"),
+            Self::CrossesItself => f.write_str(CROSSES),
             Self::WrongPlane { wanted } => {
                 write!(
                     f,
@@ -979,6 +983,10 @@ impl<'r> Checker<'r, '_> {
         }
         if all_lines && !closed(&items, edges) {
             self.push(at.to_owned(), ProblemKind::NotALoop);
+        } else if all_lines
+            && drawn_loop(sketch, &items, edges).is_some_and(|ring| crosses_itself(&ring))
+        {
+            self.push(at.to_owned(), ProblemKind::CrossesItself);
         }
     }
 
@@ -1252,6 +1260,32 @@ impl<'r> Checker<'r, '_> {
 
 /// Whether the lines make one closed loop: three or more, each sharing a point with the next,
 /// the last with the first.
+/// The corners of the closed loop `edges` as its sketch is drawn, in loop order, in grid steps;
+/// None when a point's coordinate is not a stored length (refused by name elsewhere).
+fn drawn_loop(sketch: &Sketch, items: &Items<'_>, edges: &[Key]) -> Option<Vec<[i64; 2]>> {
+    let ends: Vec<(&str, &str)> = edges
+        .iter()
+        .map(|key| items.lines.get(key.as_str()).copied())
+        .collect::<Option<_>>()?;
+    let ((first_start, first_end), rest) = ends.split_first()?;
+    let mut order = vec![*first_start, *first_end];
+    for (start, end) in rest.iter().take(rest.len().saturating_sub(1)) {
+        let at = *order.last()?;
+        order.push(if *start == at { end } else { start });
+    }
+    let step = |text: &str| match Value::from_stored(text) {
+        Some(Value::Length(length)) => Some(length.steps()),
+        _ => None,
+    };
+    order
+        .iter()
+        .map(|key| {
+            let p = sketch.points.iter().find(|p| p.key.as_str() == *key)?;
+            Some([step(&p.x)?, step(&p.y)?])
+        })
+        .collect()
+}
+
 fn closed(items: &Items<'_>, edges: &[Key]) -> bool {
     let ends: Option<Vec<(&str, &str)>> = edges
         .iter()

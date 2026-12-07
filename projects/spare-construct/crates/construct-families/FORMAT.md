@@ -157,6 +157,7 @@ A recipe that breaks one is refused, never repaired:
 - Every formula reads only parameters that exist and are lengths, angles, numbers or whole numbers; its units agree with what it gives (a length everywhere outside the parameters); no parameters are worked out from each other in a loop; worked out at the defaults it does not fail.
 - Every point, line, curve, plane, sketch, step and parameter a key names exists and is of the sort wanted; a step's inputs come earlier than it.
 - Profiles, holes, openings and voids' profiles are closed loops of lines; symbols and openings are on the plane their view needs.
+- No such loop crosses or touches itself: two of its lines meet only where one ends and the next begins, and no line runs back along the one before it (piece A213). The checker asks it of the sketch as drawn; evaluating asks it again of the sketch as solved at the type's values.
 - The category, every subcategory and every material is the project's; every subcategory is the family's category or one of its subcategories.
 - A type sets only parameters the type holds that are not worked out; a type table's columns are such parameters, each once, and each row has exactly one value per column, each one its column's.
 
