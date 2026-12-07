@@ -73,7 +73,32 @@ const ceilingTiles = async (want) => {
 };
 const tilesFirst = await ceilingTiles();
 check(/^[0-9]+$/.test(tilesFirst) && Number(tilesFirst) > 0, `the server counts the grid's tiles over the ceiling, ${tilesFirst}`);
-const ceilingRoomAfter = await until(ceilingRoomVolume, (v) => v && volumeNumber(v) < volumeNumber(ceilingRoomBefore), 'the room under the ceiling takes its height from it');
+// Each read of the room's volume (when, how long, what), and, on Anna's page, the entries and loads of
+// the ceiling and the room and when her page asked for and got their fillings: what a miss says.
+const ceilingReads = [];
+const ceilingStarted = Date.now();
+let ceilingRoomAfter = null;
+for (let tries = 0; tries < 60 && !ceilingRoomAfter; tries += 1) {
+  const at = Date.now();
+  const v = await ceilingRoomVolume();
+  ceilingReads.push([at - ceilingStarted, Date.now() - at, v]);
+  if (v && volumeNumber(v) < volumeNumber(ceilingRoomBefore)) ceilingRoomAfter = v;
+  else await ben.waitForTimeout(100);
+}
+if (!ceilingRoomAfter) {
+  const seen = await anna.evaluate(
+    ([room, ceiling, from]) => {
+      const piece = (id) => {
+        const p = window.spare.elements.get(id);
+        return p && { seq: p.seq, filled: p.fill?.head ?? null, stale: Boolean(p.stale), asked: p.asked ?? 0, settled: p.settled ?? null };
+      };
+      const asks = window.spare.busyIn(from, Date.now()).asking.filter((a) => [room, ceiling].some((id) => a.path.endsWith(`/${id}`)) || a.path.startsWith('record/'));
+      return { head: window.spare.head, room: piece(room), ceiling: piece(ceiling), asks: asks.map((a) => [a.path, a.at - from, a.ms, a.status]) };
+    },
+    [ceilingRoom, ceilingId, ceilingStarted - 15000],
+  );
+  check(false, `the room under the ceiling takes its height from it (was ${ceilingRoomBefore}; reads [ms from start, ms, volume] ${JSON.stringify(ceilingReads.slice(0, 8))} ... ${JSON.stringify(ceilingReads.slice(-3))}, ${ceilingReads.length} in all; Anna's page ${JSON.stringify(seen)})`);
+}
 pass(`the room under it is bounded by the ceiling: its volume falls from ${ceilingRoomBefore} to ${ceilingRoomAfter}`);
 await shot(ben, 'ben-ceiling');
 
