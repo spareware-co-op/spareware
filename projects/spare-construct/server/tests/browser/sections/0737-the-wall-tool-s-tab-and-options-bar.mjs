@@ -26,6 +26,12 @@ await anna.evaluate(
 await until(() => asAnna('views'), (all) => all.some((v) => v.id === wtPlan), "the tool deck's plan is made");
 await anna.click('#browser [data-act="stackview"]:has(span:text-is("Tool deck plan"))');
 await anna.waitForFunction((view) => window.spare.openView === view && Boolean(document.querySelector('#pv-canvas svg')), wtPlan);
+// The plan is the deck's once the page holds the deck's elements and draws no other: the plan before
+// it stays drawn until they come.
+await anna.waitForFunction(
+  (level) => window.spare.level === level && [...document.querySelectorAll('#pv-canvas g.element[data-id]')].every((g) => window.spare.elements.has(g.dataset.id)),
+  wtLevel.level,
+);
 // The places Anna picks are empty in her plan: no element, grid or mark is under any of them.
 const wtPoints = [
   [1000, 1000], [4000, 1000], [4000, 3000], [5000, 1000], [8000, 3000], [10500, 2000], [11500, 2000],
