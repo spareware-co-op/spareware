@@ -177,4 +177,74 @@ function fillet(from, corner, to, radius) {
   return { end: kept(end), arc: { start: kept(end), end: kept(start), centre: kept(centre), turn: left ? 'left' : 'right' }, start: kept(start) };
 }
 
-export { centreArc, circle, endDirection, fillet, meet, offsetArc, offsetLine, offsetLoop, polygon, rectangle, tangentArc, throughArc };
+// --- The Placement panel: walls placed along what is there (construct-standard 02, part B) ---
+// Each wall placed here has its exterior finish face on the line it is placed along (`line`
+// `exterior-finish-face`) and its body on its left, away from what it is placed against.
+
+/**
+ * Place by room: a wall along every side of a room's boundary, inside it. `loops` are the room's
+ * loops as the server fills them, in millimetres: the outer loop anticlockwise, then each hole
+ * clockwise, so the room is on the left of every side, where each wall's body goes.
+ */
+function roomWalls(loops) {
+  const walls = [];
+  for (const corners of loops) {
+    corners.forEach((start, k) => {
+      const end = corners[(k + 1) % corners.length];
+      if (lengthOf(sub(end, start)) > 0) walls.push({ start: kept(start), end: kept(end), line: 'exterior-finish-face' });
+    });
+  }
+  return walls;
+}
+
+/** Whether `p` is inside a room's loops: inside an odd number of them (the outer loop and no hole). */
+function inLoops(loops, p) {
+  let inside = false;
+  for (const corners of loops) {
+    corners.forEach((a, k) => {
+      const b = corners[(k + 1) % corners.length];
+      if (a[1] > p[1] !== b[1] > p[1] && p[0] < a[0] + ((p[1] - a[1]) * (b[0] - a[0])) / (b[1] - a[1])) inside = !inside;
+    });
+  }
+  return inside;
+}
+
+/** A wall's face `offset` to the right of its line (`{start, end}`, with `centre` and `turn` when curved); null if it has none. */
+function faceOf(wall, offset) {
+  return wall.centre ? offsetArc(wall, offset) : offsetLine(wall.start, wall.end, offset);
+}
+
+/** How far `p` is from a face (`{start, end}`, curved with `centre` and `turn`), measured to its nearest point. */
+function faceDistance(face, p) {
+  if (!face.centre) {
+    const d = sub(face.end, face.start);
+    const t = Math.max(0, Math.min(1, dot(sub(p, face.start), d) / dot(d, d)));
+    return lengthOf(sub(p, add(face.start, times(d, t))));
+  }
+  const angle = (q) => Math.atan2(q[1] - face.centre[1], q[0] - face.centre[0]);
+  const round = (from, to) => ((((face.turn === 'left' ? to - from : from - to) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI));
+  const from = angle(face.start);
+  const radius = lengthOf(sub(face.start, face.centre));
+  if (round(from, angle(p)) <= round(from, angle(face.end))) return Math.abs(lengthOf(sub(p, face.centre)) - radius);
+  return Math.min(lengthOf(sub(p, face.start)), lengthOf(sub(p, face.end)));
+}
+
+/**
+ * Place by segment: a wall along a face of `wall` (its line in millimetres, as `faceOf` takes it),
+ * the face `offset` to the right of the line, its other finish face `other`: the new wall's
+ * exterior on that face and its body on the side away from `wall`. Null if the face has no length.
+ */
+function faceWall(wall, offset, other) {
+  const face = faceOf(wall, offset);
+  if (!face || !(lengthOf(sub(face.end, face.start)) > 0)) return null;
+  // Walking a wall, its body is on the left. The face is the wall's right side when it lies to
+  // the right of the other face: walked the other way, its left is then away from the wall.
+  if (offset < other) return { ...face, line: 'exterior-finish-face' };
+  const back = { start: face.end, end: face.start, line: 'exterior-finish-face' };
+  if (face.centre) Object.assign(back, { centre: face.centre, turn: face.turn === 'left' ? 'right' : 'left' });
+  return back;
+}
+
+export {
+  centreArc, circle, endDirection, faceDistance, faceOf, faceWall, fillet, inLoops, meet, offsetArc, offsetLine, offsetLoop, polygon, rectangle, roomWalls, tangentArc, throughArc,
+};

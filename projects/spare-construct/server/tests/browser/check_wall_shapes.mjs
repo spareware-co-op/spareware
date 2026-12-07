@@ -2,7 +2,8 @@
 // is walked so that every wall's exterior, on its right as the server reads it, is outside; the
 // polygons have their corners and sides where they are picked; the circle is two half circles;
 // the arcs turn the right way; an offset moves walls to their exteriors and a closed shape outward;
-// a chain's corner is rounded with the radius asked for. The tool that sends them is driven in the
+// a chain's corner is rounded with the radius asked for; the Placement panel's walls run inside a
+// room's boundary and against a wall's face, each body away from what it is placed against. The tool that sends them is driven in the
 // two-browser test's section "The wall tool's tab and options bar". No browser needed.
 //
 //   node check_wall_shapes.mjs   (run by the workflow construct-server.yml, job page-checks)
@@ -12,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const shapes = await import(pathToFileURL(resolve(here, '../../../app/tools/architecture/wall-shapes.js')).href);
-const { centreArc, circle, endDirection, fillet, meet, offsetArc, offsetLine, offsetLoop, polygon, rectangle, tangentArc, throughArc } = shapes;
+const { centreArc, circle, endDirection, faceDistance, faceWall, fillet, inLoops, meet, offsetArc, offsetLine, offsetLoop, polygon, rectangle, roomWalls, tangentArc, throughArc } = shapes;
 
 let passed = 0;
 const check = (label, ok, detail = '') => {
@@ -95,6 +96,41 @@ const right = fillet([0, 0], [4000, 0], [4000, -3000], 500);
 check('a corner turning right is rounded the other way', right.arc.turn === 'right' && same(right.arc.centre, [3500, -500]), right);
 check('a radius too large for a wall, a straight run or a turn back is not rounded', fillet([0, 0], [4000, 0], [4000, 500], 1000) === null && fillet([0, 0], [4000, 0], [8000, 0], 1000) === null && fillet([0, 0], [4000, 0], [0, 0], 1000) === null && fillet([0, 0], [4000, 0], [4000, 3000], 0) === null);
 
+// --- The Placement panel: Place by room and Place by segment ---
+// A point just to the left of a wall's middle: where its body is (its exterior is on its right).
+const leftOfMiddle = (wall, by = 1) => {
+  const r = rightOf(wall);
+  const k = by / Math.hypot(r[0], r[1]);
+  return [(wall.start[0] + wall.end[0]) / 2 - r[0] * k, (wall.start[1] + wall.end[1]) / 2 - r[1] * k];
+};
+// A room 4 m by 3 m, its outer loop anticlockwise, with a column's hole clockwise, as the server fills it.
+const outer = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]];
+const hole = [[1000, 1000], [1000, 1500], [1500, 1500], [1500, 1000]];
+const room = [outer, hole];
+check('a point in the room is inside its loops, one in its hole or outside it is not', inLoops(room, [500, 500]) && !inLoops(room, [1200, 1200]) && !inLoops(room, [5000, 500]));
+const roomed = roomWalls(room);
+check('Place by room places a wall along every side, the hole too', roomed.length === 8, roomed);
+check('each wall placed by room has its exterior finish face on the boundary', roomed.every((wall) => wall.line === 'exterior-finish-face'));
+check('each wall placed by room has its body inside the room', roomed.every((wall) => inLoops(room, leftOfMiddle(wall)) && !inLoops(room, leftOfMiddle(wall, -1))), roomed);
+check('the walls placed by room run end to end round each loop', roomed.every((wall, k) => same(roomed[k < 4 ? (k + 1) % 4 : 4 + ((k - 3) % 4)].start, wall.end)), roomed);
+check('a side of no length places no wall', roomWalls([[[0, 0], [0, 0], [1000, 0], [1000, 1000]]]).length === 3);
+// A wall from 0,0 to 4000,0: its right (its exterior) at y below 0; finish faces at 100 and -150.
+const host = { start: [0, 0], end: [4000, 0] };
+const onExterior = faceWall(host, 100, -150);
+check('a wall placed against the exterior face runs along it', same(onExterior.start, [4000, -100]) && same(onExterior.end, [0, -100]) && onExterior.line === 'exterior-finish-face', onExterior);
+check('its body is away from the wall it is placed against', leftOfMiddle(onExterior)[1] < -100, onExterior);
+const onInterior = faceWall(host, -150, 100);
+check('a wall placed against the interior face runs along it, its body away', same(onInterior.start, [0, 150]) && same(onInterior.end, [4000, 150]) && leftOfMiddle(onInterior)[1] > 150, onInterior);
+// A curved wall round 0,0 from 1000,0 to 0,1000 anticlockwise: its right is outward.
+const curved = { start: [1000, 0], end: [0, 1000], centre: [0, 0], turn: 'left' };
+const outside = faceWall(curved, 100, -100);
+check('a wall placed outside a curved wall runs round its outer face, turning back on itself', same(outside.start, [0, 1100]) && same(outside.end, [1100, 0]) && same(outside.centre, [0, 0]) && outside.turn === 'right', outside);
+const inside = faceWall(curved, -100, 100);
+check('a wall placed inside a curved wall runs round its inner face the same way', same(inside.start, [900, 0]) && same(inside.end, [0, 900]) && inside.turn === 'left', inside);
+check('a face of no length places no wall', faceWall({ start: [0, 0], end: [0, 0] }, 100, -100) === null);
+check('the distance to a straight face is to its nearest point, its ends past them', near(faceDistance(host, [2000, 300]), 300) && near(faceDistance(host, [4300, 400]), 500));
+check('the distance to a curved face is from its circle within its sweep, its ends past them', near(faceDistance(curved, [0, 1200]), 200) && near(faceDistance(curved, [0, -300]), Math.hypot(1000, 300)), curved);
+
 // --- Every point sent is one the server's length grid holds ---
 // The server takes a typed length only when its grid (6400 steps a millimetre) holds it exactly; a
 // polygon's corners sent to a thousandth of a millimetre were turned away.
@@ -108,6 +144,7 @@ const sent = [
   ['a tangent arc', [tangentArc([0, 0], [1, 0], [1300, 900])]],
   ['an offset pentagon', offsetLoop(polygon([0, 0], [1000, 0], 5, false), 137)],
   ['a rounded corner', [fillet([0, 0], [4000, 0], [1000, 3000], 700).arc]],
+  ['the walls of a room', roomWalls([[[0.00015625, 0], [4000.3, 0], [4000.3, 2999.99984375]]])],
 ];
 for (const [what, walls] of sent) check(`${what} is sent at points on the server's length grid`, onGrid(walls), walls);
 

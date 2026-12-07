@@ -84,8 +84,8 @@ const wtTab = await anna.evaluate(() => {
   return tab && { group: tab.group, label: tab.label, panels: tab.panels.map((p) => p.label), select: tab.panels.find((p) => p.label === 'Select')?.items.map((i) => i.label), draw: tab.panels.find((p) => p.label === 'Draw')?.items.flatMap((i) => i.stack ?? [i]).map((i) => i.label) };
 });
 check(
-  wtTab?.group === 'Modify' && wtTab.label === 'Place Wall' && wtTab.panels[0] === 'Select' && wtTab.panels.includes('Modify') && wtTab.panels.at(-1) === 'Draw' && (await anna.locator('#ribbon [data-rb-body="tool"]:not([hidden])').count()) === 1,
-  `taken up, the wall tool shows its tab, Modify | Place Wall: the Modify tab's panels, then Draw (${JSON.stringify(wtTab)})`,
+  wtTab?.group === 'Modify' && wtTab.label === 'Place Wall' && wtTab.panels[0] === 'Select' && wtTab.panels.includes('Modify') && wtTab.panels.at(-2) === 'Draw' && (await anna.locator('#ribbon [data-rb-body="tool"]:not([hidden])').count()) === 1,
+  `taken up, the wall tool shows its tab, Modify | Place Wall: the Modify tab's panels, then Draw and Placement (${JSON.stringify(wtTab)})`,
 );
 check(wtTab.select?.join() === 'Modify', `its Select panel holds only Modify, which puts the tool down (${wtTab.select})`);
 check(

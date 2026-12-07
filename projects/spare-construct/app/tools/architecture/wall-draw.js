@@ -15,11 +15,12 @@
 // is picked, so that the two meet where their offset lines cross, or round the corner with an arc
 // of that radius; the wall kept back is drawn dashed, and is sent when the chain ends. Height
 // draws up from the plan's level; Depth draws down from it, its top on the plan's level. Joins
-// disallowed draws the wall with joins disallowed at both its ends (`allow` no).
+// disallowed draws the wall with joins disallowed at both its ends (`allow` no). The Placement
+// panel's Place by room and Place by segment place walls along what is there (wall-place.js); with
+// one of them up the location line, Chain, Offset and Radius do not apply and are greyed out.
 //
-// Left for later, each with its job in the pull request that brought this: the gallery's fillet
-// arc, ellipse, partial ellipse, pick lines and pick faces; the Placement and Join panels; the
-// Level box of a 3D view.
+// Left for later, each with its job in the pull request that brought it: the gallery's fillet
+// arc, ellipse, partial ellipse, pick lines and pick faces; the Join panel; the Level box of a 3D view.
 
 import { register } from '../../core/registry.js';
 import { C, levelOf, say } from '../../core/state.js';
@@ -31,6 +32,7 @@ import { drawOptionsBar } from '../../core/options-bar.js';
 import { modelLevels } from '../project/levels.js';
 import { WRAP_ENDS, WRAP_INSERTS, chosenWallType, makeDefaultWalls, materialName, wallTop, wallTypes, wallTypesNow, wrapSelect } from './wall.js';
 import * as shapes from './wall-shapes.js';
+import { PLACEMENTS, PLACING, placed } from './wall-place.js';
 import { lengthOf } from '../modify/common.js';
 
 // The Draw panel: each way of drawing, its name, and the ribbon's icon for it.
@@ -70,15 +72,15 @@ const radiusMm = () => (tool().radiusOn ? mmOf(tool().radius) : null);
 // --- The tab and the options bar ---
 
 function wallTab() {
-  const items = WAYS.map(([way, label, icon]) => ({
-    label,
-    icon,
-    act: 'stackwallway',
-    a: way,
-    pressed: tool().shape === way,
-    tip: `Draw walls: ${label.toLowerCase()}.`,
-  }));
-  return { panels: [{ label: 'Draw', items: [{ stack: items.slice(0, 4) }, { stack: items.slice(4) }] }] };
+  const button = ([way, label, icon], tip) => ({ label, icon, act: 'stackwallway', a: way, pressed: tool().shape === way, tip });
+  const items = WAYS.map((way) => button(way, `Draw walls: ${way[1].toLowerCase()}.`));
+  const placements = PLACEMENTS.map((way) => button(way, way[0] === 'room' ? 'Place walls along the inside of a room's boundary.' : 'Place a wall against the face of a wall.'));
+  return {
+    panels: [
+      { label: 'Draw', items: [{ stack: items.slice(0, 4) }, { stack: items.slice(4) }] },
+      { label: 'Placement', items: [{ stack: placements }] },
+    ],
+  };
 }
 
 /** The tops the wall may have: every other level, and Unconnected (''). */
@@ -101,6 +103,8 @@ function wallOptions() {
   const t = tool();
   const busy = drawing() ? ' disabled' : '';
   const off = canEdit() ? '' : ' disabled';
+  // Placed along what is there, a wall has its exterior finish face on it and is not chained.
+  const along = PLACING.has(t.shape) ? ' disabled' : '';
   const select = (key, chg, label, options, extra = '') => `<label>${label}<select class="inp" data-key="${key}" data-chg="${chg}" aria-label="${label}"${extra}>${options}</select></label>`;
   const option = (value, label, chosen) => `<option value="${esc(value)}"${chosen ? ' selected' : ''}>${esc(label)}</option>`;
   let html = select('wall-direction', 'stackwalldirection', 'Height or depth', option('height', 'Height', t.direction !== 'depth') + option('depth', 'Depth', t.direction === 'depth'), busy || off);
@@ -110,11 +114,11 @@ function wallOptions() {
   const height = top === '' ? '' : ' disabled';
   html += `<input class="inp" data-key="wall-height" data-chg="stackwallheight" value="${esc(t.height)}" aria-label="${t.direction === 'depth' ? 'Unconnected depth' : 'Unconnected height'}"${busy || height || off}>`;
   const lines = (view?.location_lines ?? []).map((line) => option(line.key, line.label, line.key === t.line)).join('');
-  html += select('wall-line', 'stackwallline', 'Location line', lines, busy || off);
-  html += `<label><input type="checkbox" data-key="wall-chain" data-chg="stackwallchain"${t.chain ? ' checked' : ''}${off}>Chain</label>`;
-  html += `<label>Offset<input class="inp" data-key="wall-offset" data-chg="stackwalloffset" value="${esc(t.offset)}" aria-label="Offset"${off}></label>`;
-  html += `<label><input type="checkbox" data-key="wall-radius-on" data-chg="stackwallradiuson"${t.radiusOn ? ' checked' : ''}${off} aria-label="Radius">Radius</label>`;
-  html += `<input class="inp" data-key="wall-radius" data-chg="stackwallradius" value="${esc(t.radius)}" aria-label="Radius of each corner"${t.radiusOn ? '' : ' disabled'}${off}>`;
+  html += select('wall-line', 'stackwallline', 'Location line', lines, busy || along || off);
+  html += `<label><input type="checkbox" data-key="wall-chain" data-chg="stackwallchain"${t.chain ? ' checked' : ''}${along || off}>Chain</label>`;
+  html += `<label>Offset<input class="inp" data-key="wall-offset" data-chg="stackwalloffset" value="${esc(t.offset)}" aria-label="Offset"${along || off}></label>`;
+  html += `<label><input type="checkbox" data-key="wall-radius-on" data-chg="stackwallradiuson"${t.radiusOn ? ' checked' : ''}${along || off} aria-label="Radius">Radius</label>`;
+  html += `<input class="inp" data-key="wall-radius" data-chg="stackwallradius" value="${esc(t.radius)}" aria-label="Radius of each corner"${t.radiusOn && !along ? '' : ' disabled'}${off}>`;
   html += select('wall-join', 'stackwalljoin', 'Join status', option('allow', 'Allow', t.allow) + option('disallow', 'Disallow', !t.allow), off);
   if (t.shape === 'inscribed' || t.shape === 'circumscribed') {
     html += `<label>Sides<input class="inp" type="number" min="3" step="1" data-key="wall-sides" data-chg="stackwallsides" value="${esc(t.sides)}" aria-label="Sides"${off}></label>`;
@@ -133,6 +137,8 @@ function changed() {
 ACT.stackwallway = (button) => {
   tool().shape = button.dataset.a;
   tool().points = [];
+  tool().hover = null;
+  if (PLACING.has(tool().shape) && (tool().last || tool().held)) endChain();
   if (!chainedNow()) S.pend = null;
   else S.pend = tool().last.end;
   changed();
@@ -271,7 +277,8 @@ function drawArgs(view, wall) {
   // Only what differs from a wall's defaults is sent, so a wall drawn as before is stored as before.
   if (mmOf(t.baseOffset) !== 0 && !(t.direction === 'depth' && top === '')) args.offset = t.baseOffset;
   if (mmOf(t.topOffset) !== 0 && top !== '') args.top_offset = t.topOffset;
-  if (t.line && t.line !== 'wall-centre') args.line = t.line;
+  const line = wall.line ?? t.line;
+  if (line && line !== 'wall-centre') args.line = line;
   if (!t.allow) args.allow = false;
   return args;
 }
@@ -383,6 +390,15 @@ async function placeWall(at, anyAngle = false) {
     if (t.last || t.held) endChain();
   }
   const way = t.shape;
+  if (PLACING.has(way)) {
+    // Placed along a room or a wall's face where the click is, not snapped to the grid.
+    const { walls, words } = placed(way, [at.x, at.y]);
+    if (walls) send(walls);
+    else say(words);
+    S.pend = null;
+    changed();
+    return;
+  }
   if (way === 'tangent' && !t.last) {
     say('A tangent end arc starts where the last wall of a chain ended: draw a wall first, with Chain ticked.');
     return;
@@ -452,6 +468,8 @@ function heldSketch() {
 function wallHint() {
   if (S.tool !== 'wall') return undefined;
   const t = tool();
+  const placement = PLACEMENTS.find(([way]) => way === t.shape);
+  if (placement) return `<b>Wall, ${esc(placement[1].toLowerCase())}:</b> click ${t.shape === 'room' ? 'inside a room' : 'near the face of a wall'}.`;
   const label = WAYS.find(([way]) => way === t.shape)?.[1] ?? 'Line';
   const clicks = clicksOf(t.shape, chainedNow());
   if (t.shape === 'tangent' && !t.last) return '<b>Wall, tangent end arc:</b> draw a wall first, with Chain ticked: the arc starts where it ends.';

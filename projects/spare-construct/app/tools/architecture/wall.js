@@ -20,7 +20,8 @@ C.wallTypes = null; // { key, view } of the open model
 // Unconnected, undefined for the level above) and height; the way of drawing (`shape`) and the
 // points picked so far; and the options bar's Height or Depth, location line, Chain, Offset, Radius,
 // join status and Sides, with the base and top offsets of the properties palette. A chain's last end
-// and the wall it keeps back are `last` and `held`.
+// and the wall it keeps back are `last` and `held`; where the pointer is while the Placement panel's
+// ways are up (wall-place.js) is `hover`.
 C.wallTool = {
   type: null,
   top: undefined,
@@ -39,6 +40,7 @@ C.wallTool = {
   topOffset: '0 mm',
   last: null,
   held: null,
+  hover: null,
 };
 C.madeDefaults = null; // the model the default wall types were sent for
 
