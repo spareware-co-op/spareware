@@ -711,7 +711,8 @@ try {
   try {
     await anna.evaluate((p) => window.spare.edit('element.move', { element: 'LA-W', placement: { ...p, y: p.y + 100 } }), laPlaced);
     await until(async () => laRecord.asked(), (n) => n >= 1, "Anna's move is turned back, and her page asks for the wall's last record");
-    // What Ben's page asks the server for, in order, from his move on.
+    // What Ben's page asks the server for, in order, from his move on, and the pieces his move's
+    // entry changes (the wall, and any wall whose joint the server rewrote), as the log sends it.
     await ben.evaluate(() => {
       const asks = (window.laAsks = []);
       const was = window.fetch;
@@ -719,6 +720,20 @@ try {
       window.fetch = (...args) => {
         asks.push(String(args[0]?.url ?? args[0]));
         return was(...args);
+      };
+      window.laMoved = null;
+      const sendWas = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        WebSocket.prototype.send = sendWas;
+        this.addEventListener('message', (m) => {
+          try {
+            const got = JSON.parse(m.data);
+            if (got.t === 'entry' && got.entry?.cmd === 'element.move' && got.entry.args?.element === 'LA-W') window.laMoved = got.entry.changes.map((c) => c.piece);
+          } catch {
+            // not a message of the log
+          }
+        });
+        return sendWas.call(this, data);
       };
     });
     await ben.evaluate((p) => window.spare.edit('element.move', { element: 'LA-W', placement: { ...p, y: p.y + 500 } }), laPlaced);
@@ -733,11 +748,12 @@ try {
     // runner: core/shapes.js, fillAgain's `first`).
     const laBenAsked = await ben.evaluate(() => {
       window.fetch = window.laFetchWas;
-      return window.laAsks.map((url) => url.match(/\/filled\/([^/?]+)/)?.[1]).filter(Boolean);
+      return { filled: window.laAsks.map((url) => url.match(/\/filled\/([^/?]+)/)?.[1]).filter(Boolean), moved: window.laMoved };
     });
+    const laOthers = laBenAsked.filled.filter((id) => !(laBenAsked.moved ?? []).includes(id));
     check(
-      laBenAsked.length >= 1 && laBenAsked.every((id) => id === 'LA-W'),
-      `Ben's page asks for no other element's filling before the moved wall's (${JSON.stringify(laBenAsked.slice(0, 5))}, ${laBenAsked.length} in all)`,
+      Array.isArray(laBenAsked.moved) && laBenAsked.filled.includes('LA-W') && laOthers.length === 0,
+      `Ben's page asks for the filling of no element his move did not change before the moved wall's (moved ${JSON.stringify(laBenAsked.moved)}; others ${JSON.stringify(laOthers.slice(0, 5))}, ${laOthers.length} in all)`,
     );
     laBenFill.letThrough(2);
     // Ben's page holds the record his move made: a record of the wall that is not the one it was drawn as.
