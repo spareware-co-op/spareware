@@ -207,9 +207,10 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
     muSection,
   );
   const outline = muProfiles.profiles.find((p) => p.id === 'MU-box').outline;
+  const muWantPath = outline.map((ring) => `M${ring.map(([u, v]) => `${u} ${-v}`).join('L')}Z`).join('');
   check(
-    shown.box === '80 mm by 80 mm' && shown.path === outline.map((ring) => `M${ring.map(([u, v]) => `${u} ${-v}`).join('L')}Z`).join(''),
-    `${name}'s dialog shows the place made from the box, with its box and a drawing of its outline`,
+    shown.box === '80 mm by 80 mm' && shown.path === muWantPath,
+    `${name}'s dialog shows the place made from the box, with its box and a drawing of its outline (box ${JSON.stringify(shown.box)}, want "80 mm by 80 mm"; path ${JSON.stringify(shown.path)}, want ${JSON.stringify(muWantPath)})`,
   );
 }
 
