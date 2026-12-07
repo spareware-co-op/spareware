@@ -20,6 +20,46 @@ await anna.waitForFunction(
   (level) => window.spare.level === level && [...document.querySelectorAll('#pv-canvas g.element[data-id]')].every((g) => window.spare.elements.has(g.dataset.id)),
   tsLevel,
 );
+// The places Anna clicks, each on its wall, chosen before the walls are drawn where nothing of the
+// plan is drawn (the grids and marks of other sections are in every plan): each as wanted, else
+// the nearest free place along its wall, a quarter metre at a time, within the wall. What each
+// cut leaves is worked out from the place chosen.
+const tsWant = {
+  c1: [[2000, 1000], 0, [1200, 3800]],
+  c2: [[5000, 3000], 1, [2200, 3800]],
+  m1: [[7000, 3000], 0, [6700, 7800]],
+  m2: [[7000, 4000], 0, [6700, 7800]],
+  b: [[9500, 2500], 1, [1700, 4800]],
+  s: [[7000, 2000], 0, [6700, 7800]],
+  p: [[4000, 6000], 0, [1500, 6500]],
+  i1: [[9000, 6000], 0, [8500, 9500]],
+  i2: [[11000, 6000], 0, [10500, 11500]],
+  g: [[4000, 8000], 0, [1500, 6500]],
+};
+const tsAt = await anna.evaluate((want) => {
+  const svg = document.querySelector('#pv-canvas svg');
+  const free = ([x, y]) => {
+    const point = svg.createSVGPoint();
+    point.x = x;
+    point.y = y;
+    const at = point.matrixTransform(svg.getScreenCTM());
+    const hit = document.elementFromPoint(at.x, at.y);
+    return Boolean(hit) && svg.contains(hit) && !hit.closest('g.element, g.datum, g.dim, g.spot-mark, [data-datum], text');
+  };
+  const chosen = {};
+  for (const [name, [at, axis, [low, high]]] of Object.entries(want)) {
+    for (const step of [0, 250, -250, 500, -500, 750, -750, 1000, -1000]) {
+      const place = [...at];
+      place[axis] += step;
+      if (place[axis] >= low && place[axis] <= high && free(place)) {
+        chosen[name] = place;
+        break;
+      }
+    }
+  }
+  return chosen;
+}, tsWant);
+check(Object.keys(tsWant).every((name) => tsAt[name]), `every place Anna clicks is free of anything drawn, on its wall (${JSON.stringify(tsAt)})`);
 // The walls, each drawn on its centreline, of the seed's Concrete 200 type, 3000 mm high.
 const tsWalls = {
   'W-tsc1': [[1000, 1000], [4000, 1000]],
@@ -116,15 +156,15 @@ await anna.waitForFunction(() => S.tool === 'select');
 // 2. To Corner: two walls that do not meet run to their corner, and the tool stays on.
 await tsTool('trim');
 await tsUnbacked('Trim/Extend to Corner');
-await tsHeld(2000, 1000);
-await clickModel(anna, 5000, 3000);
+await tsHeld(...tsAt.c1);
+await clickModel(anna, ...tsAt.c2);
 await tsBecomes('W-tsc1', [[1000, 1000], [5000, 1000]], 'To Corner runs the first wall on to the corner, 5000, 1000');
 await tsBecomes('W-tsc2', [[5000, 1000], [5000, 4000]], 'and the second back to it, its part clicked kept');
 check(await anna.evaluate(() => S.tool === 'trim' && !S.pend), 'the tool stays on, for the next pair');
 await shot(anna, 'anna-trim-corner');
 // Two parallel walls never meet: refused in the server's words, nothing changed.
-await tsHeld(7000, 3000);
-await clickModel(anna, 7000, 4000);
+await tsHeld(...tsAt.m1);
+await clickModel(anna, ...tsAt.m2);
 const tsRefused = await anna
   .waitForFunction(() => Boolean(document.querySelector('#pv-side [data-problem="modify"]')?.textContent), null, { timeout: 30000 })
   .then(() => true, () => false);
@@ -140,8 +180,8 @@ await anna.waitForFunction(() => S.tool === 'select');
 // 3. Single: a wall runs to the boundary wall's line.
 await tsTool('trimone');
 await tsUnbacked('Trim/Extend Single Element');
-await tsHeld(9500, 2500);
-await clickModel(anna, 7000, 2000);
+await tsHeld(...tsAt.b);
+await clickModel(anna, ...tsAt.s);
 await tsBecomes('W-tss', [[6500, 2000], [9500, 2000]], 'Single runs the wall on to the boundary wall\'s line, 9500');
 check(await anna.evaluate(() => S.tool === 'trimone' && !S.pend), 'the boundary is let go of, and the tool stays on for the next');
 await anna.keyboard.press('Escape');
@@ -149,10 +189,10 @@ await anna.waitForFunction(() => S.tool === 'select');
 
 // 4. Multiple: two walls run to one boundary, which stays.
 await tsTool('trimmany');
-await tsHeld(9500, 2500);
-await clickModel(anna, 7000, 3000);
+await tsHeld(...tsAt.b);
+await clickModel(anna, ...tsAt.m1);
 await tsBecomes('W-tsm1', [[6500, 3000], [9500, 3000]], 'Multiple runs the first wall to the boundary');
-await clickModel(anna, 7000, 4000);
+await clickModel(anna, ...tsAt.m2);
 await tsBecomes('W-tsm2', [[6500, 4000], [9500, 4000]], 'and the second to the same boundary, which stays picked');
 check(await anna.evaluate(() => S.tool === 'trimmany' && Boolean(S.pend)), 'the boundary stays picked until Esc');
 await anna.keyboard.press('Escape');
@@ -171,10 +211,10 @@ const tsSplitTab = await anna.evaluate(() => {
 });
 check(tsSplitTab.label === 'Split' && tsSplitTab.last === 'Adjustments' && tsSplitTab.items.join() === 'Delete Inner Segment', `Split's tab, Modify | Split, ends with Adjustments: Delete Inner Segment (${JSON.stringify(tsSplitTab)})`);
 await tsUnbacked('Split Element');
-await clickModel(anna, 4000, 6000);
-await tsBecomes('W-tsp', [[1000, 6000], [4000, 6000]], 'Split cuts the wall where it is clicked, keeping its start side');
+await clickModel(anna, ...tsAt.p);
+await tsBecomes('W-tsp', [[1000, 6000], tsAt.p], `Split cuts the wall where it is clicked, ${tsAt.p[0]}, keeping its start side`);
 const [tsPiece] = await until(tsNewWalls, (ids) => ids.length === 1, 'the new piece of the split wall is made');
-check(tsSame(await tsEnds(tsPiece), [[4000, 6000], [7000, 6000]]), 'the new piece runs from the cut to the old end');
+check(tsSame(await tsEnds(tsPiece), [tsAt.p, [7000, 6000]]), 'the new piece runs from the cut to the old end');
 check(await anna.evaluate(() => S.tool === 'split'), 'and the tool stays on');
 await anna.click('#qat [aria-label="Undo"]');
 await tsBecomes('W-tsp', [[1000, 6000], [7000, 6000]], "the page's Undo makes it one wall again");
@@ -184,11 +224,11 @@ pass('and the new piece is gone');
 // 6. Delete Inner Segment: two clicks on one wall cut away the part between them.
 await anna.click('#ribbon [data-rb-body="tool"] [data-act="stacksplitinner"]');
 await anna.waitForSelector('#ribbon [data-rb-body="tool"] [data-act="stacksplitinner"][aria-pressed="true"]');
-await tsHeld(9000, 6000);
-await clickModel(anna, 11000, 6000);
-await tsBecomes('W-tsi', [[8000, 6000], [9000, 6000]], 'Delete Inner Segment cuts away the part between the two clicks: the wall keeps 8000 to 9000');
+await tsHeld(...tsAt.i1);
+await clickModel(anna, ...tsAt.i2);
+await tsBecomes('W-tsi', [[8000, 6000], tsAt.i1], `Delete Inner Segment cuts away the part between the two clicks: the wall keeps 8000 to ${tsAt.i1[0]}`);
 const tsInner = await until(tsNewWalls, (ids) => ids.length === 1, 'the outer piece past the second click is made');
-check(tsSame(await tsEnds(tsInner[0]), [[11000, 6000], [12000, 6000]]), 'and a new piece keeps 11000 to 12000');
+check(tsSame(await tsEnds(tsInner[0]), [tsAt.i2, [12000, 6000]]), `and a new piece keeps ${tsAt.i2[0]} to 12000`);
 await anna.click('#ribbon [data-rb-body="tool"] [data-act="stacksplitinner"]');
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => S.tool === 'select');
@@ -198,14 +238,14 @@ await tsTool('splitgap');
 check((await anna.locator('#optbar [data-key="modify-splitGap"]').inputValue()) === '25 mm', 'Split with Gap shows its Joint Gap on the options bar, 25 mm at first');
 await tsUnbacked('Split with Gap');
 const tsBeforeGap = await anna.evaluate(() => [...window.spare.elements.keys()]);
-await clickModel(anna, 4000, 8000);
-await tsBecomes('W-tsg', [[1000, 8000], [3987.5, 8000]], 'Split with Gap cuts the wall with a 25 mm gap centred on the click: the wall ends at 3987.5');
+await clickModel(anna, ...tsAt.g);
+await tsBecomes('W-tsg', [[1000, 8000], [tsAt.g[0] - 12.5, 8000]], `Split with Gap cuts the wall with a 25 mm gap centred on the click: the wall ends at ${tsAt.g[0] - 12.5}`);
 const [tsGapPiece] = await until(
   () => anna.evaluate((before) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'wall' && !before.includes(p.el.id)).map((p) => p.el.id), tsBeforeGap),
   (ids) => ids.length === 1,
   'the piece past the gap is made',
 );
-check(tsSame(await tsEnds(tsGapPiece), [[4012.5, 8000], [7000, 8000]]), 'and the new piece starts at 4012.5');
+check(tsSame(await tsEnds(tsGapPiece), [[tsAt.g[0] + 12.5, 8000], [7000, 8000]]), `and the new piece starts at ${tsAt.g[0] + 12.5}`);
 const tsGapJoins = await anna.evaluate(([a, b]) => [window.spare.elements.get(a).el.recipe.args.joining?.disallow, window.spare.elements.get(b).el.recipe.args.joining?.disallow], ['W-tsg', tsGapPiece]);
 check(JSON.stringify(tsGapJoins) === '[["end"],["start"]]', `joins are disallowed at the gap's two ends (${JSON.stringify(tsGapJoins)})`);
 await shot(anna, 'anna-split-gap');
