@@ -112,6 +112,8 @@ fn a_bearing_that_does_not_read_says_why() {
         why("N 45.5 30 E"),
         "only the last part of an angle has decimals"
     );
+    // Six digits read (and are too large an azimuth); seven do not.
+    assert_eq!(why("123456"), "an azimuth is below 360°");
     assert_eq!(why("1234567"), "the angle is too large or too fine");
     assert_eq!(why("1.0000001"), "the angle is too large or too fine");
     assert_eq!(
