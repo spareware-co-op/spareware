@@ -403,6 +403,10 @@ Built so far: `crates/construct-doorgen` (steps 1 to 4 for the single swing, fix
 
 Built so far (piece A90, note CON-A7-F5-content-library): a starter library of our own designs (`library`: a desk, chair, bed, sofa, base and wall cabinet, WC pan, basin, shower tray, ceiling light, tree and a generic box, three types each), placed through the family commands. A family that is hosted on nothing stands on a level at a point with a turn and an offset; one hosted on a face hangs against a wall's face and cuts nothing. The page's Component tool places them. Interim: only quarter turns are built (any angle waits for the any-angle rule).
 
+**Voids**
+
+Built so far (piece A141, note CON-A7-F3-P2-voids): a recipe lists its voids, each a closed outline swept between two heights as an extrusion is and never drawn. They are what a family cuts from the floor, ceiling or face it is hosted on (a wall's opening stays its own member) and from every element it is told to cut; a void deeper than what it cuts goes through it, so a hole and a recess are one thing. `construct-families` solves them at a type's values without an engine and hands a builder upright prisms, which keep their faces flat at any angle, each corner rounded once. Decided: every family is built with its z up (a `ceiling` host hangs it from an underside; none is tipped over). Interim: a void on an upright plane has square edges. The cuts, the commands and the page are not built yet.
+
 **Low level**
 
 - Format: text-based (JSON or a small typed language), so diffs, reviews and AI edits work in git.

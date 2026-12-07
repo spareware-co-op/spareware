@@ -1354,6 +1354,180 @@ async fn the_document_lists_its_families_then_the_librarys() {
     assert!(all[2..].iter().all(|f| f.source.is_empty()));
 }
 
+/// A family that stands on a floor or hangs from a ceiling (job 14.17, piece A141) is loaded and
+/// listed with what it is hosted on, and placing one is refused in words, naming the host, until
+/// the piece that cuts its voids places it; nothing is written by the refusal.
+#[tokio::test]
+async fn a_family_on_a_floor_or_a_ceiling_is_listed_and_not_placed_yet() {
+    for (host, word, id, name) in [
+        (
+            construct_families::Hosting::Floor,
+            "floor",
+            "office.waste",
+            "Office waste",
+        ),
+        (
+            construct_families::Hosting::Ceiling,
+            "ceiling",
+            "office.downlight",
+            "Office downlight",
+        ),
+    ] {
+        let stack = Stack::new(Arc::new(Cutter)).await;
+        let text = window_text(|recipe| {
+            recipe.id = i(id);
+            name.clone_into(&mut recipe.name);
+            recipe.hosting = host;
+        });
+        stack
+            .edit("family.load", json!({ "recipe": text }))
+            .await
+            .unwrap();
+        let mut snapshot = stack.store.snapshot().await.unwrap();
+        let all =
+            construct_api::cloud::loading::read_families(&mut snapshot, &i("p"), &i(DOCUMENT))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(all[0].id, id);
+        assert!(all[0].in_document);
+        assert_eq!(all[0].hosting, word);
+        let refused = stack
+            .edit(
+                "family.place",
+                json!({ "element": "F-1", "family": id, "type": "w1200x1200" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            format!("{name} is hosted on a {word}, which is not placed yet.")
+        );
+        assert!(stack.record("F-1").await.is_none());
+    }
+}
+
+/// The example floor waste's recipe (construct-families' `recipes`).
+const WASTE: &str = include_str!("../../construct-families/recipes/floor-waste.json");
+
+/// The floor waste as `name` (`id`), hosted by `hosting`, without its voids unless `voids`.
+fn waste_as(id: &str, name: &str, hosting: construct_families::Hosting, voids: bool) -> String {
+    let mut recipe = construct_families::Recipe::from_json(WASTE).unwrap();
+    recipe.id = i(id);
+    name.clone_into(&mut recipe.name);
+    recipe.hosting = hosting;
+    if !voids {
+        recipe.voids.clear();
+    }
+    recipe.to_json()
+}
+
+/// A family with voids its host does not cut yet (until the pieces of job 14.17 that cut them
+/// land) is loaded and listed, but is not placed, and no copy is moved to it: the floor waste as
+/// a niche in a wall's face, as a void family hosted on nothing, and the fixed window with its
+/// opening as a void too, each refused at `family.place` in words naming the job; a placed niche
+/// without voids is neither reloaded to the version with them nor swapped to it, naming the copy.
+/// Nothing is written by a refusal.
+#[tokio::test]
+async fn a_family_whose_voids_its_host_does_not_cut_yet_is_not_placed() {
+    use construct_families::Hosting;
+    let stack = Stack::new(Arc::new(Cutter)).await;
+    a_layered_wall(&stack, "W-1").await;
+    let niche = waste_as("office.niche", "Office niche", Hosting::Face, true);
+    let void = waste_as("office.void", "Office void", Hosting::Unhosted, true);
+    let window = window_text(|recipe| {
+        recipe.id = i("office.window");
+        "Office window".clone_into(&mut recipe.name);
+        let Hosting::Wall { opening } = &recipe.hosting else {
+            panic!("the window is hosted in a wall");
+        };
+        recipe.voids.push(construct_families::Void {
+            key: construct_families::Key::parse("cut").unwrap(),
+            sketch: opening.sketch.clone(),
+            profile: opening.profile.clone(),
+            start: "0 mm".to_owned(),
+            end: "50 mm".to_owned(),
+        });
+    });
+    for text in [&niche, &void, &window] {
+        stack
+            .edit("family.load", json!({ "recipe": text }))
+            .await
+            .unwrap();
+    }
+    for (args, want) in [
+        (
+            place("N-1", "office.niche", "w100", "W-1", "exterior", "1 m"),
+            "Office niche has voids, which the face it hangs on does not cut yet (job 14.17): \
+             placed, they would cut nothing.",
+        ),
+        (
+            stand("N-1", "office.void", "w100", "2 m", "3 m"),
+            "Office void has voids and is hosted on nothing: it is a void family, which cuts only \
+             what it is told to, and telling it is not built yet (job 14.17), so it is not placed.",
+        ),
+        (
+            place(
+                "N-1",
+                "office.window",
+                "w1200x1200",
+                "W-1",
+                "exterior",
+                "2 m",
+            ),
+            "Office window has voids, which its wall does not cut yet (job 14.17): a wall cuts a \
+             family's opening only, so placed, its voids would cut nothing.",
+        ),
+    ] {
+        assert_eq!(stack.edit("family.place", args).await.unwrap_err(), want);
+        assert!(stack.record("N-1").await.is_none());
+    }
+
+    // A niche with no voids hangs on the face; it does not take the version with them, nor is it
+    // swapped to the niche that has them.
+    let plain = waste_as("office.plain", "Office plain", Hosting::Face, false);
+    stack
+        .edit("family.load", json!({ "recipe": plain }))
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "family.place",
+            place("P-1", "office.plain", "w100", "W-1", "exterior", "1 m"),
+        )
+        .await
+        .unwrap();
+    let (before, _) = stack.record("P-1").await.unwrap();
+    let (family, _) = stack.record("office.plain").await.unwrap();
+    let with_voids = waste_as("office.plain", "Office plain", Hosting::Face, true);
+    let reload = stack
+        .edit(
+            "family.reload",
+            json!({ "family": "office.plain", "recipe": with_voids }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        reload,
+        "P-1 cannot take the new version: Office plain has voids, which the face it hangs on does \
+         not cut yet (job 14.17): placed, they would cut nothing."
+    );
+    let swap = stack
+        .edit(
+            "family.swap",
+            json!({ "element": "P-1", "to_family": "office.niche", "to_type": "w100" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        swap,
+        "P-1 cannot be swapped to Office niche: Office niche has voids, which the face it hangs \
+         on does not cut yet (job 14.17): placed, they would cut nothing."
+    );
+    assert_eq!(stack.record("P-1").await.unwrap().0, before);
+    assert_eq!(stack.record("office.plain").await.unwrap().0, family);
+}
+
 // Families that stand on a level, and casework and fixtures hung on a wall's face (job 14.9,
 // piece A90): the library's furniture, lighting, casework and plumbing, placed as the page places
 // them.

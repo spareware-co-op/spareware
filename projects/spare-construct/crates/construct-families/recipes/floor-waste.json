@@ -1,0 +1,300 @@
+{
+  "format": 1,
+  "id": "01KAXF3M1Y0F100RWASTE00004",
+  "name": "Floor waste",
+  "category": 1900,
+  "parameters": [
+    {
+      "key": "size",
+      "definition": {
+        "id": "01KAXF3M1Y0F100RWASTE00004.size",
+        "name": "Grate size",
+        "kind": "length",
+        "holder": "type",
+        "choices": []
+      },
+      "default": "length:q0:640000"
+    },
+    {
+      "key": "grate_thickness",
+      "definition": {
+        "id": "01KAXF3M1Y0F100RWASTE00004.grate_thickness",
+        "name": "Grate thickness",
+        "kind": "length",
+        "holder": "type",
+        "choices": []
+      },
+      "default": "length:q0:32000"
+    },
+    {
+      "key": "cut_depth",
+      "definition": {
+        "id": "01KAXF3M1Y0F100RWASTE00004.cut_depth",
+        "name": "Depth cut into the floor",
+        "kind": "length",
+        "holder": "instance",
+        "choices": []
+      },
+      "default": "length:q0:3200000"
+    },
+    {
+      "key": "grate_material",
+      "definition": {
+        "id": "01KAXF3M1Y0F100RWASTE00004.grate_material",
+        "name": "Grate material",
+        "kind": "material",
+        "holder": "type",
+        "choices": []
+      },
+      "default": "material:steel-stainless-aisi-301"
+    },
+    {
+      "key": "half",
+      "definition": {
+        "id": "01KAXF3M1Y0F100RWASTE00004.half",
+        "name": "Half the grate size",
+        "kind": "length",
+        "holder": "type",
+        "choices": []
+      },
+      "formula": "size / 2"
+    }
+  ],
+  "planes": [
+    {
+      "key": "floor",
+      "base": "xy",
+      "offset": "0 mm"
+    }
+  ],
+  "sketches": [
+    {
+      "key": "plan",
+      "plane": "floor",
+      "points": [
+        {
+          "key": "o",
+          "x": "length:q0:0",
+          "y": "length:q0:0"
+        },
+        {
+          "key": "e",
+          "x": "length:q0:6400000",
+          "y": "length:q0:0"
+        },
+        {
+          "key": "t",
+          "x": "length:q0:0",
+          "y": "length:q0:6400000"
+        },
+        {
+          "key": "g1",
+          "x": "length:q0:-320000",
+          "y": "length:q0:-320000"
+        },
+        {
+          "key": "g2",
+          "x": "length:q0:320000",
+          "y": "length:q0:-320000"
+        },
+        {
+          "key": "g3",
+          "x": "length:q0:320000",
+          "y": "length:q0:320000"
+        },
+        {
+          "key": "g4",
+          "x": "length:q0:-320000",
+          "y": "length:q0:320000"
+        }
+      ],
+      "lines": [
+        {
+          "key": "base",
+          "start": "o",
+          "end": "e"
+        },
+        {
+          "key": "axis",
+          "start": "o",
+          "end": "t"
+        },
+        {
+          "key": "g_s",
+          "start": "g1",
+          "end": "g2"
+        },
+        {
+          "key": "g_e",
+          "start": "g2",
+          "end": "g3"
+        },
+        {
+          "key": "g_n",
+          "start": "g3",
+          "end": "g4"
+        },
+        {
+          "key": "g_w",
+          "start": "g4",
+          "end": "g1"
+        }
+      ],
+      "arcs": [],
+      "circles": [],
+      "constraints": [
+        {
+          "kind": "fixed",
+          "point": "o"
+        },
+        {
+          "kind": "fixed",
+          "point": "e"
+        },
+        {
+          "kind": "fixed",
+          "point": "t"
+        },
+        {
+          "kind": "point_line_distance",
+          "point": "g1",
+          "line": "axis",
+          "length": "half",
+          "side": "left"
+        },
+        {
+          "kind": "point_line_distance",
+          "point": "g1",
+          "line": "base",
+          "length": "half",
+          "side": "right"
+        },
+        {
+          "kind": "point_line_distance",
+          "point": "g2",
+          "line": "axis",
+          "length": "half",
+          "side": "right"
+        },
+        {
+          "kind": "point_line_distance",
+          "point": "g2",
+          "line": "base",
+          "length": "half",
+          "side": "right"
+        },
+        {
+          "kind": "point_line_distance",
+          "point": "g3",
+          "line": "axis",
+          "length": "half",
+          "side": "right"
+        },
+        {
+          "kind": "point_line_distance",
+          "point": "g3",
+          "line": "base",
+          "length": "half",
+          "side": "left"
+        },
+        {
+          "kind": "point_line_distance",
+          "point": "g4",
+          "line": "axis",
+          "length": "half",
+          "side": "left"
+        },
+        {
+          "kind": "point_line_distance",
+          "point": "g4",
+          "line": "base",
+          "length": "half",
+          "side": "left"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "key": "grate",
+      "op": "extrude",
+      "sketch": "plan",
+      "profile": [
+        "g_s",
+        "g_e",
+        "g_n",
+        "g_w"
+      ],
+      "holes": [],
+      "start": "0 mm - grate_thickness",
+      "end": "0 mm",
+      "subcategory": 1900,
+      "material": {
+        "parameter": "grate_material"
+      },
+      "visibility": {
+        "coarse": false,
+        "medium": true,
+        "fine": true
+      }
+    }
+  ],
+  "symbols": [
+    {
+      "key": "plan_outline",
+      "view": "plan",
+      "sketch": "plan",
+      "edges": [
+        "g_s",
+        "g_e",
+        "g_n",
+        "g_w"
+      ],
+      "subcategory": 1900,
+      "visibility": {
+        "coarse": true,
+        "medium": true,
+        "fine": true
+      }
+    }
+  ],
+  "hosting": {
+    "host": "floor"
+  },
+  "voids": [
+    {
+      "key": "cut",
+      "sketch": "plan",
+      "profile": [
+        "g_s",
+        "g_e",
+        "g_n",
+        "g_w"
+      ],
+      "start": "0 mm - cut_depth",
+      "end": "0 mm"
+    }
+  ],
+  "types": [
+    {
+      "key": "w100",
+      "name": "100 x 100",
+      "values": [
+        {
+          "parameter": "size",
+          "value": "length:q0:640000"
+        }
+      ]
+    },
+    {
+      "key": "w150",
+      "name": "150 x 150",
+      "values": [
+        {
+          "parameter": "size",
+          "value": "length:q0:960000"
+        }
+      ]
+    }
+  ]
+}
