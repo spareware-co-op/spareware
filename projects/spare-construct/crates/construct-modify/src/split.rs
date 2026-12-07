@@ -92,37 +92,7 @@ pub fn split(
         return Err(ModifyError::Taken { id: piece.clone() });
     }
     let line = Line::of(s, e);
-    let (to, from, gap) = match *cut {
-        Cut::At(point) => {
-            let at = line.inside(point).ok_or_else(|| refused(AT_AN_END))?;
-            (at, at, false)
-        }
-        Cut::Gap(point, length) => {
-            if length <= 0 {
-                return Err(refused("a gap is a length above zero"));
-            }
-            line.inside(point).ok_or_else(|| refused(AT_AN_END))?;
-            let [before, after] = line.gap(point, length)?;
-            if !line.within(before) || !line.within(after) {
-                return Err(refused("the gap would reach past an end of it"));
-            }
-            (before, after, true)
-        }
-        Cut::Between(one, two) => {
-            let one = line.inside(one).ok_or_else(|| refused(AT_AN_END))?;
-            let two = line.inside(two).ok_or_else(|| refused(AT_AN_END))?;
-            if one == two {
-                return Err(refused(
-                    "the two points fall on one place: pick two places to cut the part between",
-                ));
-            }
-            if line.before(one, two) {
-                (one, two, false)
-            } else {
-                (two, one, false)
-            }
-        }
-    };
+    let (to, from, gap) = cut_at(&line, cut, &refused)?;
 
     let joining =
         Joining::from_json(record.recipe.args.get(JOINING)).map_err(|e| ModifyError::Refused {
@@ -182,6 +152,46 @@ pub fn split(
         changed: changed.into_values().collect(),
         made: vec![made],
         hosts: BTreeSet::from([wall.clone(), piece.clone()]),
+    })
+}
+
+/// Where `cut` leaves the wall of `line`: the kept part's new end, the new piece's start, and
+/// whether there is a gap between them.
+fn cut_at(
+    line: &Line,
+    cut: &Cut,
+    refused: &dyn Fn(&str) -> ModifyError,
+) -> Result<(Steps, Steps, bool), ModifyError> {
+    Ok(match *cut {
+        Cut::At(point) => {
+            let at = line.inside(point).ok_or_else(|| refused(AT_AN_END))?;
+            (at, at, false)
+        }
+        Cut::Gap(point, length) => {
+            if length <= 0 {
+                return Err(refused("a gap is a length above zero"));
+            }
+            line.inside(point).ok_or_else(|| refused(AT_AN_END))?;
+            let [before, after] = line.gap(point, length)?;
+            if !line.within(before) || !line.within(after) {
+                return Err(refused("the gap would reach past an end of it"));
+            }
+            (before, after, true)
+        }
+        Cut::Between(one, two) => {
+            let one = line.inside(one).ok_or_else(|| refused(AT_AN_END))?;
+            let two = line.inside(two).ok_or_else(|| refused(AT_AN_END))?;
+            if one == two {
+                return Err(refused(
+                    "the two points fall on one place: pick two places to cut the part between",
+                ));
+            }
+            if line.before(one, two) {
+                (one, two, false)
+            } else {
+                (two, one, false)
+            }
+        }
     })
 }
 
