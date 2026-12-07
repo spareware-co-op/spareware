@@ -330,3 +330,49 @@ test('the browser is closed before the closing line, and after the last section 
     fs.rmSync(t.dir, { recursive: true, force: true });
   }
 });
+
+// 9. A targeted run (select.mjs's TARGETED_STACK) starts stretches on main's states though a section
+// before them changed, and hands on every complete state it holds, less those from a red stretch on.
+
+test('a targeted carried state is taken though the test before it changed; never after another section or on another engine', () => {
+  const targeted = { ...want, targeted: true };
+  assert.equal(stateRefusal(meta, { ...targeted, testHash: 'h2' }), null);
+  assert.match(stateRefusal(meta, { ...targeted, label: 'S2' }), /saved after "S1"/);
+  assert.match(stateRefusal(meta, { ...targeted, code: 'abc123 kernel' }), /another engine/);
+  assert.match(stateRefusal(meta, { ...targeted, planBase: 'bbbb' }), /did not measure the change/);
+  // Targeted alone, without carried states, is no reason to take one from other code.
+  assert.match(stateRefusal(meta, { ...targeted, carried: false, testHash: 'h2' }), /saved from other code/);
+});
+
+const labels = ['L0', 'L1', 'L2', 'L3', 'L4', 'L5'];
+const named = labels.map((l) => stateName(l));
+
+test('a targeted run that passed hands on every complete state of a section still in the test', () => {
+  const at = folder([...named.map((n, i) => [n, i % 2 ? OLD : NEW]), ['s-removed', OLD]]);
+  fs.rmSync(path.join(at, named[5], 'meta.json'));
+  const { kept, left } = keepStates({ folder: at, names: named, targeted: true });
+  assert.deepEqual(kept, named.slice(0, 5));
+  assert.deepEqual(left.sort(), [named[5], 's-removed'].sort());
+});
+
+test('a targeted run with a red stretch leaves out the states from that stretch on', () => {
+  const at = folder(named.map((n) => [n, OLD]));
+  const { kept } = keepStates({ folder: at, names: named, targeted: true, failedFrom: 'L3' });
+  // The state after L2 (the one the red stretch started on) stays, so a later run starts there.
+  assert.deepEqual(kept, named.slice(0, 3));
+  assert.deepEqual(fs.readdirSync(at).sort(), named.slice(0, 3).sort());
+  // A red stretch at the first section leaves none.
+  const all = folder(named.map((n) => [n, OLD]));
+  assert.deepEqual(keepStates({ folder: all, names: named, targeted: true, failedFrom: 'L0' }).kept, []);
+});
+
+test('the keep command takes --targeted and --failed-from', () => {
+  const at = folder(named.map((n) => [n, OLD]));
+  const lines = [];
+  assert.equal(cli(['--keep', '--states', at, '--started', path.join(at, 'never'), '--targeted', '--failed-from', 'L4'], { names: named, print: (l) => lines.push(l) }), 0);
+  assert.deepEqual(fs.readdirSync(at).sort(), named.slice(0, 4).sort());
+  assert.equal(lines.at(-1), `4 of ${named.length} states kept`);
+  const none = folder(named.map((n) => [n, OLD]));
+  assert.equal(cli(['--keep', '--states', none, '--started', path.join(none, 'never'), '--targeted', '--failed-from', ''], { names: named, print: () => {} }), 0);
+  assert.equal(fs.readdirSync(none).length, named.length);
+});
