@@ -19,7 +19,7 @@ dashu-ratio = { version = "0.6.1", default-features = false, features = ["std"] 
 # The facade, whose operation schemas the facade generators read (piece G100), and serde_json
 # (MIT OR Apache-2.0) to write the MCP tool descriptions, at the version the workspace pins.
 engine-geometry = { path = "../../../crates/engine-geometry" }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 
 [dev-dependencies]
 # Rust's tokens, so tests/verus_twin.rs compares the Verus twin's `value` with the shipped one
