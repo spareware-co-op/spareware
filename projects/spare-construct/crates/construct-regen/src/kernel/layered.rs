@@ -44,11 +44,12 @@
 //! - Wrapping at inserts (job 6.1, CON-A4-F2-P4): where the filled recipe's `wrap` wraps a side
 //!   at inserts ([`crate::wall_plan::Wrap`]), each door's and placed family's opening is cut from
 //!   each layer set back by construct-walls' wrapping rule ([`construct_walls::turned`]): grown
-//!   along the wall at both jambs, and up at its head and down at its sill where they are inside
-//!   the wall, by the thicknesses of the wrapping layers that turn in front of it; and each
-//!   wrapping layer's turned part is built as boxes round the opening (two jambs the full grown
-//!   height, a head and a sill between them), across the layers it covers, each listed in the
-//!   body and the displays as a piece of that layer. A plain opening is a hole and is cut flush.
+//!   along the wall at both jambs by the thicknesses of the wrapping layers that turn in front of
+//!   it; and each wrapping layer's turned part is built as a box at each jamb, from the opening's
+//!   sill to its head, across the layers it covers, each listed in the body and the displays as a
+//!   piece of that layer. Nothing turns at the head or the sill: the other program wraps only at
+//!   the jambs (read 12 Dec 2026, its 2027: a section across a door's head and a window's head and
+//!   sill shows every layer stopping square there). A plain opening is a hole and is cut flush.
 //!   A wall that wraps nothing at inserts is built exactly as before.
 //! - Joins (job 5.1): a wall whose filled recipe has `joins` ([`crate::wall_plan::Joints`]) is
 //!   built of each layer's joined pieces in place of its strips, each piece extruded the same way
@@ -1638,18 +1639,12 @@ fn reveal(
         let (lo, hi) = cut.frame_box();
         let pick = |v: [i64; 3], i: usize| v.get(i).copied().unwrap_or_default();
         let (a0, a1, z0, z1) = (pick(lo, along), pick(hi, along), pick(lo, 2), pick(hi, 2));
-        let (sill, head) = (z0 > 0, z1 < height);
-        // The opening grown by `g`: along at both jambs, and at its head and sill where they are
-        // inside the wall.
+        // The opening grown by `g` along the wall at both jambs; its head and sill stay where they
+        // are.
         let grown = |g: i64| -> Result<(i64, i64, i64, i64), GeometryError> {
             let less = |a: i64, b: i64| a.checked_sub(b).ok_or_else(super::too_big);
             let more = |a: i64, b: i64| a.checked_add(b).ok_or_else(super::too_big);
-            Ok((
-                less(a0, g)?,
-                more(a1, g)?,
-                if sill { less(z0, g)?.max(0) } else { z0 },
-                if head { more(z1, g)?.min(height) } else { z1 },
-            ))
+            Ok((less(a0, g)?, more(a1, g)?, z0, z1))
         };
         let frame_box = |(b0, b1): (i64, i64), (c0, c1): (i64, i64), (h0, h1): (i64, i64)| {
             let lo = with(with(with(lo, along, b0), across, c0), 2, h0);
@@ -1676,34 +1671,19 @@ fn reveal(
         for turn in &turned.turns {
             let (near, far) = (e(turn.near)?, e(turn.far)?);
             let span = (e(turn.from)?, e(turn.to)?);
-            let (n0, n1, nz0, nz1) = grown(near)?;
-            let (f0, f1, fz0, fz1) = grown(far)?;
+            let (n0, n1, _, _) = grown(near)?;
+            let (f0, f1, _, _) = grown(far)?;
             // A cutter may reach past the wall's base or top to cut it cleanly; a turned part is
             // the wall's own, so it stops at them. An opening that reaches an end of the wall
             // has no jamb there, so nothing turns into it on that side.
-            let (fz0, fz1) = (fz0.max(0), fz1.min(height));
+            let (z0, z1) = (z0.max(0), z1.min(height));
             let reach = cut.reach();
-            let mut parts = Vec::with_capacity(4);
+            let mut parts = Vec::with_capacity(2);
             if !reach.start() {
-                parts.push(frame_box((f0, n0), span, (fz0, fz1)));
+                parts.push(frame_box((f0, n0), span, (z0, z1)));
             }
             if !reach.end() {
-                parts.push(frame_box((n1, f1), span, (fz0, fz1)));
-            }
-            // Its head and sill parts stop at the wall's ends, where the opening runs past them.
-            let wall_end = match frame.frame.length {
-                Long::Steps(steps) => steps,
-                Long::Root(_) => n1,
-            };
-            let (m0, m1) = (
-                if reach.start() { n0.max(0) } else { n0 },
-                if reach.end() { n1.min(wall_end) } else { n1 },
-            );
-            if head && nz1 < fz1 && m0 < m1 {
-                parts.push(frame_box((m0, m1), span, (nz1, fz1)));
-            }
-            if sill && fz0 < nz0 && m0 < m1 {
-                parts.push(frame_box((m0, m1), span, (fz0, nz0)));
+                parts.push(frame_box((n1, f1), span, (z0, z1)));
             }
             for (plo, phi) in parts {
                 out.turns.push((turn.layer, plo, phi));

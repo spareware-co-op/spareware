@@ -5200,8 +5200,8 @@ pub fn wrapped_wall(inserts: &str) -> Recipe {
 }
 
 /// A wall wrapped on the exterior at its free ends and at its inserts, with a door and a window:
-/// the cladding turns round both ends and into both openings (two jambs and a head at the door,
-/// and a sill at the window too), the cavity is cut back by the cladding's 20 mm and the frame by
+/// the cladding turns round both ends and into both openings at their two jambs only, never at a
+/// head or a sill (as the other program), the cavity is cut back by the cladding's 20 mm and the frame by
 /// as much as far as the wall's centre, flush beyond it; the lining is cut flush; the body lists
 /// each layer's own cutters; and nothing is lost or doubled: the parts' volumes add up to the wall
 /// less the two openings, exactly. Wrapped on both sides, the lining turns too and the two meet
@@ -5213,7 +5213,7 @@ pub fn a_wall_wraps_at_its_free_ends_and_its_inserts<E: Engine + Send + 'static>
     let door = door_of(900, 2100, "x");
     let window = door_of(1000, 1000, "x");
     let whole = 6 * (4000 * 220 * 2700 - 900 * 220 * 2100 - 1000 * 220 * 1000);
-    for (inserts, cladding, lining) in [("exterior", 3 + 7, 1), ("both", 3 + 7, 1 + 7)] {
+    for (inserts, cladding, lining) in [("exterior", 3 + 4, 1), ("both", 3 + 4, 1 + 4)] {
         let wall = wrapped_wall(inserts);
         let cut = hosting(
             &k,
@@ -5226,8 +5226,7 @@ pub fn a_wall_wraps_at_its_free_ends_and_its_inserts<E: Engine + Send + 'static>
         let fine = &cut.displays[0];
         let materials: Vec<&str> = fine.parts.iter().map(|p| p.material.as_str()).collect();
         let count = |m: &str| materials.iter().filter(|&&x| x == m).count();
-        // The cladding: its strip, a turn at each end, and at each opening its jambs and head,
-        // and the window's sill.
+        // The cladding: its strip, a turn at each end, and at each opening its two jambs.
         assert_eq!(count("brick-clay"), cladding, "{inserts}: {materials:?}");
         assert_eq!(
             count("plasterboard-gypsum"),
