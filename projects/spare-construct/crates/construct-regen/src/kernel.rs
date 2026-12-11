@@ -138,6 +138,15 @@ mod stair;
 
 pub use opening::Hosted;
 
+/// Whether an attached layered wall stands (the layered builder's `attach_holds`).
+///
+/// # Errors
+///
+/// The builder's refusal: `AttachedThrough`, `BadAttached`, or a piece that cannot be read.
+pub fn attach_holds(wall: &crate::wall_plan::Layered) -> Result<(), GeometryError> {
+    layered::attach_holds(wall)
+}
+
 use crate::arc::{self, ArcWall};
 use crate::families::{self, FamilySource};
 use crate::seating;

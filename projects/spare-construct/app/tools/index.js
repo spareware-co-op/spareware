@@ -13,6 +13,7 @@ import './project/profiles.js';
 import './project/profile-outline.js';
 import './architecture/wall.js';
 import './architecture/wall-type.js';
+import './architecture/wall-attach.js';
 import './architecture/floor.js';
 import './architecture/ceiling.js';
 import './architecture/floor-shape.js';

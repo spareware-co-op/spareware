@@ -239,7 +239,12 @@ impl Cutting<'_> {
     }
 
     /// Each opening of `cuts` that reaches the piece `ring`, as the piece is cut by it.
-    fn reaches(&self, ring: &[[i64; 2]], cuts: &[Cut]) -> Result<Vec<Reach>, GeometryError> {
+    fn reaches(
+        &self,
+        ring: &[[i64; 2]],
+        cuts: &[Cut],
+        (base, top): (i64, i64),
+    ) -> Result<Vec<Reach>, GeometryError> {
         let mut out = Vec::with_capacity(cuts.len());
         for cut in cuts {
             let (lo, hi) = cut.frame_box();
@@ -251,11 +256,15 @@ impl Cutting<'_> {
                 continue;
             }
             let span = cut.span();
+            let (foot, head) = (span.foot.max(base), span.head.min(top));
+            if foot >= head {
+                continue;
+            }
             out.push(Reach {
                 from,
                 to,
-                foot: span.foot.max(0),
-                head: span.head.min(self.height),
+                foot,
+                head,
             });
         }
         Ok(out)
@@ -272,7 +281,19 @@ impl Cutting<'_> {
         ring: &[[i64; 2]],
         cuts: &[Cut],
     ) -> Result<Vec<Vec<Cell>>, GeometryError> {
-        let spans = self.reaches(ring, cuts)?;
+        self.cells_between(ring, cuts, 0, self.height)
+    }
+
+    /// [`Cutting::cells`] of a piece that runs from `base` up to `top` (steps from the wall's base)
+    /// rather than the wall's whole height: an attached wall's part (job 28.4).
+    pub(super) fn cells_between(
+        &self,
+        ring: &[[i64; 2]],
+        cuts: &[Cut],
+        base: i64,
+        top: i64,
+    ) -> Result<Vec<Vec<Cell>>, GeometryError> {
+        let spans = self.reaches(ring, cuts, (base, top))?;
         let mut along: Vec<Break> = spans
             .iter()
             .flat_map(|r| [r.from, r.to])
@@ -283,7 +304,7 @@ impl Cutting<'_> {
         let mut up: Vec<i64> = spans
             .iter()
             .flat_map(|r| [r.foot, r.head])
-            .chain([0, self.height])
+            .chain([base, top])
             .collect();
         up.sort_unstable();
         up.dedup();

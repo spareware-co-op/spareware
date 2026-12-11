@@ -708,6 +708,7 @@ impl ArcWall {
             layers: self.layers.clone(),
             joined: None,
             wrap: None,
+            attached: None,
         })
     }
 }

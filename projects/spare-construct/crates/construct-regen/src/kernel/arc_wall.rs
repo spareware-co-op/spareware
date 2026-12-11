@@ -150,6 +150,7 @@ fn frame_of(wall: &ArcWall, hosted: &Hosted<'_>, units: Units) -> Result<Layered
         layers: wall.layers.clone(),
         joined: None,
         wrap: None,
+        attached: None,
     })
 }
 

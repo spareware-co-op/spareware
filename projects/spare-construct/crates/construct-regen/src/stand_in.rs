@@ -1470,12 +1470,41 @@ fn part_count(n: usize) -> Result<u32, GeometryError> {
 }
 
 /// A layered wall's body, as the stand-in stores it: its outer outline and its height, in whole
-/// millimetres.
+/// millimetres, and where it is attached the lowest base it stands on (left out at 0).
 #[derive(Serialize)]
 struct WallBody {
     kind: &'static str,
     outline: Vec<[i64; 2]>,
     height: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    base: i64,
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
+/// The lowest base and the highest top of a layered wall in grid steps: from 0 to its height, or
+/// where its top or base is attached, those of its parts over its whole outline (construct-walls'
+/// `parts`, refused in the builder's words as the kernel refuses it).
+fn rise(wall: &Layered, outline: &[[i64; 2]]) -> Result<(i64, i64, bool), GeometryError> {
+    let Some(attached) = &wall.attached else {
+        return Ok((0, wall.height, false));
+    };
+    crate::kernel::attach_holds(wall)?;
+    let parts = construct_walls::parts(outline, wall.height, &attached.tops, &attached.bases)
+        .map_err(|e| GeometryError {
+            code: "BadAttached".to_owned(),
+            message: e.to_string(),
+        })?;
+    let low = parts.iter().map(|part| part.base).min().unwrap_or(0);
+    let high = parts.iter().map(|part| part.top).max().unwrap_or(wall.height);
+    let whole = matches!(parts.as_slice(), [one] if one.base == 0 && one.top == wall.height);
+    Ok((low, high, !whole))
 }
 
 /// A layered wall as one box of its whole thickness: the prism on its outer outline, the strip
@@ -1483,6 +1512,9 @@ struct WallBody {
 /// whole millimetre, from its base to its top. Its bounds are rounded outward. Its displays draw
 /// each layer with a thickness as a part of its own, the prism on that layer's strip, so a view
 /// shows the layers and their materials as the kernel's displays do; its body is the one box.
+/// A wall whose top or base is attached is the box from its lowest base to its highest top, and
+/// strays from the wall by that whole rise (job 28.4). Interim, as every stand-in shape: its
+/// parts at their own heights are the kernel's to build (the interim register's row).
 fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
     let wall = Layered::of(recipe)?;
     let (exterior, interior) = wall.outer();
@@ -1494,7 +1526,8 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
         mm
     };
     let outline: Vec<[i64; 2]> = corners.iter().map(|&[x, y]| [near(x), near(y)]).collect();
-    let height = near(wall.height);
+    let (low, high, parted) = rise(&wall, &corners)?;
+    let (base_mm, height) = (near(low), near(high));
     let mut positions = Vec::new();
     let mut indices = Vec::new();
     let mut parts = Vec::new();
@@ -1505,7 +1538,7 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
             part_count(indices.len() / 3)?,
             part_count(positions.len() / 3)?,
         );
-        for z in [0, height] {
+        for z in [base_mm, height] {
             for &[x, y] in &shape {
                 positions.extend([x, y, z]);
             }
@@ -1520,8 +1553,12 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
             outline: shape,
         });
     }
-    let deviation = i64::from(rounded);
-    let (mut min, mut max) = ([0, 0, 0], [0, 0, wall.height]);
+    let deviation = if parted {
+        height.saturating_sub(base_mm).saturating_add(i64::from(rounded))
+    } else {
+        i64::from(rounded)
+    };
+    let (mut min, mut max) = ([0, 0, low], [0, 0, high]);
     for axis in 0..2 {
         let values = corners.iter().filter_map(|c| c.get(axis).copied());
         if let (Some(lo), Some(hi)) = (values.clone().min(), values.max())
@@ -1540,6 +1577,7 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
         kind: "wall",
         outline: outline.clone(),
         height,
+        base: base_mm,
     };
     let displays = (0..2)
         .map(|lod| Display {
@@ -1778,6 +1816,7 @@ fn seated_box(recipe: &Recipe, seat: &Seat) -> Result<Built, GeometryError> {
         kind: "box",
         outline: seated.outline.clone(),
         height,
+        base: 0,
     };
     let displays = (0..2)
         .map(|lod| Display {
@@ -1991,6 +2030,43 @@ mod tests {
                 ],
             }),
         )
+    }
+
+    /// An attached wall is the box from its lowest base to its highest top, and strays from the
+    /// wall by that whole rise (and the millimetre its faces round by): a floor's underside raised
+    /// to 3200 mm over x 1000 to 2000 mm reaches it up to 3200; a base on a floor's top at 500 mm
+    /// over the rest keeps its bottom at 0, where the first part stands. A top below its base is
+    /// refused as the kernel refuses it.
+    #[test]
+    fn an_attached_wall_is_the_box_of_its_parts() {
+        let mm = |v: i64| q0(v * 6400);
+        let reach = |at: i64, x0: i64, x1: i64| {
+            json!({ "at": mm(at), "outline": [[mm(x0), mm(-1000)], [mm(x1), mm(-1000)],
+                                              [mm(x1), mm(1000)], [mm(x0), mm(1000)]] })
+        };
+        let mut wall = partition([0, 0], [25_600_000, 0]);
+        wall.args.insert("tops".to_owned(), json!([reach(3200, 1000, 2000)]));
+        wall.args.insert("bases".to_owned(), json!([reach(500, 2000, 5000)]));
+        let built = Boxes.build(&wall).unwrap();
+        assert_eq!(built.bounds.min, [0, -58, 0]);
+        assert_eq!(built.bounds.max, [4000, 58, 3200]);
+        assert_eq!(built.displays[0].deviation, 3201);
+        assert_eq!(
+            built.body,
+            br#"{"kind":"wall","outline":[[0,-58],[4000,-58],[4000,58],[0,58]],"height":3200}"#
+        );
+        let mut raised = partition([0, 0], [25_600_000, 0]);
+        raised.args.insert("bases".to_owned(), json!([reach(500, -1000, 5000)]));
+        let built = Boxes.build(&raised).unwrap();
+        assert_eq!(built.bounds.min, [0, -58, 500]);
+        assert_eq!(
+            built.body,
+            br#"{"kind":"wall","outline":[[0,-58],[4000,-58],[4000,58],[0,58]],"height":2700,"base":500}"#
+        );
+        let mut through = partition([0, 0], [25_600_000, 0]);
+        through.args.insert("tops".to_owned(), json!([reach(300, 1000, 2000)]));
+        through.args.insert("bases".to_owned(), json!([reach(500, 1500, 3000)]));
+        assert_eq!(Boxes.build(&through).unwrap_err().code, "AttachedThrough");
     }
 
     /// A layered wall is one box of its whole thickness: the prism on its outer outline, each

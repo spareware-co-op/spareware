@@ -175,6 +175,7 @@ fn whole(wall: &Stacked) -> Layered {
         }],
         joined: None,
         wrap: None,
+        attached: None,
     }
 }
 

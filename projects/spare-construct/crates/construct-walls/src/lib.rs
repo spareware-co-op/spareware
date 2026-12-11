@@ -64,6 +64,7 @@
 //!   join rule's pieces, inserts by construct-regen's kernel builder, both by [`turned`].
 
 pub mod assembly;
+pub mod attach;
 pub mod defaults;
 pub mod error;
 pub mod joining;
@@ -77,6 +78,7 @@ pub mod wall_type;
 pub mod wrap;
 
 pub use assembly::{Assembly, MOST_TOTAL, Side, Zone};
+pub use attach::{ATTACHED, Attached, End, Part, Reach, groups, parts};
 pub use defaults::{DefaultWall, default_wall_types, default_walls};
 pub use error::WallError;
 pub use joining::{Choice, JOINING, JoinKind, Joining, OwnWrap, WRAPPING, WallEnd, keeper};

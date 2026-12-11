@@ -119,7 +119,7 @@ pub(super) fn back(t: i64, d: P) -> Option<P> {
 /// coordinates each the nearest step; `None` for lines that do not cross (parallel) or a crossing
 /// beyond the grid.
 #[must_use]
-pub(super) fn meet(p: P, d: P, q: P, e: P) -> Option<P> {
+pub(crate) fn meet(p: P, d: P, q: P, e: P) -> Option<P> {
     let ([px, py], [dx, dy], [qx, qy], [ex, ey]) = (p, d, q, e);
     let den = big(dx) * big(ey) - big(dy) * big(ex);
     if den.is_zero() {

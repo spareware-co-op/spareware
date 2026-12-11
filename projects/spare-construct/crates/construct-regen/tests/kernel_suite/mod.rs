@@ -33,6 +33,7 @@
     reason = "each test file that includes the suite runs the cases it needs"
 )]
 
+pub mod attached;
 pub mod stacked;
 
 use construct_model::geometry::{Built, Geometry, Mesh, Recipe};

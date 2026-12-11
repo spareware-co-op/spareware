@@ -34,13 +34,22 @@
 //! interim register's row), so its layers' volumes are the facets' (a hair under the true
 //! annulus's, by at most the chords' stray).
 //!
-//! Depends on [`crate::wall_plan`] (the wall as built), [`crate::inserts`] (the openings) and
-//! construct-params. Nothing here is interim but the curved wall's facets.
+//! A wall whose top or base is attached (job 28.4) reads its parts as its builder makes them
+//! (construct-walls' `parts`, each piece of each layer from its own base to its own top): each
+//! layer's volume is the sum of its parts' plan areas times their rises, exactly; its face is the
+//! location line's length inside each part times that part's rise, the crossings exact fractions
+//! (num-rational) and the sum rounded once to the nearest half square step. Where the line runs
+//! along a side two parts share, the taller part's rise is counted. An opening whose height
+//! passes the top or the base of a part it stands over is refused rather than guessed.
+//!
+//! Depends on [`crate::wall_plan`] (the wall as built), [`crate::inserts`] (the openings),
+//! construct-walls' parts and construct-params. Nothing here is interim but the curved wall's
+//! facets.
 
 use crate::inserts::Insert;
 use crate::joins;
 use crate::parameters::{At, ParameterView};
-use crate::wall_plan::Layered;
+use crate::wall_plan::{Attachments, Layered};
 use construct_model::element::Element;
 use construct_params::{Area, Definition, Holder, Kind, Length, Units, Value, Volume};
 use kit_core::Id;
@@ -53,6 +62,10 @@ pub const LENGTH: &str = "wall.length";
 pub const AREA: &str = "wall.area";
 /// The read-only parameter of a wall's volume.
 pub const VOLUME: &str = "wall.volume";
+/// The read-only parameter that says whether a wall's top is attached (job 28.4).
+pub const TOP_ATTACHED: &str = "wall.top-attached";
+/// The read-only parameter that says whether a wall's base is attached.
+pub const BASE_ATTACHED: &str = "wall.base-attached";
 
 /// Why a wall's quantities are not read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +83,10 @@ pub enum MeasureError {
     OpeningNotAlongAxis(String),
     /// A layer is too thin to have an area on the grid at this angle.
     Degenerate,
+    /// The wall's attachments do not part it (construct-walls' words).
+    Attached(String),
+    /// An opening passes the top or the base of the attached wall's part it stands in.
+    OpeningPastAttached(String),
 }
 
 impl fmt::Display for MeasureError {
@@ -84,6 +101,11 @@ impl fmt::Display for MeasureError {
                 write!(f, "{who} is in a wall that does not run along an axis")
             }
             Self::Degenerate => f.write_str("a layer is too thin to have an area at this angle"),
+            Self::Attached(why) => write!(f, "its attachments do not part it: {why}"),
+            Self::OpeningPastAttached(who) => write!(
+                f,
+                "{who} passes the top or the base where the wall is attached: its cut is not a plain box"
+            ),
         }
     }
 }
@@ -195,6 +217,68 @@ fn corners_of(axis: usize, [from, to]: [i64; 2], [c0, c1]: [i64; 2]) -> [[i64; 2
     [at(from, c0), at(to, c0), at(to, c1), at(from, c1)]
 }
 
+mod attached;
+
+/// A layer's `pieces` times the wall's `height`, or where the wall is attached its pieces' parts
+/// each times its own rise, with those parts (none when it is not attached).
+fn pieces_volume(
+    wall: &Layered,
+    pieces: &[Vec<[i64; 2]>],
+    height: Length,
+) -> Result<(Volume, Vec<construct_walls::Part>), MeasureError> {
+    let mut volume = Volume::ZERO;
+    let mut parted = Vec::new();
+    let add = |volume: Volume, plan: Area, rise: Length| {
+        plan.checked_mul(rise)
+            .and_then(|share| volume.checked_add(share))
+            .ok_or(MeasureError::OutOfRange)
+    };
+    for piece in pieces {
+        let Some(attached) = &wall.attached else {
+            volume = add(volume, area_of(piece)?, height)?;
+            continue;
+        };
+        for part in parts_of(wall, attached, piece)? {
+            let rise = part
+                .top
+                .checked_sub(part.base)
+                .ok_or(MeasureError::OutOfRange)?;
+            volume = add(volume, area_of(&part.corners)?, Length::from_steps(rise))?;
+            parted.push(part);
+        }
+    }
+    Ok((volume, parted))
+}
+
+/// The parts of `piece` (a layer's piece, in the wall's frame) as the builder parts it where the
+/// wall is attached (construct-walls' `parts`).
+pub(crate) fn parts_of(
+    wall: &Layered,
+    attached: &Attachments,
+    piece: &[[i64; 2]],
+) -> Result<Vec<construct_walls::Part>, MeasureError> {
+    construct_walls::parts(piece, wall.height, &attached.tops, &attached.bases)
+        .map_err(|e| MeasureError::Attached(e.to_string()))
+}
+
+/// Whether an opening from `from` to `to` along the wall's axis `axis`, from `foot` to `head`,
+/// stands over a part whose base is above its foot or whose top is below its head: over any part
+/// it reaches along the wall, so a part beside it at an angle counts too (refused, not guessed).
+fn past_attached(
+    parted: &[construct_walls::Part],
+    axis: usize,
+    [from, to]: [i64; 2],
+    [foot, head]: [i64; 2],
+) -> bool {
+    parted.iter().any(|part| {
+        let along = part.corners.iter().filter_map(|c| c.get(axis).copied());
+        let (Some(low), Some(high)) = (along.clone().min(), along.max()) else {
+            return false;
+        };
+        low < to && high > from && (foot < part.base || head > part.top)
+    })
+}
+
 fn product(a: Length, b: Length) -> Result<Area, MeasureError> {
     a.checked_mul(b).ok_or(MeasureError::OutOfRange)
 }
@@ -211,7 +295,10 @@ pub fn face(wall: &Layered, inserts: &[Insert]) -> Result<(Length, Area), Measur
     if let (None, Some(first)) = (wall.plan.axis(), inserts.first()) {
         return Err(MeasureError::OpeningNotAlongAxis(first.who.clone()));
     }
-    let mut area = product(length, height)?;
+    let mut area = match &wall.attached {
+        Some(attached) => attached::face(wall, attached, length)?,
+        None => product(length, height)?,
+    };
     for insert in inserts {
         let width = Length::from_steps(
             insert
@@ -264,15 +351,8 @@ pub fn quantities(
                     .map_err(|_| MeasureError::Degenerate)?;
                 vec![corners.to_vec()]
             };
-            for piece in &pieces {
-                share = share
-                    .checked_add(
-                        area_of(piece)?
-                            .checked_mul(height)
-                            .ok_or(MeasureError::OutOfRange)?,
-                    )
-                    .ok_or(MeasureError::OutOfRange)?;
-            }
+            let (whole, parted) = pieces_volume(wall, &pieces, height)?;
+            share = whole;
             if let Some(axis) = axis {
                 let across_index = 1_usize.saturating_sub(axis);
                 let line = start.get(across_index).copied().unwrap_or_default();
@@ -293,6 +373,9 @@ pub fn quantities(
                         return Err(MeasureError::OutOfRange);
                     };
                     let rect = corners_of(axis, [from, to], band);
+                    if past_attached(&parted, axis, [from, to], [insert.foot, insert.head]) {
+                        return Err(MeasureError::OpeningPastAttached(insert.who.clone()));
+                    }
                     if !pieces
                         .iter()
                         .any(|piece| rect.iter().all(|p| inside(piece, *p)))
@@ -425,6 +508,27 @@ pub fn read_only(q: &Quantities) -> Vec<(Definition, Option<Value>)> {
     rows
 }
 
+/// Whether a layered wall's top and its base are attached, as its record keeps them
+/// (construct-walls' `Attached`): the other program's Top is Attached and Base is Attached, read
+/// only, Yes or No. A record whose attachments do not read shows neither.
+#[must_use]
+pub fn attached_rows(wall: &Element) -> Vec<(Definition, Option<Value>)> {
+    let Ok(attached) = construct_walls::Attached::of(wall.recipe.args.get(construct_walls::ATTACHED))
+    else {
+        return Vec::new();
+    };
+    [
+        (TOP_ATTACHED, "Top is Attached", construct_walls::End::Top),
+        (BASE_ATTACHED, "Base is Attached", construct_walls::End::Base),
+    ]
+    .into_iter()
+    .filter_map(|(id, name, end)| {
+        define(id, name, Kind::YesNo)
+            .map(|def| (def, Some(Value::YesNo(!attached.at(end).is_empty()))))
+    })
+    .collect()
+}
+
 /// A wall's read-only parameters as a page shows them, worked out of the document as it stands
 /// now: its recipe as built (its type's layers and its joints filled), the openings hosted in it
 /// ([`crate::inserts`]) and [`quantities`], each row marked `read-only`. A record that is not a
@@ -464,20 +568,22 @@ pub async fn read_only_view<R: Reader>(
     if !crate::wall_plan::is_layered(&wall.recipe) {
         return Ok(Vec::new());
     }
+    let attached = shown(attached_rows(wall));
     let Ok(recipe) = joins::recipe_at(reader, project, document, wall, At::Now).await? else {
-        return Ok(Vec::new());
+        return Ok(attached);
     };
     let Ok(layered) = Layered::of(&recipe) else {
-        return Ok(Vec::new());
+        return Ok(attached);
     };
     let inserts = crate::inserts::of_wall(reader, project, document, wall).await?;
     let (Some(x), Some(y)) = (
         Length::checked_from_mm(wall.placement.x),
         Length::checked_from_mm(wall.placement.y),
     ) else {
-        return Ok(Vec::new());
+        return Ok(attached);
     };
-    Ok(
+    let mut rows = attached;
+    rows.extend(
         match quantities(&layered, [x.steps(), y.steps()], &inserts) {
             Ok(q) => shown(read_only(&q)),
             Err(why) => {
@@ -501,5 +607,6 @@ pub async fn read_only_view<R: Reader>(
                 rows
             }
         },
-    )
+    );
+    Ok(rows)
 }

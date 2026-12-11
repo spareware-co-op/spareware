@@ -1489,3 +1489,131 @@ async fn walls_are_trimmed_extended_and_split() {
     )
     .await;
 }
+
+/// A floor `id` of the default concrete 200 type on First, a rectangle from (`x0`, `y0`) to
+/// (`x1`, `y1`) mm, its edges named after it.
+fn floor_on_first(id: &str, [x0, y0]: [i64; 2], [x1, y1]: [i64; 2]) -> Value {
+    let at = |edge: &str, x: i64, y: i64| {
+        json!({ "id": format!("{id}-{edge}"), "at": [x.to_string(), y.to_string()] })
+    };
+    json!({ "element": id, "type": "floor-concrete-200", "level": "L-1",
+            "boundary": { "outer": [at("a", x0, y0), at("b", x1, y0), at("c", x1, y1),
+                                    at("d", x0, y1)] } })
+}
+
+/// A wall's top is attached to a floor over part of it and kept in its recipe's `attached`; the
+/// regenerator's filled recipe gives the floor's underside (First's 3 m less the floor's 200 mm)
+/// over the floor's outline in the wall's frame, and the builder parts the wall there (job 28.4).
+/// An attachment the wall already has, a level, a wall and an element not in the model are
+/// refused in words; a base attached where it would meet the top is refused in the other
+/// program's words, and nothing is written. Detach takes one element at both ends, or all;
+/// detaching what is not attached is refused. Each is one step of undo.
+#[tokio::test]
+async fn a_walls_top_and_base_are_attached_to_floors_and_detached() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    stack
+        .edit("floor.create", floor_on_first("F-1", [-1000, -1000], [2000, 1000]))
+        .await
+        .unwrap();
+    stack
+        .edit("floor.create", floor_on_first("F-2", [3000, -1000], [5000, 1000]))
+        .await
+        .unwrap();
+    let top = json!({ "element": "W-1", "attach": "top", "to": "F-1" });
+
+    undone_and_redone(&stack, "wall.attach", top.clone()).await;
+    let wall = stack.record("W-1").await.unwrap();
+    assert_eq!(wall.recipe.args["attached"], json!({ "top": ["F-1"] }));
+    let mut reader = stack.store.begin().await.unwrap();
+    let filled = construct_regen::joins::recipe_at(
+        &mut reader,
+        &i("p"),
+        &i(DOCUMENT),
+        &wall,
+        construct_regen::parameters::At::Now,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let mm = |v: i32| {
+        Value::String(construct_params::Value::Length(construct_params::Length::from_mm(v)).stored())
+    };
+    let corner = |x: i32, y: i32| json!([mm(x), mm(y)]);
+    assert_eq!(
+        filled.args["tops"],
+        json!([{ "at": mm(2800), "outline": [corner(-1000, -1000), corner(2000, -1000),
+                                             corner(2000, 1000), corner(-1000, 1000)] }])
+    );
+    assert!(!filled.args.contains_key("bases"));
+    // The palette reads Top is Attached Yes and Base is Attached No, read only.
+    let units = construct_params::Units::default();
+    let rows = construct_regen::wall_measure::read_only_view(
+        &mut reader,
+        &i("p"),
+        &i(DOCUMENT),
+        &wall,
+        &units,
+    )
+    .await
+    .unwrap();
+    let value = |id: &str| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .and_then(|row| row.value.clone())
+    };
+    assert_eq!(value("wall.top-attached").as_deref(), Some("yesno:yes"));
+    assert_eq!(value("wall.base-attached").as_deref(), Some("yesno:no"));
+    let top_row = rows.iter().find(|row| row.id == "wall.top-attached").unwrap();
+    assert_eq!(top_row.name, "Top is Attached");
+    assert_eq!(top_row.from, "read-only");
+
+    let again = stack.edit("wall.attach", top.clone()).await.unwrap_err();
+    assert_eq!(again, "W-1's top is already attached to F-1.");
+    for (to, refusal) in [
+        ("L-1", "A wall's top or base is attached to a floor or a ceiling; First is not one."),
+        ("W-1", "A wall's top or base is attached to a floor or a ceiling; W-1 is not one."),
+        ("F-9", "F-9 is not in this model."),
+    ] {
+        let args = json!({ "element": "W-1", "attach": "top", "to": to });
+        assert_eq!(stack.edit("wall.attach", args).await.unwrap_err(), refusal);
+    }
+    let side = json!({ "element": "W-1", "attach": "side", "to": "F-2" });
+    assert_eq!(
+        stack.edit("wall.attach", side).await.unwrap_err(),
+        "A wall is attached at its top or its base, not side."
+    );
+
+    // F-2's top is First, 3 m: the wall's base there would be at its top.
+    let before = stack.rows("piece").await;
+    let base = json!({ "element": "W-1", "attach": "base", "to": "F-2" });
+    assert_eq!(
+        stack.edit("wall.attach", base).await.unwrap_err(),
+        "Joining the highlighted wall to the highlighted element moves the wall's top below its bottom or its bottom above its top, or interferes with wall joins or holes in the wall."
+    );
+    assert_eq!(stack.rows("piece").await, before, "nothing written");
+
+    stack
+        .edit("wall.attach", json!({ "element": "W-1", "attach": "top", "to": "F-2" }))
+        .await
+        .unwrap();
+    let wall = stack.record("W-1").await.unwrap();
+    assert_eq!(wall.recipe.args["attached"], json!({ "top": ["F-1", "F-2"] }));
+
+    undone_and_redone(&stack, "wall.detach", json!({ "element": "W-1", "to": "F-1" })).await;
+    let wall = stack.record("W-1").await.unwrap();
+    assert_eq!(wall.recipe.args["attached"], json!({ "top": ["F-2"] }));
+    let missing = json!({ "element": "W-1", "to": "F-1" });
+    assert_eq!(
+        stack.edit("wall.detach", missing).await.unwrap_err(),
+        "W-1 is not attached to F-1."
+    );
+    undone_and_redone(&stack, "wall.detach", json!({ "element": "W-1" })).await;
+    let wall = stack.record("W-1").await.unwrap();
+    assert!(!wall.recipe.args.contains_key("attached"));
+    assert_eq!(
+        stack.edit("wall.detach", json!({ "element": "W-1" })).await.unwrap_err(),
+        "W-1 is not attached to anything."
+    );
+}

@@ -174,6 +174,12 @@ pub enum WallError {
     Type(TypeError),
     /// A stored text or value is not one this crate writes; the text says why.
     Malformed(String),
+    /// A wall's stored attachments ([`crate::Attached`]) are not as this crate writes them; the
+    /// text says why.
+    BadAttached(String),
+    /// An attached top would be at or below the base, or an attached base at or above the top
+    /// ([`crate::attach::parts`]).
+    AttachedThrough,
 }
 
 impl From<TypeError> for WallError {
@@ -325,6 +331,11 @@ impl fmt::Display for WallError {
             }
             Self::Type(error) => error.fmt(f),
             Self::Malformed(why) => write!(f, "not a stored wall type: {why}"),
+            Self::BadAttached(why) => write!(f, "not a wall's stored attachments: {why}"),
+            // The other program's words (read 12 Dec 2026).
+            Self::AttachedThrough => f.write_str(
+                "Joining the highlighted wall to the highlighted element moves the wall's top below its bottom or its bottom above its top, or interferes with wall joins or holes in the wall.",
+            ),
         }
     }
 }

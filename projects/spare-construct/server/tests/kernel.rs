@@ -284,6 +284,28 @@ fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc() {
     kernel_suite::a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc(engine);
 }
 
+/// A wall attached at its top or base on solidcore: each layer in parts at their own heights, an
+/// angled edge notching it, a door cut from its part, and a top below its base refused (job 28.4).
+#[test]
+fn an_attached_walls_top_and_base_follow_what_they_meet() {
+    kernel_suite::attached::an_attached_walls_top_and_base_follow_what_they_meet(engine);
+}
+
+#[test]
+fn an_angled_edge_notches_an_attached_wall_along_it() {
+    kernel_suite::attached::an_angled_edge_notches_the_wall_along_it(engine);
+}
+
+#[test]
+fn a_door_in_an_attached_wall_is_cut_from_its_part() {
+    kernel_suite::attached::a_door_in_an_attached_wall_is_cut_from_its_part(engine);
+}
+
+#[test]
+fn a_top_attached_below_the_base_is_refused() {
+    kernel_suite::attached::a_top_attached_below_the_base_is_refused(engine);
+}
+
 /// A stacked wall on solidcore: each part a layered wall in its band, a door spanning parts cut
 /// from each part it reaches, its layers raised for a drawing (piece A127).
 #[test]

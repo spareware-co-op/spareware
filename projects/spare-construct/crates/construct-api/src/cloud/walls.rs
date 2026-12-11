@@ -26,6 +26,8 @@
 //! | `wall.type.stack` | `type`, `name`, `stack` | A stacked wall type (`stacked`): wall types one above another |
 //! | `wall.ends` | `element`; `start`, `end` or both | The wall's ends moved, the walls joined at a moved end with it, what it hosts kept from the end that stayed (`handles`) |
 //! | `wall.flip` | `element` | The wall flipped about its location line (`handles`) |
+//! | `wall.attach` | `element`, `attach` (`top` or `base`), `to` (a floor or a ceiling) | The wall's top or base attached to `to`, kept in its recipe's `attached` (`attach`) |
+//! | `wall.detach` | `element`, `to` (left out, every one) | The wall detached from `to`, at both ends, or from all (`attach`) |
 //!
 //! `assembly` is the layers from the exterior face to the interior face and the core between its
 //! two boundaries, as construct-walls takes them: `{"core":{"exterior":1,"interior":2},
@@ -135,11 +137,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 
+mod attach;
 mod handles;
 mod stacked;
 
 /// Every command here.
-pub const COMMANDS: [&str; 13] = [
+pub const COMMANDS: [&str; 15] = [
     "wall.draw",
     "wall.join",
     "wall.join.end",
@@ -153,6 +156,8 @@ pub const COMMANDS: [&str; 13] = [
     stacked::CREATE,
     handles::ENDS,
     handles::FLIP,
+    attach::ATTACH,
+    attach::DETACH,
 ];
 
 /// The kind of a drawn wall's record.
@@ -248,6 +253,11 @@ struct Args {
     inserts: Option<String>,
     /// A stacked wall type's parts and alignment (`wall.type.stack`).
     stack: Option<serde_json::Value>,
+    /// `wall.attach`'s end: `top` or `base`.
+    attach: Option<String>,
+    /// The element `wall.attach` attaches to, or `wall.detach` detaches from.
+    #[serde(default, with = "kit_ops::id::option")]
+    to: Option<Id>,
 }
 
 /// A wall type's layers and core as a person sends them, and its wrapping when it wraps.
@@ -581,6 +591,8 @@ pub async fn apply<T: Txn>(
         stacked::CREATE => stacked::create(&mut run, &document, args).await,
         handles::ENDS => handles::move_ends(&mut run, args).await,
         handles::FLIP => handles::flip(&mut run, args).await,
+        attach::ATTACH => attach::attach(&mut run, args).await,
+        attach::DETACH => attach::detach(&mut run, args).await,
         other => Ok(Err(format!("Unknown command {other}."))),
     }
 }
@@ -1027,7 +1039,7 @@ fn builds(filled: &Recipe) -> Result<(), GeometryError> {
     if stack::is_stacked(filled) {
         return stack::Stacked::of(filled).map(|_| ());
     }
-    Layered::of(filled).map(|_| ())
+    Layered::of(filled).and_then(|wall| construct_regen::kernel::attach_holds(&wall))
 }
 
 async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {

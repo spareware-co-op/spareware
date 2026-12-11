@@ -418,6 +418,77 @@ pub struct Layered {
     pub joined: Option<Joints>,
     /// Its wrapping, when it wraps anything ([`Wrap`]).
     pub wrap: Option<Wrap>,
+    /// Where the elements its top and base are attached to reach over it, when any is
+    /// ([`Attachments`]); `None` builds it from its own base to its own top.
+    pub attached: Option<Attachments>,
+}
+
+/// The filled recipe's argument listing where the elements a wall's top is attached to reach over
+/// it (construct-regen's `attach` fills it).
+pub const TOPS: &str = "tops";
+
+/// The filled recipe's argument listing where the elements a wall's base is attached to reach
+/// over it.
+pub const BASES: &str = "bases";
+
+/// Where the elements a wall's top and base are attached to reach over it (job 28.4), as its
+/// filled recipe gives them (`tops` and `bases`, which construct-regen's `attach` fills from the
+/// elements its record names): each element's outline and holes in plan, in grid steps of the
+/// wall's frame, and the height it gives the wall there, in steps up from the wall's base. Each is
+/// written `{"at":<stored length>,"holes":[[[x,y],...],...],"outline":[[x,y],...]}`, every
+/// coordinate a stored length; `holes` only when it has one. construct-walls' `parts` parts each
+/// layer piece by them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attachments {
+    /// Each element the top is attached to, where it reaches.
+    pub tops: Vec<construct_walls::Reach>,
+    /// Each element the base is attached to, where it reaches.
+    pub bases: Vec<construct_walls::Reach>,
+}
+
+/// The reaches of a filled `tops` or `bases` argument.
+fn reaches(value: Option<&Json>, what: &str) -> Result<Vec<construct_walls::Reach>, GeometryError> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let bad = |why: &str| fault("MissingArgument", format!("{what}: {why}"));
+    let listed = value.as_array().ok_or_else(|| bad("not a list"))?;
+    let ring = |value: Option<&Json>| -> Result<Vec<[i64; 2]>, GeometryError> {
+        let corners = value
+            .and_then(Json::as_array)
+            .ok_or_else(|| bad("an outline is not a list of points"))?;
+        if corners.len() < 3 {
+            return Err(bad("an outline has fewer than three corners"));
+        }
+        corners.iter().map(|corner| point(Some(corner), what)).collect()
+    };
+    let mut out = Vec::with_capacity(listed.len());
+    for reach in listed {
+        let object = reach.as_object().ok_or_else(|| bad("a reach is not an object"))?;
+        let holes = match object.get("holes") {
+            None => Vec::new(),
+            Some(Json::Array(holes)) => holes
+                .iter()
+                .map(|hole| ring(Some(hole)))
+                .collect::<Result<_, _>>()?,
+            Some(_) => return Err(bad("holes is not a list")),
+        };
+        out.push(construct_walls::Reach {
+            outer: ring(object.get("outline"))?,
+            holes,
+            at: stored_length(object.get("at"), what)?,
+        });
+    }
+    Ok(out)
+}
+
+/// The attachments of a filled wall recipe, `None` when it has neither `tops` nor `bases`.
+fn attachments_of(
+    args: &std::collections::BTreeMap<String, Json>,
+) -> Result<Option<Attachments>, GeometryError> {
+    let tops = reaches(args.get(TOPS), "tops")?;
+    let bases = reaches(args.get(BASES), "bases")?;
+    Ok((!(tops.is_empty() && bases.is_empty())).then_some(Attachments { tops, bases }))
 }
 
 /// A layered wall's joints, as its filled recipe gives them (`joins`, which the regenerator fills
@@ -663,12 +734,14 @@ impl Layered {
             joined,
             wrap,
         } = Body::of(recipe)?;
+        let attached = attachments_of(args)?;
         Ok(Layered {
             plan,
             height,
             layers,
             joined,
             wrap,
+            attached,
         })
     }
 
@@ -863,6 +936,7 @@ mod tests {
                     outline,
                 }),
                 wrap: None,
+                attached: None,
             };
             // 100 steps right of a line along +x: y = -100.
             wall.joined_face(100).unwrap()

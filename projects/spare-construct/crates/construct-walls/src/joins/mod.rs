@@ -33,7 +33,7 @@
 
 mod corner;
 pub mod exact;
-mod plan;
+pub(crate) mod plan;
 mod shape;
 
 use crate::joining::{Choice, JoinKind, Joining, WallEnd, keeper};

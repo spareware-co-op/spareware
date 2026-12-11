@@ -454,7 +454,12 @@ pub async fn recipe_at<R: Reader>(
         Err(e) => return Ok(Err(e)),
     };
     let (recipe, _) = fill(reader, project, document, element, &recipe, elevation, at).await?;
-    Ok(Ok(recipe))
+    if !wall_plan::is_layered(&recipe) {
+        return Ok(Ok(recipe));
+    }
+    let (recipe, _) =
+        crate::attach::fill(reader, (project, document), element, recipe, elevation, at).await?;
+    Ok(recipe)
 }
 
 /// The curtain wall `element`'s filled `recipe` with its corners among the curtain walls of its

@@ -2284,7 +2284,21 @@ async fn inputs<R: Reader>(
                 Some(&plan.written),
             )
             .await?;
-            (Ok(recipe), read)
+            // What its top and base are attached to, read after its joints (crate::attach).
+            if crate::wall_plan::is_layered(&recipe) {
+                let (recipe, attached) = crate::attach::fill(
+                    reader,
+                    (project, document),
+                    element,
+                    recipe,
+                    elevation,
+                    at,
+                )
+                .await?;
+                (recipe, read.into_iter().chain(attached).collect())
+            } else {
+                (Ok(recipe), read)
+            }
         }
         // A free curtain wall's corners with the curtain walls of its level that meet it. Only a
         // free one has corners (a line of its own), so no other reads the plan for them.
