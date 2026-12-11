@@ -546,6 +546,7 @@ dependencies = [
  "construct-roofs",
  "construct-rooms",
  "construct-schedules",
+ "construct-selections",
  "construct-sheets",
  "construct-site",
  "construct-slabs",
@@ -931,6 +932,7 @@ dependencies = [
  "construct-roofs",
  "construct-rooms",
  "construct-schedules",
+ "construct-selections",
  "construct-sheets",
  "construct-site",
  "construct-slabs",
@@ -1011,6 +1013,15 @@ dependencies = [
  "construct-phases",
  "kit-core",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "construct-selections"
+version = "0.0.0"
+dependencies = [
+ "construct-model",
+ "kit-core",
  "serde_json",
 ]
 

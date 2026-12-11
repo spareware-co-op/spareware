@@ -105,6 +105,7 @@ The model is a database of elements stored column by column, the way game engine
 - Coordinates: world positions in f64, which holds NZTM survey values (millions of metres) to about a millionth of a millimetre. Each building has a local origin. The GPU gets positions relative to the camera, so f32 rounding never shows as jitter.
 - Parameters: typed (length, area, volume, angle, number, integer, text, yes/no, choice, element reference, material, link). Formulas use a small, safe expression language. Shared parameters are keyed by GUID so they match across projects.
 - Materials: physical data (density, thermal) and drawing graphics (cut and surface patterns, colours), kept separate from render appearance.
+- Saved selections (piece A234): a named set of elements is a record of the model with no shape and no category (crates/construct-selections, its FORMAT.md), saved, renamed, replaced and deleted through the log (`selection.*`) so everyone sees the same ones and each change is undone as any edit is. A deleted member stays in the record and the page chooses only the members still in the model, as the real program drops it, so an undo of the delete brings it back.
 
 **Discuss**
 

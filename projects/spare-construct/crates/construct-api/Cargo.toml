@@ -39,6 +39,7 @@ cloud = [
     "dep:construct-curtain",
     "dep:construct-profiles",
     "dep:construct-site",
+    "dep:construct-selections",
 ]
 
 [dependencies]
@@ -61,6 +62,8 @@ construct-regen = { path = "../construct-regen", features = ["server"], optional
 construct-types = { path = "../construct-types", optional = true }
 # The level commands: construct-levels checks every change.
 construct-levels = { path = "../construct-levels", optional = true }
+# The saved selection commands (A234): construct-selections keeps their names unique.
+construct-selections = { path = "../construct-selections", optional = true }
 # The wall type and wall commands: construct-walls checks every layer and core, and a layer's
 # material is construct-materials' ID.
 construct-walls = { path = "../construct-walls", optional = true }

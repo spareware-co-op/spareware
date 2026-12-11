@@ -4,6 +4,8 @@
 import './project/levels.js';
 import './project/warnings.js';
 import './project/ids.js';
+import './project/selections.js';
+import './project/selection-edit.js';
 import './project/views.js';
 import './project/graphics.js';
 import './project/templates.js';

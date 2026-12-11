@@ -247,3 +247,15 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .st-filter { margin-left: 10px; padding: 0 6px; border: 1px solid transparent; background: none; font: inherit; cursor: pointer; }
 .st-filter:hover:not(:disabled) { border-color: #bdbdbd; }
 .st-filter:disabled { cursor: default; opacity: 0.7; }
+/* The saved selections' lists: Retrieve Filters and Edit Filters (tools/project/selections.js). */
+.pick-list { display: flex; flex-direction: column; min-height: 160px; max-height: 260px; overflow-y: auto; border: 1px solid #bdbdbd; background: #fff; }
+.pick-row { padding: 3px 8px; border: 0; background: none; font: inherit; text-align: left; cursor: default; }
+.pick-row:hover { background: #e5f0fb; }
+.pick-row.on { background: #cce4f7; }
+.pick-split { display: flex; gap: 10px; }
+.pick-tree { flex: 1; min-width: 220px; }
+.pick-group { padding: 2px 4px; font-weight: 600; }
+.pick-tree .pick-list { margin-left: 14px; }
+.pick-buttons { display: flex; flex-direction: column; gap: 6px; }
+/* The Edit Selection Set mode (tools/project/selection-edit.js): what is not a member, greyed. */
+.dw .sel-set-out { opacity: 0.4; }
