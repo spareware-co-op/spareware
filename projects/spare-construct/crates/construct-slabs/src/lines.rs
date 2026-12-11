@@ -331,3 +331,50 @@ pub fn loops(lines: &[SketchLine]) -> Result<(Vec<Corner>, Vec<Vec<Corner>>), Fa
     }
     Ok((outer, holes))
 }
+
+/// Where the lines through `one` and `other`, each a line's two ends, cross, to the nearest grid
+/// step (a half away from zero): `None` when they are parallel, or when the point lies beyond the
+/// grid. Sketch mode trims and extends picked lines to meet here (construct-standard 04, C: the
+/// lines from picked walls "are trimmed and extended to meet at the corners as they are picked").
+/// Exact: the crossing is `one.0 + d1 * n / m` with `n` and `m` cross products of grid vectors,
+/// each in 128 bits (a coordinate within 2^41 steps keeps every product below 2^127).
+#[must_use]
+pub fn crossing(one: (Point, Point), other: (Point, Point)) -> Option<Point> {
+    let wide = |p: Point| (i128::from(p.x), i128::from(p.y));
+    let (start, end) = (wide(one.0), wide(one.1));
+    let (from, to) = (wide(other.0), wide(other.1));
+    let d1 = (end.0.checked_sub(start.0)?, end.1.checked_sub(start.1)?);
+    let d2 = (to.0.checked_sub(from.0)?, to.1.checked_sub(from.1)?);
+    let gap = (from.0.checked_sub(start.0)?, from.1.checked_sub(start.1)?);
+    let across =
+        |a: (i128, i128), b: (i128, i128)| a.0.checked_mul(b.1)?.checked_sub(a.1.checked_mul(b.0)?);
+    let m = across(d1, d2)?;
+    if m == 0 {
+        return None;
+    }
+    let n = across(gap, d2)?;
+    let at = |base: i128, d: i128| -> Option<i64> {
+        let shift = nearest(d.checked_mul(n)?, m)?;
+        i64::try_from(base.checked_add(shift)?).ok()
+    };
+    Some(Point {
+        x: at(start.0, d1.0)?,
+        y: at(start.1, d1.1)?,
+    })
+}
+
+/// `top / bottom` to the nearest whole number, a half away from zero; `bottom` is not 0.
+fn nearest(top: i128, bottom: i128) -> Option<i128> {
+    let (top, bottom) = if bottom < 0 {
+        (top.checked_neg()?, bottom.checked_neg()?)
+    } else {
+        (top, bottom)
+    };
+    let twice = top.checked_mul(2)?;
+    let half_up = if twice >= 0 {
+        twice.checked_add(bottom)?
+    } else {
+        twice.checked_sub(bottom)?
+    };
+    half_up.checked_div(bottom.checked_mul(2)?)
+}

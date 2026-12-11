@@ -8,7 +8,7 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
-use construct_slabs::lines::{Fault, SketchLine, loops};
+use construct_slabs::lines::{Fault, SketchLine, crossing, loops};
 use construct_slabs::{Boundary, Corner};
 use construct_solver::Point;
 use kit_core::Id;
@@ -185,4 +185,34 @@ fn loops_side_by_side_and_a_loop_in_a_hole_are_floors_of_their_own() {
     let fault = loops(&island).unwrap_err();
     assert!(matches!(fault, Fault::Island(_)));
     assert_eq!(ids(fault.lines()), ["i1", "i2", "i3", "i4"]);
+}
+
+fn p(x: i64, y: i64) -> Point {
+    Point { x, y }
+}
+
+#[test]
+fn lines_cross_where_their_extensions_meet_to_the_nearest_step() {
+    // Two picked lines short of their corner: extended, they meet there.
+    assert_eq!(
+        crossing((p(0, 5), p(80, 5)), (p(95, 10), p(95, 60))),
+        Some(p(95, 5))
+    );
+    // At an angle: (0,0)-(3,1) and (0,1)-(1,0) cross at (3/4, 1/4): the nearest step is (1, 0).
+    assert_eq!(
+        crossing((p(0, 0), p(3, 1)), (p(0, 1), p(1, 0))),
+        Some(p(1, 0))
+    );
+    // A half rounds away from zero, either side of it.
+    assert_eq!(
+        crossing((p(0, 0), p(2, 1)), (p(1, -5), p(1, 5))),
+        Some(p(1, 1))
+    );
+    assert_eq!(
+        crossing((p(0, 0), p(-2, -1)), (p(-1, -5), p(-1, 5))),
+        Some(p(-1, -1))
+    );
+    // Parallel lines never cross, one line over the other neither.
+    assert_eq!(crossing((p(0, 0), p(10, 0)), (p(0, 5), p(10, 5))), None);
+    assert_eq!(crossing((p(0, 0), p(10, 0)), (p(20, 0), p(30, 0))), None);
 }
