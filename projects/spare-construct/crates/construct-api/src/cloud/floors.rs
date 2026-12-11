@@ -82,13 +82,13 @@
 //! their places: a sketch with constraints for its boundary (job 5.2); arc edges, once the
 //! kernel's sweep takes them (the interim register).
 
-mod lines;
 mod shape;
 
 use crate::cloud::elements::ElementTool;
 use crate::cloud::elements::write_record;
 use crate::cloud::openings::floor_view;
 use crate::cloud::params::ParamTool;
+use crate::cloud::sketch_lines;
 use crate::cloud::tool::Tool;
 use crate::cloud::walls::{MaterialView, materials_view};
 use crate::cloud::{levels, params};
@@ -209,7 +209,7 @@ struct Args {
     offset: Option<String>,
     boundary: Option<BoundaryArgs>,
     /// Sketch mode's loose lines, in place of `boundary` ([`lines`]).
-    lines: Option<Vec<lines::LineArgs>>,
+    lines: Option<Vec<sketch_lines::LineArgs>>,
     slope: Option<SlopeArgs>,
     /// A slab edge: the ID of the boundary edge it runs along.
     edge: Option<String>,
@@ -334,7 +334,7 @@ fn boundary(sent: BoundaryArgs, name: &str) -> Result<Boundary, String> {
 /// (`lines`), one of the two.
 fn outline(
     loops: Option<BoundaryArgs>,
-    sketched: Option<&[lines::LineArgs]>,
+    sketched: Option<&[sketch_lines::LineArgs]>,
     name: &str,
 ) -> Result<Boundary, String> {
     match (loops, sketched) {
@@ -342,7 +342,7 @@ fn outline(
             "A floor's outline is its loops (`boundary`) or its sketch's lines (`lines`), not both."
                 .to_owned(),
         ),
-        (None, Some(sent)) => lines::boundary(sent, name),
+        (None, Some(sent)) => sketch_lines::boundary(sent, name),
         (sent, None) => need(sent, "a boundary").and_then(|sent| boundary(sent, name)),
     }
 }

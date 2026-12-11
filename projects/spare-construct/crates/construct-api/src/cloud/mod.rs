@@ -96,6 +96,7 @@ pub mod rooms;
 pub mod schedules;
 pub mod sheets;
 pub mod site;
+mod sketch_lines;
 mod slab_shape;
 pub mod spaces;
 pub mod spots;

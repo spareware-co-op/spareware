@@ -16,8 +16,8 @@
 //! | `ceiling.type.duplicate` | `type`, `new`, `name` | A copy of the ceiling type, as `type.duplicate` |
 //! | `ceiling.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a ceiling is of it |
 //! | `ceiling.defaults` | none (`{}`) | Each of construct-slabs' default ceiling types the document lacks, as `ceiling.type.create` makes one |
-//! | `ceiling.create` | `element`, `name` (default the ID), `type`, `level`, `offset` (default `0`), `boundary` or `at`, `grid` (optional) | A new ceiling |
-//! | `ceiling.boundary` | `element`, `boundary` or `at` | The ceiling: its outline |
+//! | `ceiling.create` | `element`, `name` (default the ID), `type`, `level`, `offset` (default `0`), `boundary`, `lines` or `at`, `grid` (optional) | A new ceiling |
+//! | `ceiling.boundary` | `element`, `boundary`, `lines` or `at` | The ceiling: its outline |
 //! | `ceiling.grid` | `element`, `grid`: `{"width","depth","origin":[x, y],"angle":degrees}` | The ceiling: its grid pattern, set or changed |
 //! | `ceiling.grid.clear` | `element` | The ceiling: its grid taken away |
 //! | `ceiling.shape.*` | see `shape` | The ceiling: its top face shape-edited by points, split lines and supports, or reset (piece A121) |
@@ -27,7 +27,9 @@
 //! point `[x, y]` of typed text inside a room's walls: the outline is the loop of walls round it
 //! on the ceiling's level, found by the very search a room uses ([`construct_rooms::find`]) at the
 //! walls' faces, with its island walls as holes, and written as an ordinary boundary (it does not
-//! follow the walls afterwards). Exactly one of the two is given. A point not enclosed, or on a
+//! follow the walls afterwards). `lines` is sketch mode's loose lines, read as a floor's are
+//! ([`crate::cloud::sketch_lines`], piece A245), each side named by its line. Exactly one of the
+//! three is given. A point not enclosed, or on a
 //! wall, is refused in the search's words.
 //!
 //! `grid`: `width` and `depth` are a tile's size along the pattern's x and y axes (typed
@@ -73,6 +75,7 @@ use crate::cloud::floors::{
     Answer, BoundaryArgs, LayerArgs, Run, layers, layers_args, length, need, plain_boundary, why,
 };
 use crate::cloud::params::ParamTool;
+use crate::cloud::sketch_lines::{self, LineArgs};
 use crate::cloud::tool::Tool;
 use crate::cloud::walls::{MaterialView, materials_view};
 use crate::cloud::{levels, params};
@@ -193,6 +196,8 @@ struct Args {
     level: Option<Json>,
     offset: Option<String>,
     boundary: Option<BoundaryArgs>,
+    /// Sketch mode's loose lines, in place of `boundary`.
+    lines: Option<Vec<LineArgs>>,
     /// A point inside a room's walls, typed text.
     at: Option<[String; 2]>,
     grid: Option<GridArgs>,
@@ -392,31 +397,31 @@ async fn defaults<T: Txn>(run: &mut Run<'_, T>, context: &Context) -> Answer {
 }
 
 /// A ceiling's outline from what a person sent: `boundary`, each corner's typed text read as a
-/// length and checked by construct-slabs with its area held exactly, or `at`, the loop of walls
-/// round a point of the level `level`. The inner error is the refusal, in words, after `name`.
+/// length and checked by construct-slabs with its area held exactly, `lines`, sketch mode's loose
+/// lines, or `at`, the loop of walls round a point of the level `level`. The inner error is the
+/// refusal, in words, after `name` (a sketch's alone, in the other program's words).
 async fn outline<T: Txn>(
     run: &mut Run<'_, T>,
     name: &str,
     level: &Id,
-    boundary: Option<BoundaryArgs>,
-    at: Option<[String; 2]>,
+    sent: (
+        Option<BoundaryArgs>,
+        Option<Vec<LineArgs>>,
+        Option<[String; 2]>,
+    ),
 ) -> Result<Result<Boundary, String>, StoreError> {
-    let plain = match (boundary, at) {
-        (Some(_), Some(_)) => {
+    let plain = match sent {
+        (None, Some(lines), None) => return Ok(sketch_lines::boundary(&lines, name)),
+        (None, None, None) => {
             return Ok(Err(
-                "A ceiling's outline is a boundary or a point in a room, not both.".to_owned(),
+                "This command needs a boundary, a sketch's lines or a point in a room.".to_owned(),
             ));
         }
-        (None, None) => {
-            return Ok(Err(
-                "This command needs a boundary or a point in a room.".to_owned()
-            ));
-        }
-        (Some(sent), None) => match plain_boundary(sent) {
+        (Some(sent), None, None) => match plain_boundary(sent) {
             Ok(plain) => plain,
             Err(refusal) => return Ok(Err(refusal)),
         },
-        (None, Some([x, y])) => {
+        (None, None, Some([x, y])) => {
             let point = match (length(&x), length(&y)) {
                 (Ok(x), Ok(y)) => [x.steps(), y.steps()],
                 (Err(refusal), _) | (_, Err(refusal)) => return Ok(Err(refusal)),
@@ -448,6 +453,12 @@ async fn outline<T: Txn>(
                 }
                 Err(refusal) => return Ok(Err(refusal)),
             }
+        }
+        _ => {
+            return Ok(Err(
+                "A ceiling's outline is one of a boundary, a sketch's lines or a point in a room."
+                    .to_owned(),
+            ));
         }
     };
     let checked = Boundary::from_plain(&plain).and_then(|b| area(&b).map(|_| b));
@@ -506,7 +517,8 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> 
         Ok(tie) => tie,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let boundary = match outline(run, &name, &tie.level, args.boundary, args.at).await? {
+    let sent = (args.boundary, args.lines, args.at);
+    let boundary = match outline(run, &name, &tie.level, sent).await? {
         Ok(boundary) => boundary,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -599,7 +611,8 @@ async fn set_boundary<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Ok(None) => return Ok(Err(format!("{name} stands over no level."))),
         Err(e) => return Ok(Err(format!("{name}: {e}"))),
     };
-    let boundary = match outline(run, &name, &level, args.boundary, args.at).await? {
+    let sent = (args.boundary, args.lines, args.at);
+    let boundary = match outline(run, &name, &level, sent).await? {
         Ok(boundary) => boundary,
         Err(refusal) => return Ok(Err(refusal)),
     };

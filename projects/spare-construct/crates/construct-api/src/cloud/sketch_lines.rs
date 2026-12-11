@@ -1,22 +1,24 @@
-//! A floor's outline sent as sketch mode's loose lines (piece A244; construct-standard
-//! 04-floors-ceilings-roofs, "Sketch mode"): `lines` on `floor.create` and `floor.boundary`, in
-//! place of `boundary`, each `{"id":"<line ID>","from":[x, y],"to":[x, y]}` with typed text, in
-//! any order and either way round. construct-slabs makes them the outer loop and its holes
+//! An outline sent as sketch mode's loose lines (pieces A244 and A245; construct-standard
+//! 04-floors-ceilings-roofs, "Sketch mode"): `lines` on `floor.create`, `floor.boundary`,
+//! `ceiling.create` and `ceiling.boundary`, in place of `boundary`, each
+//! `{"id":"<line ID>","from":[x, y],"to":[x, y]}` with typed text, in any order and either way
+//! round. construct-slabs makes them the outer loop and its holes
 //! ([`construct_slabs::lines::loops`]), each edge named by its line's ID; a sketch that makes
 //! none is refused in the other program's own words alone ("Lines must be in closed loops. The
 //! highlighted lines are open on one end.", and the rest), as its error box shows them. The page
-//! finds the lines to highlight by the same function, run in the browser.
+//! finds the lines to highlight by the same function, run in the browser. Each element whose
+//! outline is sketched takes `lines` here, so every sketch is read the one way.
 
-use super::{area, length};
+use crate::cloud::floors::length;
 use construct_slabs::lines::{SketchLine, loops};
-use construct_slabs::{Boundary, Point};
+use construct_slabs::{Boundary, Point, area};
 use kit_core::Id;
 use serde::Deserialize;
 
 /// One line of a sketch as a person sends it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct LineArgs {
+pub(crate) struct LineArgs {
     /// Its permanent ID, which names the floor's side face along it.
     id: String,
     /// One end: typed text.
@@ -33,8 +35,8 @@ fn point([x, y]: &[String; 2]) -> Result<Point, String> {
     })
 }
 
-/// The floor `name`'s boundary from its sketch's lines, or why not.
-pub(super) fn boundary(sent: &[LineArgs], name: &str) -> Result<Boundary, String> {
+/// The boundary of `name` (a floor or a ceiling) from its sketch's lines, or why not.
+pub(crate) fn boundary(sent: &[LineArgs], name: &str) -> Result<Boundary, String> {
     let mut lines = Vec::with_capacity(sent.len());
     for line in sent {
         let id = Id::parse(&line.id).map_err(|e| format!("Line {:?}: {e}", line.id))?;
