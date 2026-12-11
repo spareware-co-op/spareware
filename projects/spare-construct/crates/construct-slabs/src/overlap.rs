@@ -13,19 +13,17 @@
 //! strictly inside the other's area, or on the other's outline with both areas on one side. Each
 //! piece of the plane both areas cover is bounded by such a stretch of one outline or the other.
 
-use crate::boundary::{dot, inside, orient, twice_signed_area};
+use crate::boundary::{dot, inside, orient};
 use construct_solver::Point;
 
-/// An area: its outer loop's corners first, then each hole's, each loop at least three corners,
-/// simple, in either turning (construct-slabs' [`Boundary`](crate::Boundary) checks).
+/// An area: its outer loop's corners first, then each hole's, each loop at least three corners and
+/// simple (construct-slabs' [`Boundary`](crate::Boundary) checks), turned as a floor's builder
+/// takes them: the outer loop anticlockwise seen from above, each hole clockwise, so the area lies
+/// to the left of every edge walked in its corners' order.
 pub type Area = [Vec<Point>];
 
-/// One loop of an area, doubled, with the side of its edges the area lies on.
-struct Ring {
-    corners: Vec<Point>,
-    /// The area lies to the left of each edge walked in the corners' order.
-    left: bool,
-}
+/// One loop of an area, its corners doubled.
+type Ring = Vec<Point>;
 
 /// Whether the areas `a` and `b` overlap: some part of the plane, however small, lies inside
 /// both. Areas that only touch, along an edge or at a corner, and an area inside a hole of the
@@ -39,8 +37,7 @@ pub fn areas_overlap(a: &Area, b: &Area) -> bool {
     crossing(&a, &b) || shares_side(&a, &b) || shares_side(&b, &a)
 }
 
-/// The area's loops in doubled coordinates, each with its area's side: the outer loop's
-/// anticlockwise turning has the area on its left, a hole's on its right.
+/// The area's loops in doubled coordinates.
 fn rings(area: &Area) -> Option<Vec<Ring>> {
     let double = |p: &Point| {
         Some(Point {
@@ -49,27 +46,19 @@ fn rings(area: &Area) -> Option<Vec<Ring>> {
         })
     };
     let mut out = Vec::new();
-    for (at, corners) in area.iter().enumerate() {
+    for corners in area {
         if corners.len() < 3 {
             return None;
         }
-        let corners: Vec<Point> = corners.iter().map(double).collect::<Option<_>>()?;
-        let mut closed = corners.clone();
-        closed.extend(corners.first().copied());
-        let anticlockwise = twice_signed_area(&closed) > 0;
-        out.push(Ring {
-            corners,
-            left: anticlockwise == (at == 0),
-        });
+        out.push(corners.iter().map(double).collect::<Option<Ring>>()?);
     }
     (!out.is_empty()).then_some(out)
 }
 
 /// The edges of a ring, each with its corners in order.
 fn edges(ring: &Ring) -> impl Iterator<Item = (Point, Point)> + '_ {
-    ring.corners
-        .iter()
-        .zip(ring.corners.iter().cycle().skip(1))
+    ring.iter()
+        .zip(ring.iter().cycle().skip(1))
         .map(|(a, b)| (*a, *b))
 }
 
@@ -88,40 +77,33 @@ fn on(m: Point, (p, q): (Point, Point)) -> bool {
     orient(p, q, m) == 0 && dot(p, q, m) >= 0 && dot(q, p, m) >= 0
 }
 
-/// Whether two parallel edges run the same way: the dot product of their directions, in 128 bits.
+/// Whether two edges along one line run the same way: their runs along x and along y have the
+/// same signs.
 fn same_way(one: (Point, Point), other: (Point, Point)) -> bool {
-    let run = |(from, to): (Point, Point)| {
+    let signs = |(from, to): (Point, Point)| {
         (
-            i128::from(to.x).saturating_sub(i128::from(from.x)),
-            i128::from(to.y).saturating_sub(i128::from(from.y)),
+            to.x.saturating_sub(from.x).signum(),
+            to.y.saturating_sub(from.y).signum(),
         )
     };
-    let (along, across) = (run(one), run(other));
-    along
-        .0
-        .saturating_mul(across.0)
-        .saturating_add(along.1.saturating_mul(across.1))
-        > 0
+    signs(one) == signs(other)
 }
 
 /// Whether `m`, on no edge of `area`, is inside it: inside its outer loop and in no hole.
 fn within(m: Point, area: &[Ring]) -> bool {
-    let mut loops = area.iter().map(|ring| inside(m, &ring.corners));
+    let mut loops = area.iter().map(|ring| inside(m, ring));
     loops.next().unwrap_or(false) && !loops.any(|hole| hole)
 }
 
 /// Whether a stretch of an edge of `a` has `b`'s area on the side `a`'s area is on.
 fn shares_side(a: &[Ring], b: &[Ring]) -> bool {
-    let b_edges: Vec<((Point, Point), bool)> = b
-        .iter()
-        .flat_map(|ring| edges(ring).map(move |edge| (edge, ring.left)))
-        .collect();
+    let b_edges: Vec<(Point, Point)> = b.iter().flat_map(edges).collect();
     for ring in a {
         for (p, q) in edges(ring) {
             // The places along p to q that b's corners touch, strictly between its ends.
             let mut stops: Vec<Point> = b
                 .iter()
-                .flat_map(|ring| ring.corners.iter().copied())
+                .flat_map(|ring| ring.iter().copied())
                 .filter(|c| orient(p, q, *c) == 0 && dot(p, q, *c) > 0 && dot(q, p, *c) > 0)
                 .collect();
             stops.sort_by_key(|c| dot(p, q, *c));
@@ -133,10 +115,10 @@ fn shares_side(a: &[Ring], b: &[Ring]) -> bool {
                     x: from.x.midpoint(to.x),
                     y: from.y.midpoint(to.y),
                 };
-                let along = b_edges.iter().find(|(edge, _)| on(m, *edge));
+                let along = b_edges.iter().find(|edge| on(m, **edge));
                 let shared = match along {
-                    // Along an edge of b: both areas on one side of it.
-                    Some((edge, b_left)) => (ring.left == *b_left) == same_way((p, q), *edge),
+                    // Along an edge of b: both areas on its left, so both edges run one way.
+                    Some(edge) => same_way((p, q), *edge),
                     None => within(m, b),
                 };
                 if shared {
@@ -185,16 +167,35 @@ mod tests {
         assert!(!both_ways(&a, &[square(5000, 0, 6000, 3000)]));
     }
 
-    /// Either turning of either loop gives the same answer.
+    /// Two long strips crossing away from their middles: no stretch of either outline has its
+    /// middle inside the other, so only the outlines' crossing finds it. Two triangles, the
+    /// fewest corners an area has, overlapping and apart.
     #[test]
-    fn the_loops_turning_does_not_matter() {
-        let a = vec![square(0, 0, 4000, 3000)];
-        let mut b = square(2000, 1000, 6000, 4000);
-        b.reverse();
-        assert!(both_ways(&a, &[b]));
-        let mut touching = square(4000, 0, 6000, 3000);
-        touching.reverse();
-        assert!(!both_ways(&a, &[touching]));
+    fn a_crossing_far_from_the_middles_and_triangles() {
+        let strip = vec![square(0, 0, 100_000, 2000)];
+        assert!(both_ways(
+            &strip,
+            &[square(10_000, -100_000, 12_000, 50_000)]
+        ));
+        assert!(!both_ways(&strip, &[square(10_000, 3000, 12_000, 50_000)]));
+        let triangle = |corners: [(i64, i64); 3]| {
+            vec![
+                corners
+                    .into_iter()
+                    .map(|(x, y)| Point { x, y })
+                    .collect::<Vec<_>>(),
+            ]
+        };
+        let one = triangle([(0, 0), (4000, 0), (0, 3000)]);
+        assert!(both_ways(
+            &one,
+            &triangle([(1000, 500), (5000, 500), (1000, 3500)])
+        ));
+        assert!(both_ways(&one, &one.clone()));
+        assert!(!both_ways(
+            &one,
+            &triangle([(4000, 0), (8000, 0), (4000, 3000)])
+        ));
     }
 
     /// An area in a hole of the other, or filling it exactly, does not overlap it; one over the

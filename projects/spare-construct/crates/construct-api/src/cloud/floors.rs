@@ -30,7 +30,11 @@
 //! | `floor.shape.*` | see `shape` | The floor: its top face shape-edited by points, split lines and supports, or reset (job 14.15) |
 //!
 //! A floor type's layer may be its variable one (job 14.15): `"variable": true` on one layer of
-//! `floor.type.create` and `floor.type.layers`; a roof type's may not.
+//! `floor.type.create` and `floor.type.layers`; a roof type's may not. Both commands may take
+//! `core`, `{"top":1,"bottom":2}`: the indexes of the type's two Core Boundary rows among its
+//! layers from the top (`top` layers above the core, the layers from `bottom` down below it);
+//! without it the core runs from the first structure layer to the last (construct-slabs'
+//! `Layers::core`).
 //!
 //! A sketched outline (job 5.2): `boundary` may also hold `constraints`, a list of objects with a
 //! `kind` (`coincident`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `equal_length`,
@@ -206,6 +210,8 @@ struct Args {
     #[serde(default, rename = "type", with = "kit_ops::id::option")]
     type_id: Option<Id>,
     layers: Option<Vec<LayerArgs>>,
+    /// A floor type's core boundaries; its structure layers' without.
+    core: Option<CoreArgs>,
     /// The level: its ID ([`levels::tie_of_new`]).
     level: Option<Json>,
     offset: Option<String>,
@@ -220,6 +226,14 @@ struct Args {
     constraint: Option<u32>,
     /// Typed text: a dimension's new length.
     value: Option<String>,
+}
+
+/// A floor type's two core boundaries as a person sends them: the count of layers above each.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+struct CoreArgs {
+    top: usize,
+    bottom: usize,
 }
 
 /// One layer as a person sends it.
@@ -294,12 +308,12 @@ pub(super) fn layers(sent: Vec<LayerArgs>) -> Result<Layers, String> {
             "A roof type has no variable layer: only a floor's top is shape-edited.".to_owned(),
         );
     }
-    floor_layers(sent)
+    floor_layers(sent, None)
 }
 
 /// A floor type's layers from what a person sent, checked by construct-slabs, with its variable
-/// layer if one is marked (at most one).
-fn floor_layers(sent: Vec<LayerArgs>) -> Result<Layers, String> {
+/// layer if one is marked (at most one) and its core if one is sent.
+fn floor_layers(sent: Vec<LayerArgs>, core: Option<CoreArgs>) -> Result<Layers, String> {
     let marked: Vec<usize> = sent
         .iter()
         .enumerate()
@@ -320,6 +334,10 @@ fn floor_layers(sent: Vec<LayerArgs>) -> Result<Layers, String> {
     }
     Layers::new(layers)
         .and_then(|layers| layers.with_variable(variable))
+        .and_then(|layers| match core {
+            Some(core) => layers.with_core(core.top, core.bottom),
+            None => Ok(layers),
+        })
         .map_err(why)
 }
 
@@ -614,7 +632,7 @@ async fn create_type<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args
     let sent = (|| {
         let id = need(args.type_id, "a floor type")?;
         let name = need(args.name, "a name")?;
-        let layers = floor_layers(need(args.layers, "the layers")?)?;
+        let layers = floor_layers(need(args.layers, "the layers")?, args.core)?;
         Ok::<_, String>((id, name, layers))
     })();
     let (id, name, layers) = match sent {
@@ -644,7 +662,7 @@ async fn create_type<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args
 async fn set_layers<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {
     let sent = (|| {
         let id = need(args.type_id, "a floor type")?;
-        let layers = floor_layers(need(args.layers, "the layers")?)?;
+        let layers = floor_layers(need(args.layers, "the layers")?, args.core)?;
         Ok::<_, String>((id, layers))
     })();
     let (id, layers) = match sent {
@@ -1163,6 +1181,13 @@ pub fn layers_args(layers: &Layers) -> Json {
     )
 }
 
+/// A floor type's core as `floor.type.create` and `floor.type.layers` take it.
+#[must_use]
+pub fn core_args(layers: &Layers) -> Json {
+    let [top, bottom] = layers.core();
+    json!({ "top": top, "bottom": bottom })
+}
+
 /// A document's floor types, as the page lists them for its floor tool: each with its layers, and
 /// the materials those are drawn in.
 #[derive(Serialize, Debug)]
@@ -1184,6 +1209,9 @@ pub struct FloorTypeView {
     pub thickness: String,
     /// Its layers from the top face down, as [`layers_args`] gives them.
     pub layers: Json,
+    /// Its core, as `floor.type.layers` takes it: `{"top","bottom"}`, the count of layers above
+    /// each boundary.
+    pub core: Json,
 }
 
 /// A document's floor types as they are now, and the materials: construct-materials' default
@@ -1222,6 +1250,7 @@ pub async fn read_floor_types<R: Reader>(
                 name: ty.name().to_owned(),
                 thickness: layers.total().to_string(),
                 layers: layers_args(&layers),
+                core: core_args(&layers),
             })
         })
         .collect();

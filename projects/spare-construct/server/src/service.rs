@@ -926,6 +926,26 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         let mut view = context
             .view_cut(&record, ty.as_ref(), &cuts)
             .map_err(Refusal::Bad)?;
+        // A floor's four elevations, from its top face's height as its level stands now.
+        if construct_regen::floor_plan::is_floor(&record.recipe)
+            && let Ok(placed) = construct_regen::levels::placed(
+                &mut snapshot,
+                project,
+                model,
+                &record,
+                records::At::Now,
+            )
+            .await?
+            && let Some(top) = placed.elevation
+        {
+            view.parameters
+                .extend(construct_regen::slabs::elevations_view(
+                    &record,
+                    ty.as_ref(),
+                    top,
+                    &context.units,
+                ));
+        }
         // A wall's length, area and volume, openings taken out and joints made, and each layer's
         // volume, worked out of the document as it stands and never stored.
         view.parameters.extend(

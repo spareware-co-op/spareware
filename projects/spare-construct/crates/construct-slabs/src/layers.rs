@@ -101,8 +101,23 @@ impl FloorLayer {
     }
 }
 
-/// A floor type's layers from the top face down, and which of them, if any, is variable. Every
-/// value of this type has passed every check.
+/// The core a floor type has unless it says otherwise: from its first structure layer to its
+/// last, finishes and linings above and below outside it, as every default floor, ceiling and
+/// roof type of the other program has it (read 12 Dec 2026 in its 2027 metric template: a wood
+/// joist floor's oak finish above its core, a vinyl tile above a lightweight concrete core, a
+/// ceiling's tile below its core); the whole stack when no layer is structure.
+fn structural_core(layers: &[FloorLayer]) -> [usize; 2] {
+    let structure = |layer: &&FloorLayer| layer.function == Function::Structure;
+    let first = layers.iter().position(|layer| structure(&layer));
+    let last = layers.iter().rposition(|layer| structure(&layer));
+    match (first, last) {
+        (Some(first), Some(last)) => [first, last.saturating_add(1)],
+        _ => [0, layers.len()],
+    }
+}
+
+/// A floor type's layers from the top face down, which of them, if any, is variable, and its
+/// core. Every value of this type has passed every check.
 ///
 /// **A variable layer** (job 14.15, [`Layers::with_variable`]): on a floor whose top face is
 /// shape-edited ([`crate::top`]), every layer keeps its thickness and follows the top face, so
@@ -123,6 +138,9 @@ pub struct Layers {
     depths: Vec<Length>,
     /// The variable layer's index from the top, if one is.
     variable: Option<usize>,
+    /// The core: the index of its first layer from the top and the index after its last
+    /// ([`Layers::core`]).
+    core: [usize; 2],
 }
 
 impl Layers {
@@ -160,11 +178,68 @@ impl Layers {
         if depth == ZERO {
             return Err(SlabError::NoThickness);
         }
+        let core = structural_core(&layers);
         Ok(Self {
             layers,
             depths,
             variable: None,
+            core,
         })
+    }
+
+    /// The same layers with the core from layer `top` (its index from the top) to the layer
+    /// before `bottom`, as the type's two Core Boundary rows place it: `top` layers above the
+    /// core ("Layers Above Wrap") and the layers from `bottom` down below it ("Layers Below Wrap").
+    ///
+    /// # Errors
+    /// Checked in this order: [`SlabError::CoreBoundary`] for a boundary past the last layer;
+    /// [`SlabError::EmptyCore`] when `top` is not before `bottom`;
+    /// [`SlabError::CoreWithoutThickness`] when every core layer is 0 thick.
+    pub fn with_core(mut self, top: usize, bottom: usize) -> Result<Self, SlabError> {
+        let count = self.layers.len();
+        for at in [top, bottom] {
+            if at > count {
+                return Err(SlabError::CoreBoundary { at, layers: count });
+            }
+        }
+        if top >= bottom {
+            return Err(SlabError::EmptyCore { top, bottom });
+        }
+        let thick = self
+            .depths
+            .get(bottom)
+            .zip(self.depths.get(top))
+            .is_some_and(|(low, high)| low > high);
+        if !thick {
+            return Err(SlabError::CoreWithoutThickness {
+                first: top,
+                last: bottom.saturating_sub(1),
+            });
+        }
+        self.core = [top, bottom];
+        Ok(self)
+    }
+
+    /// The core: the index of its first layer from the top and the index after its last, so the
+    /// layers above it are `..core[0]` and those below it `core[1]..`. Unless a type says
+    /// otherwise ([`Layers::with_core`]), from its first structure layer to its last, or the whole
+    /// stack with none.
+    #[must_use]
+    pub fn core(&self) -> [usize; 2] {
+        self.core
+    }
+
+    /// Whether the core is the one the layers have unless a type says otherwise.
+    #[must_use]
+    pub fn core_is_structural(&self) -> bool {
+        self.core == structural_core(&self.layers)
+    }
+
+    /// The depths of the core's top and bottom faces below the top face.
+    #[must_use]
+    pub fn core_depths(&self) -> [Length; 2] {
+        let at = |face: usize| self.depths.get(face).copied().unwrap_or(ZERO);
+        [at(self.core[0]), at(self.core[1])]
     }
 
     /// The same layers with layer `variable` (its index from the top) the variable one, or none

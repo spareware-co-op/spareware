@@ -104,13 +104,14 @@ pub use floor::{
 pub use floor_type::{layers_of, new_floor_type, with_layers};
 pub use layers::{FloorLayer, Function, Layers, MOST_TOTAL};
 pub use measure::{
-    AREA, EdgeQuantity, HIGHEST, LOWEST, LayerQuantity, MASS, PERIMETER, Quantities,
-    ShapeQuantities, THICKNESS, TOP_AREA, VOLUME, area, layer_read_only, perimeter, quantities,
+    AREA, ELEVATION_BOTTOM, ELEVATION_BOTTOM_CORE, ELEVATION_TOP, ELEVATION_TOP_CORE, EdgeQuantity,
+    HIGHEST, LOWEST, LayerQuantity, MASS, PERIMETER, Quantities, ShapeQuantities, THICKNESS,
+    TOP_AREA, VOLUME, area, elevations_read_only, layer_read_only, perimeter, quantities,
     read_only, shape_layer_quantities, shape_quantities, shape_read_only,
 };
 pub use overlap::areas_overlap;
 pub use shape::{EdgePiece, EdgeProfile, Rise, Shape, SlabEdge, SlopeArrow, TopArea};
 pub use square::Depths;
-pub use stored::{FORMAT_VERSION, OWNER, VARIABLE_VERSION};
+pub use stored::{CORE_VERSION, FORMAT_VERSION, OWNER, VARIABLE_VERSION};
 pub use tiles::{Grid, MOST_TILES, Tiles, contains, interior_point};
 pub use top::{EditError, Edits, Face, SplitLine, Top, TopPoint};

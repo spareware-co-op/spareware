@@ -1690,3 +1690,77 @@ async fn floors_whose_solids_share_volume_are_a_warning() {
     now.push("F-i");
     assert_eq!(warnings(&stack).await, expected(&now));
 }
+
+/// A floor type's core (piece A250): the floor types read it as `{"top","bottom"}`, its structure
+/// layers' unless the type says otherwise; `floor.type.layers` moves it with `core`, one undo
+/// step, and refuses a core with no layer or past the last layer in construct-slabs' words.
+#[tokio::test]
+async fn a_floor_types_core_is_read_and_moved() {
+    let stack = Stack::new().await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let core_of = |stack: &Stack, id: &'static str| {
+        let store = stack.store.clone();
+        async move {
+            let mut snapshot = store.snapshot().await.unwrap();
+            construct_api::cloud::floors::read_floor_types(&mut snapshot, &i("p"), &i(DOCUMENT))
+                .await
+                .unwrap()
+                .unwrap()
+                .types
+                .into_iter()
+                .find(|ty| ty.id == id)
+                .unwrap()
+                .core
+        }
+    };
+    let screed = "floor-concrete-150-screed-50";
+    assert_eq!(
+        core_of(&stack, CONCRETE).await,
+        json!({ "top": 0, "bottom": 1 })
+    );
+    assert_eq!(
+        core_of(&stack, screed).await,
+        json!({ "top": 1, "bottom": 2 })
+    );
+    let layers = json!([
+        { "function": "finish", "thickness": "50 mm", "material": "screed-cement" },
+        { "function": "structure", "thickness": "150 mm", "material": "concrete-regular" }
+    ]);
+    undone_and_redone(
+        &stack,
+        "floor.type.layers",
+        json!({ "type": screed, "layers": layers, "core": { "top": 0, "bottom": 2 } }),
+    )
+    .await;
+    assert_eq!(
+        core_of(&stack, screed).await,
+        json!({ "top": 0, "bottom": 2 })
+    );
+    let refused = |core: Value| json!({ "type": screed, "layers": layers, "core": core });
+    assert_eq!(
+        stack
+            .edit(
+                "floor.type.layers",
+                refused(json!({ "top": 1, "bottom": 1 }))
+            )
+            .await
+            .unwrap_err(),
+        "the core's top boundary (1) is not above its bottom boundary (1), so the core holds no layer"
+    );
+    assert_eq!(
+        stack
+            .edit(
+                "floor.type.layers",
+                refused(json!({ "top": 0, "bottom": 3 }))
+            )
+            .await
+            .unwrap_err(),
+        "a core boundary below layer 3 lies past the last of the 2 layers"
+    );
+    assert!(
+        stack
+            .edit("floor.type.layers", refused(json!({ "top": 0 })))
+            .await
+            .is_err()
+    );
+}
