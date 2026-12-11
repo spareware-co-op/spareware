@@ -733,12 +733,15 @@ function ribbon(config) {
 
 const inAView = () => Boolean(C.model) && ['plan', '3d'].includes(S.screen);
 
-/** The right-click menu's selection entries; Visible in View reads the plan's drawing, so not in 3D yet. */
+/** The right-click menu's selection entries: Select Previous; with something chosen, as on an element
+ *  in the real menu, Select All Instances (greyed unless one has a type; Visible in View reads the
+ *  plan's drawing, so not in 3D yet) and Delete. */
 function menuItems() {
   if (!inAView()) return undefined;
+  const items = [{ label: 'Select Previous', act: 'stackselectprevious', disabled: !previous.size }];
+  if (!selected().length) return items;
   const typed = selected().some(typeOf);
-  return [
-    { label: 'Select Previous', act: 'stackselectprevious', disabled: !previous.size },
+  items.push(
     {
       label: 'Select All Instances',
       disabled: !typed,
@@ -747,7 +750,9 @@ function menuItems() {
         { label: 'In Entire Project', act: 'stackselectinmodel', disabled: !typed },
       ],
     },
-  ];
+    { label: 'Delete', run: deleteChosen },
+  );
+  return items;
 }
 
 /** The count of what is chosen (":0" with nothing); a press opens the Filter dialog while something is. */
@@ -781,54 +786,76 @@ function filterHtml(m) {
   return (
     `<table class="props" data-filter-dialog><thead><tr><th>Category</th><th>Count</th></tr></thead><tbody>${rows}</tbody></table>` +
     `<div class="pad"><button class="btn sm" data-act="stackfiltercheckall"${all}>Check All</button> <button class="btn sm" data-act="stackfilterchecknone"${none}>Check None</button></div>` +
-    `<p class="small" data-filter-total="${total}">Total Selected Items: ${total}</p>` +
-    `<div class="pad"><button class="btn" data-act="stackfilterok">OK</button> <button class="btn" data-act="dgclose">Cancel</button></div>`
+    `<p class="small" data-filter-total="${total}">Total Selected Items: ${total}</p>`
   );
 }
 
 const filterOpen = () => (C.manage?.which === 'selection-filter' && C.manage.data ? C.manage : null);
+/** The dialog drawn again, and its Apply (in its footer, as the real one's) greyed until a tick changes. */
+function filterRedraw(m) {
+  renderManage();
+  const apply = document.querySelector('#dlg [data-act="stackfilterapply"]');
+  if (apply) apply.disabled = !m.form.changed;
+}
 CHG.stackfiltertick = (input) => {
   const m = filterOpen();
   if (!m) return;
   if (input.checked) m.form.off.delete(input.dataset.category);
   else m.form.off.add(input.dataset.category);
-  renderManage();
+  m.form.changed = true;
+  filterRedraw(m);
 };
 ACT.stackfiltercheckall = () => {
   const m = filterOpen();
   if (!m) return;
   m.form.off.clear();
-  renderManage();
+  m.form.changed = true;
+  filterRedraw(m);
 };
 ACT.stackfilterchecknone = () => {
   const m = filterOpen();
   if (!m) return;
   m.form.off = new Set(m.data.counts.map(([category]) => category));
-  renderManage();
+  m.form.changed = true;
+  filterRedraw(m);
 };
-// OK keeps chosen only what is of a category ticked (none ticked: nothing stays chosen).
+/** Keeps chosen only what is of a category ticked (none ticked: nothing stays chosen). */
+function keepTicked(m) {
+  const kept = m.data.named.filter(([, category]) => !m.form.off.has(category)).map(([id]) => id);
+  changeBy('replace', new Map(kept.map((id) => [id, kindNamed(id)])), S.sel);
+}
+// OK keeps the ticked and closes; Apply keeps them and lists what is chosen then, with Apply greyed again.
 ACT.stackfilterok = () => {
   const m = filterOpen();
   if (!m) return;
-  const kept = m.data.named.filter(([, category]) => !m.form.off.has(category)).map(([id]) => id);
   ACT.dgclose();
-  changeBy('replace', new Map(kept.map((id) => [id, kindNamed(id)])), S.sel);
+  keepTicked(m);
+};
+ACT.stackfilterapply = async () => {
+  const m = filterOpen();
+  if (!m?.form.changed) return;
+  keepTicked(m);
+  m.data = await filterLoad();
+  m.form = { off: new Set(), changed: false };
+  if (filterOpen() === m) filterRedraw(m);
 };
 
 register.menus({ id: 'selection', order: 20, items: menuItems });
 register.shortcuts({ id: 'select-all-instances', label: 'Select all instances in entire project', keys: ['SA'], run: () => instances('model'), when: inAView });
 register.statusParts({ id: 'selection-count', order: 100, html: countHtml });
+/** Each chosen thing's category, as the status bar names it, counted by category in name order. */
+async function filterLoad() {
+  const named = await Promise.all(selected().map(async (id) => [id, categoryOf(await wordsFor(id))]));
+  const counts = new Map();
+  for (const [, category] of named) counts.set(category, (counts.get(category) ?? 0) + 1);
+  return { named, counts: [...counts].sort(([a], [b]) => a.localeCompare(b)) };
+}
 register.dialogs({
   id: 'selection-filter',
   title: 'Filter',
-  // Each chosen thing's category, as the status bar names it, counted by category in name order.
-  load: async () => {
-    const named = await Promise.all(selected().map(async (id) => [id, categoryOf(await wordsFor(id))]));
-    const counts = new Map();
-    for (const [, category] of named) counts.set(category, (counts.get(category) ?? 0) + 1);
-    return { named, counts: [...counts].sort(([a], [b]) => a.localeCompare(b)) };
-  },
+  load: filterLoad,
   html: filterHtml,
+  foot: '<button class="btn pri" data-act="stackfilterok">OK</button> <button class="btn" data-act="dgclose">Cancel</button> <button class="btn" data-act="stackfilterapply" disabled>Apply</button>',
 });
 
 // What this file plugs into the core with (core/registry.js).

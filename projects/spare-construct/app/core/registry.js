@@ -112,7 +112,7 @@ const KINDS = {
   // A dialog of the Manage tab, by the name it is opened with.
   // `title` is the dialog's heading and `load(base, get)` (awaited) reads its data from the model's URL `base`
   // with `get` (the page's api call) into `m.data`: a tool that has both needs nothing in core/dialogs.js.
-  dialogs: { req: { id: 's', html: 'f' }, opt: { order: 'n', title: 's', load: 'f' } },
+  dialogs: { req: { id: 's', html: 'f' }, opt: { order: 'n', title: 's', load: 'f', foot: 's' } },
   // How a tool reads its panel's data again (`reread`, a promise once drawn), for the commands its
   // panel sends (by the `where` they are sent with): a control the person changed keeps their value
   // until the server answers and the tool has read its data again (core/problems.js, held values).

@@ -3,15 +3,18 @@ console.log('\n   Select many: the right-click menu, the count on the status bar
 //   app/core/frame.js app/core/dialogs.js app/connect.js app/connect.css
 // On the select deck (two sections before), with nothing chosen, the count at the right of Anna's
 // status bar reads ":0" and opens nothing. A right-click on empty paper in her plan opens the view's
-// menu: Select Previous, Select All Instances (greyed, nothing being chosen), a line, then Zoom In
-// Region, Zoom Out (2x), Zoom To Fit, Previous Pan/Zoom and Next Pan/Zoom; Esc closes it. With one
-// wall chosen the count reads ":1", a right-click lets go of nothing, and Select All Instances >
-// In Entire Project chooses every wall of its type, on every level, as the ribbon's button does; SA
-// typed at the page does the same. With that wall and a grid line chosen, the count opens the Filter
-// dialog: each category with its count, both ticked, Check All greyed, "Total Selected Items: 2";
-// Check None and Check All untick and tick both; with the grid lines' category unticked, OK keeps only
-// the wall. From the menu, Zoom Out (2x) moves the view, Previous Pan/Zoom takes it back, Next Pan/Zoom
-// on again, and Previous Pan/Zoom back to where it was. Ben's page chooses nothing of all this.
+// menu, as the real one with nothing chosen: Select Previous, a line, then Zoom In Region, Zoom Out
+// (2x), Zoom To Fit, Previous Pan/Zoom and Next Pan/Zoom; Esc closes it. With one wall chosen the
+// count reads ":1", a right-click lets go of nothing, and the menu adds Select All Instances (Visible
+// in View, In Entire Project) and Delete after Select Previous; In Entire Project chooses every wall
+// of its type, on every level, as the ribbon's button does; SA typed at the page does the same. With
+// that wall and a grid line chosen, the count opens the Filter dialog: each category with its count,
+// both ticked, Check All greyed, Apply greyed, "Total Selected Items: 2"; Check None and Check All
+// untick and tick both; with the grid lines' category unticked, Apply keeps only the wall and lists
+// its category alone, with Apply greyed again, and OK closes the dialog. The menu's Delete deletes a
+// grid line made for it, in both pages. From the menu, Zoom Out (2x) moves the view, Previous
+// Pan/Zoom takes it back, Next Pan/Zoom on again, and Previous Pan/Zoom back to where it was. Ben's
+// page chooses nothing of all this.
 const scAt = (at) => (Array.isArray(at) ? at : [at.x, at.y]);
 const scCount = (page) =>
   page.evaluate(() => {
@@ -58,13 +61,10 @@ check(scNone?.off === true, 'and its Filter button does nothing while nothing is
 
 // The menu, with nothing chosen.
 const scFirst = await scOpenMenu(anna);
-const scLabels = scFirst?.top.map((one) => one.replace(' (greyed)', '')) ?? [];
-check(
-  scLabels.join(', ') === 'Select Previous, Select All Instances, |, Zoom In Region, Zoom Out (2x), Zoom To Fit, Previous Pan/Zoom, Next Pan/Zoom',
-  `a right-click in the plan opens the view's menu (${JSON.stringify(scFirst)})`,
-);
-check(scFirst?.top.includes('Select All Instances (greyed)'), 'Select All Instances is greyed with nothing chosen');
-check(scFirst?.sub.join(', ') === 'Visible in View (greyed), In Entire Project (greyed)', `its submenu holds Visible in View and In Entire Project (${scFirst?.sub.join(', ')})`);
+const scLabels = (menu) => menu?.top.map((one) => one.replace(' (greyed)', '')).join(', ');
+const scZooms = 'Zoom In Region, Zoom Out (2x), Zoom To Fit, Previous Pan/Zoom, Next Pan/Zoom';
+check(scLabels(scFirst) === `Select Previous, |, ${scZooms}`, `a right-click in the plan opens the view's menu, with nothing chosen (${JSON.stringify(scFirst)})`);
+check(scFirst?.top[0] === 'Select Previous', 'Select Previous can be used: something was chosen before');
 check((await ben.locator('#ctx-menu').count()) === 0, "Ben's page shows no menu");
 await anna.keyboard.press('Escape');
 await anna.waitForSelector('#ctx-menu', { state: 'detached', timeout: 5000 }).catch(() => {});
@@ -77,7 +77,8 @@ await smWaitChosen(anna, ['W-sb'], 'a click chooses one wall');
 await scWaitCount(anna, 1, 'the status bar counts it: ":1"');
 const scWithOne = await scOpenMenu(anna);
 await smWaitChosen(anna, ['W-sb'], 'a right-click lets go of nothing chosen');
-check(scWithOne?.top.includes('Select All Instances') && scWithOne?.sub.join(', ') === 'Visible in View, In Entire Project', `with a wall chosen, Select All Instances and both its entries can be used (${JSON.stringify(scWithOne)})`);
+check(scLabels(scWithOne) === `Select Previous, Select All Instances, Delete, |, ${scZooms}`, `with a wall chosen the menu adds Select All Instances and Delete (${JSON.stringify(scWithOne)})`);
+check(scWithOne?.top.includes('Select All Instances') && scWithOne?.sub.join(', ') === 'Visible in View, In Entire Project', `Select All Instances and both its entries can be used (${JSON.stringify(scWithOne)})`);
 await anna.locator('#ctx-menu > li[aria-haspopup]', { hasText: 'Select All Instances' }).first().hover();
 await anna.locator('#ctx-menu ul.ctx-sub > li', { hasText: 'In Entire Project' }).first().click();
 await smWaitChosen(anna, smOfType, "the menu's In Entire Project chooses every wall of the type, on every level");
@@ -108,6 +109,7 @@ const scButtons = () =>
   anna.evaluate(() => ({
     all: document.querySelector('#stack-manage [data-act="stackfiltercheckall"]')?.disabled,
     none: document.querySelector('#stack-manage [data-act="stackfilterchecknone"]')?.disabled,
+    apply: document.querySelector('#dlg .dlg-f [data-act="stackfilterapply"]')?.disabled,
     total: document.querySelector('#stack-manage [data-filter-total]')?.textContent,
     title: document.querySelector('#dlg')?.textContent.includes('Filter'),
   }));
@@ -119,7 +121,10 @@ check(
 );
 const scGridCategory = scOpened.find((row) => row.category !== scWall)?.category;
 const scAtFirst = await scButtons();
-check(scAtFirst.title && scAtFirst.all === true && scAtFirst.none === false && scAtFirst.total === 'Total Selected Items: 2', `Check All is greyed while all are ticked, and the total is 2 (${JSON.stringify(scAtFirst)})`);
+check(
+  scAtFirst.title && scAtFirst.all === true && scAtFirst.none === false && scAtFirst.apply === true && scAtFirst.total === 'Total Selected Items: 2',
+  `Check All and Apply are greyed while all are ticked, and the total is 2 (${JSON.stringify(scAtFirst)})`,
+);
 await anna.click('#stack-manage [data-act="stackfilterchecknone"]');
 await anna.waitForSelector('#stack-manage [data-filter-total="0"]', { timeout: 5000 }).catch(() => {});
 const scNoneTicked = await scRows();
@@ -130,13 +135,42 @@ check((await scRows()).every((row) => row.on), 'Check All ticks both again');
 await anna.locator(`#stack-manage input[data-chg="stackfiltertick"][data-category="${scGridCategory}"]`).click();
 await anna.waitForSelector('#stack-manage [data-filter-total="1"]', { timeout: 5000 }).catch(() => {});
 const scOneTicked = await scButtons();
-check(scOneTicked.total === 'Total Selected Items: 1' && scOneTicked.all === false, `with the grid lines' category unticked the total is 1 and Check All can be used (${JSON.stringify(scOneTicked)})`);
-await anna.click('#stack-manage [data-act="stackfilterok"]');
-await smWaitChosen(anna, ['W-sb'], 'OK keeps only the wall chosen');
-await scWaitCount(anna, 1, 'and the status bar counts one');
-check(!(await anna.evaluate(() => !document.getElementById('dlg')?.hidden)), 'OK closes the dialog');
-await anna.click('#pv-side [data-act="deselect"]').catch(() => anna.keyboard.press('Escape'));
+check(
+  scOneTicked.total === 'Total Selected Items: 1' && scOneTicked.all === false && scOneTicked.apply === false,
+  `with the grid lines' category unticked the total is 1, and Check All and Apply can be used (${JSON.stringify(scOneTicked)})`,
+);
+await anna.click('#dlg .dlg-f [data-act="stackfilterapply"]');
+await smWaitChosen(anna, ['W-sb'], 'Apply keeps only the wall chosen');
+await anna.waitForFunction(() => document.querySelectorAll('#stack-manage tr[data-filter-category]').length === 1, null, { timeout: 5000 }).catch(() => {});
+const scApplied = await scRows();
+const scAfterApply = await scButtons();
+check(
+  scApplied.length === 1 && scApplied[0].category === scWall && scApplied[0].on && scAfterApply.apply === true && scAfterApply.total === 'Total Selected Items: 1',
+  `and the dialog stays open listing the wall's category alone, Apply greyed again (${JSON.stringify([scApplied, scAfterApply])})`,
+);
+await scWaitCount(anna, 1, 'the status bar counts one');
+await anna.click('#dlg .dlg-f [data-act="stackfilterok"]');
+await anna.waitForSelector('#dlg', { state: 'hidden', timeout: 5000 }).catch(() => {});
+check(await anna.evaluate(() => !document.getElementById('dlg') || document.getElementById('dlg').hidden || getComputedStyle(document.getElementById('dlg')).display === 'none'), 'OK closes the dialog');
+await smWaitChosen(anna, ['W-sb'], 'with the wall still chosen');
+await anna.click('#pv-side [data-act="deselect"]');
 await smWaitChosen(anna, [], 'nothing chosen again');
+
+// The menu's Delete, on a grid line made for it.
+const scGrid = 'G-sc';
+await anna.evaluate((grid) => window.spare.edit('grid.create', { grid, name: 'SC', x0: '10500', y0: '2000', x1: '10500', y1: '4000' }), scGrid);
+for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.datum[data-datum="${scGrid}"]`, { state: 'attached', timeout: 10000 }).catch(() => {});
+const scOnGrid = await smWhere(anna, scGrid, [[10500, 3000], [10500, 3050], [10500, 2950], [10500, 2500], [10500, 3500]]);
+check(Boolean(scOnGrid), 'the grid line made for Delete is drawn where a click finds it');
+await smClick(anna, scOnGrid);
+await smWaitChosen(anna, [scGrid], 'a click chooses it');
+await scOpenMenu(anna);
+await scRun(anna, 'Delete');
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForSelector(`#pv-canvas g.datum[data-datum="${scGrid}"]`, { state: 'detached', timeout: 10000 }).catch(() => {});
+  check((await page.locator(`#pv-canvas g.datum[data-datum="${scGrid}"]`).count()) === 0, `the menu's Delete deletes it from ${name}'s plan`);
+}
+await smWaitChosen(anna, [], 'and nothing is chosen');
 
 // The zoom entries: out, back, on again, and back to where the view was.
 const scZ0 = await scZoom(anna);
