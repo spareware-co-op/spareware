@@ -94,6 +94,7 @@ pub mod railings;
 pub mod roofs;
 pub mod rooms;
 pub mod schedules;
+pub mod selections;
 pub mod sheets;
 pub mod site;
 mod slab_shape;
@@ -153,4 +154,5 @@ tool::tools! {
     dimensions::AutoDimensionTool,
     deleting::DeleteTool,
     trimming::TrimTool,
+    selections::SelectionTool,
 }

@@ -29,6 +29,7 @@ server = [
     "dep:construct-schedules",
     "dep:construct-sheets",
     "dep:construct-text",
+    "dep:construct-selections",
     "dep:tokio",
 ]
 
@@ -95,6 +96,8 @@ construct-openings = { path = "../construct-openings" }
 # A sheet and a viewport are records with no shape too (the viewport commands, A74).
 construct-sheets = { path = "../construct-sheets", optional = true }
 construct-text = { path = "../construct-text", optional = true }
+# A saved selection is a record with no shape too (A234).
+construct-selections = { path = "../construct-selections", optional = true }
 # A dimension is a record with no shape as well (the dimension commands, A81); its `trig` gives a
 # curved wall's angles and points in whole numbers with a proved bound (src/arc), which both
 # builders read, so it is not optional. Same workspace.

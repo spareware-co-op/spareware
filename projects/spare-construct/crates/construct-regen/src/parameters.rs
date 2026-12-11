@@ -83,7 +83,8 @@ pub fn category_of(recipe: &Recipe) -> Result<CategoryId, CategoryError> {
 }
 
 /// Whether a record is an element with a shape: type records, parameter tables, levels, views,
-/// sheets, viewports, dimensions, text styles and text notes are not, nor a document's families.
+/// sheets, viewports, dimensions, text styles, text notes and saved selections are not, nor a
+/// document's families.
 #[must_use]
 pub fn has_shape(element: &Element) -> bool {
     element.kind != TYPE_KIND
@@ -102,6 +103,7 @@ pub fn has_shape(element: &Element) -> bool {
         && element.kind != construct_text::NOTE_KIND
         && element.kind != construct_dimensions::DIMENSION_KIND
         && element.kind != construct_dimensions::STYLE_KIND
+        && element.kind != construct_selections::SET_KIND
         // A spot and the survey point (job 14.12) are annotations with no shape.
         && !construct_dimensions::is_spot_record(element)
         // A site's own record, its outline, summary, blocks and cells' points (job 14.16) have no
