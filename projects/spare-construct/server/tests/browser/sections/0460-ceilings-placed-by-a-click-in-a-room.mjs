@@ -10,16 +10,26 @@ console.log('\n   Ceilings, placed by a click in a room');
 // server's words; Anna's delete and undo take it away and bring it back in both browsers; a fresh
 // load agrees. Anna touches only the ceiling and Ben only looks.
 const ceilingKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
-const ceilingRoom = await anna.evaluate(() => [...window.spare.elements.values()].find((p) => p.el.kind === 'room')?.el.id);
+// Where Anna clicks to place the ceiling, in the model's mm: inside the room placed at that point.
+const ceilingAt = [3000, 4000];
+// The room the ceiling is placed in: the one placed at that point (its recipe's `at`), not the first
+// room Anna's page holds, whose order is the order her page took them in (a page loaded afresh, as
+// after a saved state is restored, takes them in another order than one that saw them placed).
+const ceilingRoomAt = (at) =>
+  [...window.spare.elements.values()].find(
+    (p) => p.el.kind === 'room' && (p.el.recipe?.args?.at ?? []).map((v) => Number(String(v).split(':').pop()) / 6400).join() === at.join(),
+  )?.el.id;
+let ceilingRoom = null;
 const ceilingRoomVolume = async () => {
   const view = await asAnna(`parameters/${ceilingRoom}`);
   return view.parameters.find((p) => p.id === 'room.volume')?.shown;
 };
 const volumeNumber = (text) => Number.parseFloat(text);
-const ceilingRoomBefore = await ceilingRoomVolume();
 await toArchitecture(anna);
 await toArchitecture(ben);
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
+ceilingRoom = await anna.waitForFunction(ceilingRoomAt, ceilingAt).then((found) => found.jsonValue());
+const ceilingRoomBefore = await ceilingRoomVolume();
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:ceiling"]');
 await anna.waitForSelector('#pv-side select[data-key="ceiling-type"]');
@@ -43,7 +53,7 @@ check(
 );
 
 // A click inside the room.
-const ceilingClick = await onPlan(anna, 3000, 4000);
+const ceilingClick = await onPlan(anna, ...ceilingAt);
 await anna.mouse.click(ceilingClick.x, ceilingClick.y);
 const ceilingOf = (known) =>
   [...window.spare.elements.values()].find((p) => p.el.kind === 'ceiling' && !known.includes(p.el.id))?.el.id;
@@ -73,7 +83,7 @@ const ceilingTiles = async (want) => {
 };
 const tilesFirst = await ceilingTiles();
 check(/^[0-9]+$/.test(tilesFirst) && Number(tilesFirst) > 0, `the server counts the grid's tiles over the ceiling, ${tilesFirst}`);
-const ceilingRoomAfter = await until(ceilingRoomVolume, (v) => v && volumeNumber(v) < volumeNumber(ceilingRoomBefore), 'the room under the ceiling takes its height from it');
+const ceilingRoomAfter = await until(ceilingRoomVolume, (v) => v && volumeNumber(v) < volumeNumber(ceilingRoomBefore), `the room under the ceiling (${ceilingRoom}) takes its height from it`);
 pass(`the room under it is bounded by the ceiling: its volume falls from ${ceilingRoomBefore} to ${ceilingRoomAfter}`);
 await shot(ben, 'ben-ceiling');
 
