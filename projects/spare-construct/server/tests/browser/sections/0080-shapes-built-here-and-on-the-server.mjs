@@ -8,8 +8,7 @@ console.log('\n   Shapes built here and on the server');
 // Ben's page waited 15 s for a first compare that no edit was coming to make). Anna's, not Ben's:
 // the undo two sections on is his last change's.
 const shWall = 'W-shapes-here';
-const shLevel = await anna.evaluate(() => [...window.spare.elements.values()].find((piece) => piece.el?.kind === 'wall')?.el.level);
-check(Boolean(shLevel), `a level holds walls already (${shLevel})`);
+const shLevel = '1'; // Level 1, the seed's (0200 makes its plan; 0620 draws on Level 2 the same way)
 const shBefore = await ben.evaluate(() => window.spare.checked);
 await anna.evaluate(
   ([element, level]) => window.spare.edit('wall.draw', { element, type: 'wall-concrete-200', level, start: ['60000', '60000'], end: ['64000', '60000'], height: '2700 mm' }),
