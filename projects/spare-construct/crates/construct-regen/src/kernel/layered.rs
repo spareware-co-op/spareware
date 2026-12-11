@@ -91,7 +91,7 @@ use construct_families::Seat;
 use construct_model::geometry::{
     Bounds, Built, Display, FaceName, GeometryError, Mesh, Part, Recipe,
 };
-use construct_walls::WrapLayer;
+use construct_walls::{WrapAt, WrapLayer};
 use construct_walls::Height;
 use engine_geometry::value::engine::{DisplayMesh, Engine, EngineError, Facet, GridPlane, Profile};
 use engine_geometry::value::grid::P3;
@@ -1616,9 +1616,12 @@ fn reveal(
         layers.push(WrapLayer {
             thickness: i64::try_from(layer.thickness()).map_err(|_| super::too_big())?,
             wraps,
+            priority: layer.join_priority(),
         });
     }
-    let Some(turned) = construct_walls::turned(&layers, wrap.core, exterior, interior) else {
+    // To the wall's centre: no family here has a wall closure plane of its own.
+    let at = WrapAt::Insert { closure: None };
+    let Some(turned) = construct_walls::turned(&layers, wrap.core, exterior, interior, at) else {
         return Ok(None);
     };
     if !turned.turns_any() {

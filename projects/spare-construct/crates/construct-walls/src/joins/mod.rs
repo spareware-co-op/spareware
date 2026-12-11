@@ -38,7 +38,7 @@ mod shape;
 
 use crate::joining::{Choice, JoinKind, Joining, WallEnd, keeper};
 use crate::layer::Function;
-use crate::wrap::{AtEnds, WrapLayer, turned};
+use crate::wrap::{AtEnds, WrapAt, WrapLayer, turned};
 use construct_params::Length;
 use corner::Tie;
 use plan::{
@@ -1006,13 +1006,15 @@ fn wrapped(wall: &Wall<'_>, end: End) -> Option<Option<(Vec<Edge>, Vec<(usize, V
         layers.push(WrapLayer {
             thickness,
             wraps: wall.wraps.get(k).copied().unwrap_or(false),
+            // A membrane's rank is the highest number, for no priority.
+            priority: wall.ranks.get(k).copied().filter(|&rank| rank != u8::MAX),
         });
         let Some(next) = depth_of.last().and_then(|d| d.checked_add(thickness)) else {
             return Some(None);
         };
         depth_of.push(next);
     }
-    let turns = turned(&layers, wall.core, exterior, interior)?;
+    let turns = turned(&layers, wall.core, exterior, interior, WrapAt::End)?;
     if !turns.turns_any() {
         return None;
     }

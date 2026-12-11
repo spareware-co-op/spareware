@@ -5201,11 +5201,11 @@ pub fn wrapped_wall(inserts: &str) -> Recipe {
 
 /// A wall wrapped on the exterior at its free ends and at its inserts, with a door and a window:
 /// the cladding turns round both ends and into both openings (two jambs and a head at the door,
-/// and a sill at the window too), the cavity and the frame are cut back by the cladding's 20 mm,
-/// the lining is cut flush; the body lists each layer's own cutters; and nothing is lost or
-/// doubled: the parts' volumes add up to the wall less the two openings, exactly. Wrapped on both
-/// sides, the lining turns too and the frame is cut back from each side to its middle. Wrapping
-/// nothing at inserts builds the openings as before.
+/// and a sill at the window too), the cavity is cut back by the cladding's 20 mm and the frame by
+/// as much as far as the wall's centre, flush beyond it; the lining is cut flush; the body lists
+/// each layer's own cutters; and nothing is lost or doubled: the parts' volumes add up to the wall
+/// less the two openings, exactly. Wrapped on both sides, the lining turns too and the two meet
+/// at the wall's centre. Wrapping nothing at inserts builds the openings as before.
 pub fn a_wall_wraps_at_its_free_ends_and_its_inserts<E: Engine + Send + 'static>(
     make: impl Fn() -> E,
 ) {
@@ -5268,6 +5268,34 @@ pub fn a_wall_wraps_at_its_free_ends_and_its_inserts<E: Engine + Send + 'static>
         [980 * per, 1920 * per],
         "the cavity's opening grown 20 mm at each jamb"
     );
+    let frame: Vec<&Value> = body["grown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["layer"] == 2)
+        .collect();
+    // The frame is cut back by the cladding only from the exterior face to the wall's centre (y 0,
+    // the other program's at a door whose family has no closure plane) and flush beyond it.
+    let spans: Vec<[i64; 4]> = frame
+        .iter()
+        .map(|g| {
+            let points = g["extrude"].as_array().unwrap();
+            let along = |i: usize| -> Vec<i64> {
+                points
+                    .iter()
+                    .map(|p| p[i].as_i64().unwrap() / per)
+                    .collect()
+            };
+            let (xs, ys) = (along(0), along(1));
+            [
+                *xs.iter().min().unwrap(),
+                *xs.iter().max().unwrap(),
+                *ys.iter().min().unwrap(),
+                *ys.iter().max().unwrap(),
+            ]
+        })
+        .collect();
+    assert_eq!(spans, vec![[980, 1920, -110, 0], [1000, 1900, 0, 110]]);
     // Wrapping nothing at inserts: the openings cut flush, no own cutters, no turns in them.
     let flush = wrapped_wall("none");
     let plain = hosting(&k, &flush, &[hosted("D-1", &door, at(&k, [1000, -150, 0]))]);

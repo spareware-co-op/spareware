@@ -38,7 +38,7 @@ Total thickness, face depths, location lines and offsets are worked from the tex
 
 ## Wrapping
 
-What the wrapping does is note [CON-A4-F2-P4-wall-wrapping](../../notes/CON-A4-F2-P4-wall-wrapping.md) and [`src/wrap.rs`](src/wrap.rs): a layer whose flag says it wraps turns the corner at a free end, or into a door's or window's opening, on the side the type's wrapping names there, and runs across the end of the core to its far face (to its middle where both sides wrap at an insert). A wall may choose its own wrapping over its type's (its record's `wrapping`, construct-model's FORMAT.md, "Walls").
+What the wrapping does is note [CON-A4-F2-P4-wall-wrapping](../../notes/CON-A4-F2-P4-wall-wrapping.md) and [`src/wrap.rs`](src/wrap.rs): a layer whose flag says it wraps turns the corner at a free end, or into a door's or window's opening, on the side the type's wrapping names there, and runs across the wall: at a free end to the far side's outermost layer as strong as it, at an insert to the wall's centre or the insert's closure plane. A wall may choose its own wrapping over its type's (its record's `wrapping`, construct-model's FORMAT.md, "Walls").
 
 ## Stacked wall types
 

@@ -99,8 +99,8 @@ impl Function {
 /// own: the type's core boundaries say it ([`crate::Assembly::zone`]).
 ///
 /// Wrapping: a wrapping layer turns the corner at a free end or an opening side and runs across
-/// the end of the core to the core's far face; a layer that does not wrap stops flush with the
-/// end. Where it turns is the type's [`crate::Wrapping`] (or a wall's own over it): its free ends
+/// the wall, at a free end as far as its priority takes it, at an insert to the wall's centre or
+/// its closure plane ([`crate::turned`]); a layer that does not wrap stops flush with the end. Where it turns is the type's [`crate::Wrapping`] (or a wall's own over it): its free ends
 /// and its inserts each wrap one side, the other, or (at inserts) both ([`crate::turned`]).
 /// Only a shell layer may wrap; [`crate::Assembly`] refuses a core layer that wraps.
 #[derive(Clone, Debug, PartialEq, Eq)]

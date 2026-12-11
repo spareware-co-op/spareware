@@ -94,4 +94,4 @@ pub use wall_type::{
     FLIPPED, LOCATION_LINE, add_parameters, assembly_of, location_line_value, new_wall_type,
     offsets_of, parameter_definitions, placement, with_assembly,
 };
-pub use wrap::{AtEnds, AtInserts, Setback, Turn, Turned, WrapLayer, Wrapping, turned};
+pub use wrap::{AtEnds, AtInserts, Setback, Turn, Turned, WrapAt, WrapLayer, Wrapping, turned};

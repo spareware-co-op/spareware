@@ -397,6 +397,16 @@ pub struct Strip {
 }
 
 impl Strip {
+    /// Its priority at a join: its own where it has one, else its function's; none for a
+    /// membrane, or a function construct-walls does not name.
+    #[must_use]
+    pub fn join_priority(&self) -> Option<u8> {
+        let function: Option<construct_walls::Function> =
+            serde_json::from_value(Json::String(self.function.clone())).ok();
+        self.priority
+            .or(function.and_then(construct_walls::Function::priority))
+    }
+
     /// How thick it is, in steps.
     #[must_use]
     pub fn thickness(&self) -> u64 {
@@ -462,11 +472,16 @@ fn reaches(value: Option<&Json>, what: &str) -> Result<Vec<construct_walls::Reac
         if corners.len() < 3 {
             return Err(bad("an outline has fewer than three corners"));
         }
-        corners.iter().map(|corner| point(Some(corner), what)).collect()
+        corners
+            .iter()
+            .map(|corner| point(Some(corner), what))
+            .collect()
     };
     let mut out = Vec::with_capacity(listed.len());
     for reach in listed {
-        let object = reach.as_object().ok_or_else(|| bad("a reach is not an object"))?;
+        let object = reach
+            .as_object()
+            .ok_or_else(|| bad("a reach is not an object"))?;
         let holes = match object.get("holes") {
             None => Vec::new(),
             Some(Json::Array(holes)) => holes

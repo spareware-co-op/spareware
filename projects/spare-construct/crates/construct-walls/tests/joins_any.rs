@@ -558,7 +558,10 @@ fn a_disallowed_end_is_left_square() {
     walls[0].joining.allowed = [true, false];
     let (ja, jb) = (joined(&walls, "A"), joined(&walls, "B"));
     assert!(ja.with.is_empty(), "{:?}", ja.with);
-    assert!(ja.layers.is_empty() && ja.outline.is_empty(), "A is left as it is");
+    assert!(
+        ja.layers.is_empty() && ja.outline.is_empty(),
+        "A is left as it is"
+    );
     assert!(
         ja.unjoined.iter().any(|w| w.contains("not allowed")),
         "{:?}",
@@ -602,7 +605,10 @@ fn a_disallowed_end_is_left_square() {
     assert_eq!(xs, [-35 * 6400, 140 * 6400], "{:?}", steps_of(&jc.outline));
     for layer in &jc.layers {
         for piece in layer {
-            assert!(steps_of(piece).iter().all(|&[_, y]| y >= 70 * 6400), "{piece:?}");
+            assert!(
+                steps_of(piece).iter().all(|&[_, y]| y >= 70 * 6400),
+                "{piece:?}"
+            );
         }
     }
     // Both ends disallowed: neither is joined, and B says why.
@@ -642,9 +648,11 @@ fn a_disallowed_end_is_left_square() {
 }
 
 /// A free end wrapped on the exterior: the cladding turns across the cavity, sheathing and frame
-/// to the frame's inner face; those three stop short by the cladding; the lining runs flush. On
-/// the interior the lining turns to the frame's outer face. A joined end does not wrap; turned
-/// 3-4-5 it is the same, exactly.
+/// to the frame's inner face (the lining, a finish as strong as it, stops it there); those three
+/// stop short by the cladding; the lining runs flush. On the interior the lining turns across the
+/// frame, the sheathing and the cavity to the cladding's inner face, as the other program does
+/// (the outermost exterior layer as strong as it is the cladding), and all three stop short by
+/// it. A joined end does not wrap; turned 3-4-5 it is the same, exactly.
 #[test]
 fn a_free_end_wraps_its_side_s_wrapping_layers() {
     let mut w = wall("W", [0, 0], [3000, 0], &FIVE);
@@ -680,6 +688,8 @@ fn a_free_end_wraps_its_side_s_wrapping_layers() {
     let ji = joined(&[i], "W");
     assert_eq!(ji.layers[4].len(), 3);
     assert_eq!(xs(&steps_of(&ji.layers[3][0])), [steps(15), steps(2985)]);
+    assert_eq!(xs(&steps_of(&ji.layers[2][0])), [steps(15), steps(2985)]);
+    assert_eq!(xs(&steps_of(&ji.layers[1][0])), [steps(15), steps(2985)]);
     assert_eq!(xs(&steps_of(&ji.layers[0][0])), [0, steps(3000)]);
     tiles(&[&ji], area(&[[0, 30_000, -1175, 1175]]));
     // Joined at its start, it wraps only its end.
