@@ -29,6 +29,7 @@
 //! | `wall.flip` | `element` | The wall flipped about its location line (`handles`) |
 //! | `wall.attach` | `element`, `attach` (`top` or `base`), `to` (a floor or a ceiling) | The wall's top or base attached to `to`, kept in its recipe's `attached` (`attach`) |
 //! | `wall.detach` | `element`, `to` (left out, every one) | The wall detached from `to`, at both ends, or from all (`attach`) |
+//! | `wall.levels` | `element`; any of `level`, `offset`, `top`, `top_offset`, `height` | The wall's base and top: its Constraints and its shape arrows (`reach`) |
 //!
 //! `assembly` is the layers from the exterior face to the interior face and the core between its
 //! two boundaries, as construct-walls takes them: `{"core":{"exterior":1,"interior":2},
@@ -140,10 +141,11 @@ use std::collections::BTreeMap;
 
 mod attach;
 mod handles;
+mod reach;
 mod stacked;
 
 /// Every command here.
-pub const COMMANDS: [&str; 16] = [
+pub const COMMANDS: [&str; 17] = [
     "wall.draw",
     "wall.join",
     "wall.join.end",
@@ -160,6 +162,7 @@ pub const COMMANDS: [&str; 16] = [
     handles::FLIP,
     attach::ATTACH,
     attach::DETACH,
+    reach::LEVELS,
 ];
 
 /// The kind of a drawn wall's record.
@@ -598,6 +601,7 @@ pub async fn apply<T: Txn>(
         handles::FLIP => handles::flip(&mut run, args).await,
         attach::ATTACH => attach::attach(&mut run, args).await,
         attach::DETACH => attach::detach(&mut run, args).await,
+        reach::LEVELS => reach::set_levels(&mut run, args).await,
         other => Ok(Err(format!("Unknown command {other}."))),
     }
 }

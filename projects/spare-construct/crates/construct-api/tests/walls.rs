@@ -1801,3 +1801,118 @@ async fn a_walls_top_and_base_are_attached_to_floors_and_detached() {
         "W-1 is not attached to anything."
     );
 }
+
+/// A wall's base and top are set after it is drawn, as the other program's Constraints and its
+/// shape arrows set them (piece A243, construct-standard 02-walls, read in its 2027 on 12 Dec
+/// 2026): the top's offset on its level, the base's offset with the top staying on its level, an
+/// unconnected height, the base arrow keeping an unconnected top where it was (offset and height
+/// together), the base moved to another level keeping its offset, and the top tied again; each
+/// one entry, undone and redone; every refusal in words, writing nothing.
+#[tokio::test]
+async fn a_walls_base_and_top_are_set_as_its_constraints_and_its_shape_arrows_set_them() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    let set = |args: Value| {
+        let stack = &stack;
+        let mut args = args;
+        args["element"] = json!("W-1");
+        async move { stack.edit("wall.levels", args).await }
+    };
+    let props = |key: &str| {
+        let stack = &stack;
+        let key = key.to_owned();
+        async move { stack.record("W-1").await.unwrap().props.get(&key).cloned() }
+    };
+    // Where its base stands on its level, and how high it is built: its bounds are its own, from
+    // its base up.
+    let span = || async {
+        let base = props("@level.offset").await;
+        let steps = |text: String| text.rsplit(':').next().unwrap().parse::<i64>().unwrap();
+        let base = base.map_or(0, |text| steps(text) / 6400);
+        stack.bounds("W-1").await.map(|(lo, hi)| [base, hi[2] - lo[2]])
+    };
+    assert_eq!(span().await, Ok([0, 3000]));
+
+    // The top arrow of a wall up to a level: its top offset, the level kept.
+    set(json!({ "top_offset": "450 mm" })).await.unwrap();
+    assert_eq!(span().await, Ok([0, 3450]));
+    assert_eq!(props("@top.level").await.as_deref(), Some("L-1"));
+    // Its base arrow: the base offset alone, the top staying on its level.
+    set(json!({ "offset": "250 mm" })).await.unwrap();
+    assert_eq!(span().await, Ok([250, 3200]));
+    // Unconnected Height: the top unconnected at that height above the base.
+    set(json!({ "height": "2500 mm" })).await.unwrap();
+    assert_eq!(span().await, Ok([250, 2500]));
+    assert_eq!(props("@top.level").await, None);
+    // The base arrow of an unconnected wall keeps its top: offset and height together.
+    set(json!({ "offset": "-350 mm", "height": "3100 mm" })).await.unwrap();
+    assert_eq!(span().await, Ok([-350, 3100]));
+    // Its top arrow: the height alone.
+    set(json!({ "height": "2900 mm" })).await.unwrap();
+    assert_eq!(span().await, Ok([-350, 2900]));
+    // The base on another level keeps its offset, and an unconnected top its height.
+    set(json!({ "level": "L-1" })).await.unwrap();
+    assert_eq!(span().await, Ok([-350, 2900]));
+    assert_eq!(props("@level").await.as_deref(), Some("L-1"));
+    // Back on Ground, its top tied to First again, at a top offset given.
+    set(json!({ "level": "L-g", "top": "L-1", "top_offset": "100 mm" }))
+        .await
+        .unwrap();
+    assert_eq!(span().await, Ok([-350, 3450]));
+    // A top tied again with no offset given keeps the one it has.
+    set(json!({ "top": "L-1" })).await.unwrap();
+    assert_eq!(span().await, Ok([-350, 3450]));
+
+    let before = stack.record("W-1").await.unwrap();
+    for (args, words) in [
+        (
+            json!({}),
+            "This command needs a base (`level`, `offset`) or a top (`top`, `top_offset`, `height`).",
+        ),
+        (
+            json!({ "top": "L-1", "height": "2 m" }),
+            "A wall's top is tied to a level or given as a height, not both.",
+        ),
+        (
+            json!({ "height": "2 m", "top_offset": "100 mm" }),
+            "A top offset is measured from a top level; an unconnected top has none.",
+        ),
+        (json!({ "height": "0" }), "W-1 would be 0 mm high: a top is above its base."),
+        (json!({ "offset": "a lot" }), "Elevation: \"a lot\" is not a number"),
+        (
+            json!({ "offset": "4 m" }),
+            "W-1's top would be -900 mm from its base: a top is above its base.",
+        ),
+        (json!({ "level": "L-9" }), "There is no level L-9 in this model."),
+    ] {
+        assert_eq!(set(args.clone()).await, Err(words.to_owned()), "{args}");
+    }
+    assert_eq!(
+        stack
+            .edit("wall.levels", json!({ "element": "L-g", "offset": "1 m" }))
+            .await,
+        Err("Ground is not a wall with a top, so it has no base and top to set.".to_owned())
+    );
+    assert_eq!(
+        stack
+            .edit("wall.levels", json!({ "element": "W-9", "offset": "1 m" }))
+            .await,
+        Err("W-9 is not in this model.".to_owned())
+    );
+    assert_eq!(stack.record("W-1").await.unwrap(), before, "nothing was written");
+    // An unconnected top has no top offset to change.
+    set(json!({ "height": "2 m" })).await.unwrap();
+    assert_eq!(
+        set(json!({ "top_offset": "100 mm" })).await,
+        Err(
+            "W-1's top is unconnected, so it has no top offset: tie it to a level first."
+                .to_owned()
+        )
+    );
+    undone_and_redone(
+        &stack,
+        "wall.levels",
+        json!({ "element": "W-1", "offset": "-100 mm", "height": "1850 mm" }),
+    )
+    .await;
+}
