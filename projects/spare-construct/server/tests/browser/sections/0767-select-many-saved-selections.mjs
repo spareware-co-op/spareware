@@ -6,7 +6,8 @@ console.log('\n   Select many: saved selections');
 // Multi-Select tab's Selection panel reads Filter, Save, Load, Edit. Save Selection's OK is greyed
 // until a name is typed; saved, Ben's page has it too. Retrieve Filters picks nothing at first and
 // chooses the two walls again. A name already saved asks to replace: No goes back with the name
-// highlighted, Yes keeps the same saved selection with what is chosen now. Edit Filters renames and
+// highlighted, Yes keeps the same saved selection with what is chosen now; Load adds its members to
+// what is chosen, as the real one does. Edit Filters renames and
 // deletes it (each at once, back in Edit Filters), and an undo brings it back.
 const ssTab = async (label) => {
   await anna.locator('#ribbon [role="tab"]', { hasText: label }).first().click();
@@ -99,15 +100,21 @@ await anna.click('#dlg .dlg-f [data-act="stackselectionreplaceyes"]');
 await ssClosed();
 await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps?.undo?.cmd === 'selection.set', null, { timeout: 15000 });
 pass('Yes replaces its members: one step, selection.set, on the same saved selection');
-await anna.click('#pv-side [data-act="deselect"]');
-await smWaitChosen(anna, [], 'nothing chosen');
+await smClick(anna, smOn['W-sc']);
+await smWaitChosen(anna, ['W-sc'], 'another wall chosen');
 await ssManage();
 await anna.click('#ribbon [data-act="stackselectionload"]');
 await anna.waitForSelector('#stack-manage [data-selection-name]', { timeout: 10000 });
 check((await ssRows('#stack-manage')).join(', ') === 'Two walls', 'still one saved selection, by that name');
+await anna.click('#dlg .dlg-f [data-act="stackselectionloadok"]');
+await ssClosed();
+await smWaitChosen(anna, ['W-sc'], 'OK with none picked closes and changes nothing');
+await ssManage();
+await anna.click('#ribbon [data-act="stackselectionload"]');
+await anna.waitForSelector('#stack-manage [data-selection-name]', { timeout: 10000 });
 await anna.click('#stack-manage [data-selection-name="Two walls"]');
 await anna.click('#dlg .dlg-f [data-act="stackselectionloadok"]');
-await smWaitChosen(anna, ['W-sb'], 'and it chooses the one wall now');
+await smWaitChosen(anna, ['W-sb', 'W-sc'], 'with it picked, OK adds its one wall now to what is chosen');
 await anna.click('#pv-side [data-act="deselect"]');
 await smWaitChosen(anna, [], 'nothing chosen');
 

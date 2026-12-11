@@ -7,8 +7,10 @@
 //   selection has asks "Selection Filter Already Exists": Yes replaces its members with what is
 //   chosen (the same record, `selection.set`); No goes back with the name kept and highlighted.
 //   Greyed while nothing is chosen.
-// - Load ("Retrieve Filters"): the saved selections by name, none picked at first; OK chooses the
-//   picked one's members that are still in the model, on any level. Greyed while there are none.
+// - Load ("Retrieve Filters"): the saved selections by name, none picked at first; OK adds the
+//   picked one's members that are still in the model, on any level, to what is chosen (read 11 Dec:
+//   with one wall chosen, loading a saved selection of the other chose both), and with none picked
+//   closes and changes nothing. Greyed while there are none.
 // - Edit ("Edit Filters"): the saved selections under "Selection Filters"; Rename... ("Rename":
 //   Previous and New) and Delete ("Delete Filter": "Are you sure you want to delete the filter
 //   <name>?") apply at once, as there, and come back to Edit Filters.
@@ -134,7 +136,7 @@ ACT.stackselectionloadok = async () => {
   const here = [];
   for (const id of set.members) if (await holds(model, id)) here.push(id);
   if (C.model?.id !== model) return;
-  changeBy('replace', new Map(here.map((id) => [id, kindNamed(id)])), here.at(-1));
+  changeBy('add', new Map(here.map((id) => [id, kindNamed(id)])), here.at(-1));
 };
 
 // --- Edit Filters, with Rename and Delete ---
