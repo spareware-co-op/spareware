@@ -152,7 +152,8 @@ await anna.click('#dlg .dlg-f [data-act="stackfilterok"]');
 await anna.waitForSelector('#dlg', { state: 'hidden', timeout: 5000 }).catch(() => {});
 check(await anna.evaluate(() => !document.getElementById('dlg') || document.getElementById('dlg').hidden || getComputedStyle(document.getElementById('dlg')).display === 'none'), 'OK closes the dialog');
 await smWaitChosen(anna, ['W-sb'], 'with the wall still chosen');
-await anna.click('#pv-side [data-act="deselect"]');
+// One wall chosen: the side panel is the wall's, with no Deselect all; Esc lets go, as in the real program.
+await anna.keyboard.press('Escape');
 await smWaitChosen(anna, [], 'nothing chosen again');
 
 // The menu's Delete, on a grid line made for it.
