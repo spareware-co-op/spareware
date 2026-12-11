@@ -61,7 +61,8 @@ const ebOn = await onPlan(anna, 8500, -500);
 await anna.mouse.move(ebOn.x, ebOn.y);
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent === '<Sketch> : Model Lines');
 await anna.mouse.click(ebOn.x, ebOn.y);
-await anna.waitForSelector('#pv-canvas [data-sketch-line="eb-top"].sketch-chosen');
+// A level line's box has no height, so it is waited for as there, not as seen.
+await anna.waitForSelector('#pv-canvas [data-sketch-line="eb-top"].sketch-chosen', { state: 'attached' });
 await anna.keyboard.press('Delete');
 await anna.waitForFunction(() => document.querySelectorAll('#pv-canvas [data-sketch-line]').length === 3);
 check(await anna.evaluate((id) => window.spare.elements.has(id), ebFloor), 'a line under the pointer is named, picked, and Delete deletes it and not the floor');

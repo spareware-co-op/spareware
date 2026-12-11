@@ -18,6 +18,8 @@ import './architecture/wall-constraints.js';
 import './architecture/wall-shape.js';
 import './architecture/sketch-mode.js';
 import './architecture/floor.js';
+import './architecture/floor-type.js';
+import './architecture/slab-constraints.js';
 import './architecture/ceiling.js';
 import './architecture/floor-shape.js';
 import './architecture/ceiling-shape.js';

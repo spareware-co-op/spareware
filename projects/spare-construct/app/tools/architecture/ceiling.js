@@ -2,14 +2,14 @@
 
 import { late } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelIdOf, levelOf, modelUrl, ofOpen, openKey, readInBackground, say } from '../../core/state.js';
-import { around, nearestMm, storedMm } from '../../core/shapes.js';
+import { C, api, levelOf, modelUrl, ofOpen, openKey, readInBackground, say } from '../../core/state.js';
+import { around, nearestMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { parametersTable, paramsFor, refreshSide, typeCell } from '../../core/parameters.js';
 import { canEdit, capital, manage, newId, problem } from '../../core/problems.js';
 import { heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
-import { levelName, modelLevels } from '../project/levels.js';
+import { modelLevels } from '../project/levels.js';
 import { colourOf, materialName } from './wall.js';
 import { READ_ONLY, readOnlyTable, ringPath } from './floor.js';
 import { SK, editing, sendSketch, sketchPress as sketchModePress, sketching as sketchModeFor } from './sketch-mode.js';
@@ -349,12 +349,6 @@ function ceilingInPlan(piece, data, scale) {
   return `<g ${data}>${group}</g>`;
 }
 
-/** A ceiling's height above its level, as stored. */
-function heightOf(e) {
-  const stored = e.props?.['@level.offset'];
-  return `${stored === undefined ? 0 : storedMm(stored)} mm`;
-}
-
 /** A selected ceiling's grid part: its tiles' size, angle and origin, to set, and a button to take it off. */
 function gridHtml(e) {
   const editable = canEdit();
@@ -382,14 +376,13 @@ function ceilingProperties(piece) {
   const { el: e, shape, failed } = piece;
   const view = paramsFor(piece);
   const claim = heldClaim(e.id);
-  const off = canEdit() ? '' : ' disabled';
   let html = typeSel('layers', 'Ceiling', `<b>${esc(e.name)}</b>`);
   html += '<table class="props" data-ceiling-element>';
   if (view) html += prow('Category', esc(view.category?.name || 'None')) + prow('Type', typeCell(view));
-  html += prow('Level', esc(levelName(e)));
-  html += prow('Height', `<input class="inp" data-chg="stackceilingheight" data-key="ceiling-height" value="${esc(heightOf(e))}" aria-label="Height of the ceiling’s underside above its level"${off}>`);
   if (!shape) html += prow('Shape', esc(failed?.message || 'Not built yet'));
   html += `${prow('Claimed by', claim ? esc(claim.name) : 'Nobody')}</table>`;
+  // Its Level and Height Offset From Level, its underside's height above it (slab-constraints.js).
+  html += late.slabConstraintsHtml?.(piece) ?? '';
   html += gridHtml(e);
   // Its top face shape-edited, for a sloped or warped ceiling: the ceiling-shape module's part (piece A121).
   html += late.ceilingTopHtml?.(piece) ?? '';
@@ -418,10 +411,6 @@ CHG.stackceilinggrid = () => {
 };
 ACT.stackceilinggridclear = () => {
   if (S.sel && canEdit()) manage('ceiling.grid.clear', { element: S.sel }, `ceiling:${S.sel}`);
-};
-CHG.stackceilingheight = (input) => {
-  const e = C.elements.get(S.sel)?.el;
-  if (e && canEdit()) manage('level.tie', { element: e.id, level: levelIdOf(e), offset: input.value }, `ceiling:${e.id}`);
 };
 
 /** The properties palette's ceiling part: the ceiling tool's options, or a selected ceiling; '' for anything else. */

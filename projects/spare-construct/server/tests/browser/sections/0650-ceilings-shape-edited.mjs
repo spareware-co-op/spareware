@@ -122,7 +122,7 @@ console.log('\n   Ceilings, shape-edited');
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Ceilings' }).waitFor();
   check((await anna.locator('#ribbon [data-act="stacksketchedit"]').count()) === 1, "a chosen ceiling's tab is Ceilings, with Mode: Edit Boundary");
   check(
-    (await anna.locator('#pv-side input[data-key="ceiling-height"]').inputValue()) === '2600 mm',
+    (await anna.locator('#pv-side input[aria-label="Height Offset From Level"]').inputValue()) === '2600 mm',
     'the sketched ceiling stands 2600 mm over its level, the default, as the other program',
   );
   check((await anna.locator('#pv-side [data-ceiling-top-now]').textContent()) === 'Plain', "Anna's palette says the ceiling's top is plain");

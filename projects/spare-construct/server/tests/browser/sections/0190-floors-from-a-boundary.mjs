@@ -152,7 +152,7 @@ await anna.mouse.click(floorAtAnna.x, floorAtAnna.y);
 await anna.waitForFunction(floorAreaIs, floorArea);
 check(
   (await anna.locator('#pv-side [data-read-only-rows] input').count()) === 0 &&
-    (await anna.locator('#pv-side [data-floor-offset]').textContent()) === '0 mm',
+    (await anna.locator('#pv-side input[aria-label="Height Offset From Level"]').inputValue()) === '0 mm',
   "Anna's palette shows it read-only, apart from the floor's type, level and offset",
 );
 await shot(anna, 'anna-floor-area');

@@ -1,7 +1,7 @@
 // Tool: the floor tool, a floor in the plan and the properties palette, its slope, slab edges and sketched outline.
 
 import { late, provide } from '../../core/late.js';
-import { register } from '../../core/registry.js';
+import { entries, register } from '../../core/registry.js';
 import { C, api, levelOf, modelUrl, ofOpen, openKey, readInBackground, say } from '../../core/state.js';
 import { around, nearestMm, placementOf, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
@@ -11,7 +11,7 @@ import {
   canEdit, capital, clearProblems, manage, newId, plural, problem,
 } from '../../core/problems.js';
 import { heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
-import { levelName, modelLevels } from '../project/levels.js';
+import { modelLevels } from '../project/levels.js';
 import { colourOf, materialName } from './wall.js';
 import { boundingRows } from './room-bounding.js';
 import { editing, sendSketch, sketchPress as sketchModePress, sketching as sketchModeFor } from './sketch-mode.js';
@@ -314,23 +314,21 @@ function readOnlyTable(view) {
   return `${html}</table>`;
 }
 
-/** A floor's offset above its level, as stored. */
-function floorOffset(e) {
-  const stored = e.props?.['@level.offset'];
-  return `${stored === undefined ? 0 : storedMm(stored)} mm`;
-}
-
 /** What the properties palette shows of a selected floor. */
 function floorProperties(piece) {
   const { el: e, shape, failed } = piece;
   const view = paramsFor(piece);
   const claim = heldClaim(e.id);
   let html = typeSel('layers', 'Floor', `<b>${esc(e.name)}</b>`);
+  // Edit Type, under the type as in the other program's palette (floor-type.js).
+  const editor = view?.type ? entries('typeEditors').find((entry) => entry.edits(view)) : null;
+  if (editor) html += `<div class="pad"><button class="btn sm" data-act="stackedittype" data-e="${esc(editor.id)}" data-a="${esc(view.type.id)}">Edit Type</button></div>`;
   html += '<table class="props" data-floor-element>';
   if (view) html += prow('Category', esc(view.category?.name || 'None')) + prow('Type', typeCell(view));
-  html += prow('Level', esc(levelName(e))) + prow('Offset', `<span class="mono" data-floor-offset>${esc(floorOffset(e))}</span>`);
   if (!shape) html += prow('Shape', esc(failed?.message || 'Not built yet'));
   html += `${prow('Claimed by', claim ? esc(claim.name) : 'Nobody')}</table>`;
+  // Its Level, Height Offset From Level and Related to Mass (slab-constraints.js).
+  html += late.slabConstraintsHtml?.(piece, { mass: true }) ?? '';
   html += floorShapeHtml(piece);
   // Its top face's shape edits: the floor-shape module's part (job 14.15).
   html += late.floorTopHtml?.(piece) ?? '';

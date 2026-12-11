@@ -760,10 +760,11 @@ function editRibbon(config) {
   tab.panels.push({ label: 'Mode', items: [{ label: 'Edit Boundary', icon: 'boundary', act: 'stacksketchedit', tip: `Edit the ${how.noun.toLowerCase()}’s boundary in sketch mode.` }] });
 }
 
-// A double-click on such an element in a plan is Edit Boundary, as the other program's default.
+// A double-click on such an element in a plan is Edit Boundary, as the other program's default; on
+// the chosen one's handles too, which lie over its edges (boundary-grips.js).
 document.addEventListener('dblclick', (event) => {
   if (S.screen !== 'plan' || S.tool !== 'select' || !event.target.closest?.('#pv-canvas svg')) return;
-  const id = event.target.closest('g.element[data-id]')?.dataset.id;
+  const id = event.target.closest('g.element[data-id]')?.dataset.id ?? event.target.closest('g.bound-grips[data-grips]')?.dataset.grips;
   if (id && EDITS.has(C.elements.get(id)?.el.kind)) editBoundary(id);
 });
 
