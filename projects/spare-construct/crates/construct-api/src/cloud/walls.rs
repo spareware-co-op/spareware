@@ -21,7 +21,7 @@
 //! | `wall.draw` | `element`, `name` (default the ID), `type`, `start`, `end`, `level`, `offset`, then `top` and `top_offset` or `height`, and `line`, `flipped`; for a curved wall `centre` and `turn`, or `through` | A new layered wall, straight or curved |
 //! | `wall.join` | `element`, `with` (two layered walls that meet), `kind` (`butt`, `mitre` or `square-off`), `first` (the wall that runs through: for a butt or a square-off at a corner, either; at a cross, either; default `element`) | The wall of the two whose ID is the lower: its recipe's `joining`, the joint's choice kept there (a mitre at a corner, the default, keeps none) |
 //! | `wall.join.end` | `element`, `at` (`start` or `end`), `allow` (yes or no) | The wall: whether joins are allowed at that end, in its recipe's `joining` |
-//! | `wall.wrap` | `element`, `ends` and `inserts`, each optional: a wrapping choice, or `type` to read its type's again | The wall: its own wrapping over its type's, its recipe's `wrapping` |
+//! | `wall.wrap` | `element`, `at` (`start` or `end`), `wrap` (whether that end wraps) | The wall: its wrapping at that end switched on or off, its recipe's `wrapping`, as the other program's control by each end; refused, in its words, where the wall's type does not wrap at ends |
 //! | `wall.type.wrap` | `type`, `ends` and `inserts`, each optional (left out, kept) | The wall type: its wrapping at free ends (`none`, `exterior`, `interior`) and at inserts (`none`, `exterior`, `interior`, `both`) |
 //! | `wall.type.stack` | `type`, `name`, `stack` | A stacked wall type (`stacked`): wall types one above another |
 //! | `wall.ends` | `element`; `start`, `end` or both | The wall's ends moved, the walls joined at a moved end with it, what it hosts kept from the end that stayed (`handles`) |
@@ -128,8 +128,8 @@ use construct_types::{ElementType, Instance, SYSTEM_KEY_PREFIX, TypeError, Types
 use construct_walls::{
     Assembly, AtEnds, AtInserts, Choice, FLIPPED, Function, JOINING, JoinKind, Joining,
     LOCATION_LINE, Layer, LocationLine, Meeting, OwnWrap, Side, WRAPPING, WallEnd, WallError,
-    Wrapping, assembly_of, default_walls, keeper, location_line_value, new_wall_type,
-    parameter_definitions, with_assembly,
+    Wrapping, assembly_of, default_walls, is_stacked_type, keeper, location_line_value,
+    new_wall_type, parameter_definitions, with_assembly,
 };
 use kit_core::Id;
 use kit_ops::{Change, Claim, ClaimChange, Edit};
@@ -254,7 +254,9 @@ struct Args {
     at: Option<String>,
     /// `wall.join.end`'s answer.
     allow: Option<bool>,
-    /// `wall.wrap`'s and `wall.type.wrap`'s wrapping at free ends.
+    /// `wall.wrap`'s answer: whether the end `at` wraps.
+    wrap: Option<bool>,
+    /// `wall.type.wrap`'s wrapping at free ends.
     ends: Option<String>,
     /// Their wrapping at inserts.
     inserts: Option<String>,
@@ -594,7 +596,7 @@ pub async fn apply<T: Txn>(
         "wall.draw" => draw(&mut run, &document, args).await,
         "wall.join" => join(&mut run, args).await,
         "wall.join.end" => join_end(&mut run, args).await,
-        "wall.wrap" => wall_wrap(&mut run, args).await,
+        "wall.wrap" => wall_wrap(&mut run, &document, args).await,
         stacked::CREATE => stacked::create(&mut run, &document, args).await,
         handles::ENDS => handles::move_ends(&mut run, args).await,
         handles::DRAG => handles::drag_wall(&mut run, args).await,
@@ -927,36 +929,53 @@ async fn join_end<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     run.put_checked(&record).await
 }
 
-async fn wall_wrap<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
-    let id = match need(args.element.clone(), "a wall") {
-        Ok(id) => id,
+/// `wall.wrap`: a wall's wrapping switched on or off at one end, as the other program's control
+/// by each end of a chosen wall (read from its 2027 on 12 Dec 2026). Its type says which side
+/// wraps; where the type does not wrap at ends it is refused in that program's words, as there.
+/// A stacked wall's parts each read their own type, so it is not refused for its stacked type.
+async fn wall_wrap<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {
+    let sent = (|| {
+        let id = need(args.element.clone(), "a wall")?;
+        let at = need(args.at.clone(), "an end: start or end")?;
+        let end = WallEnd::from_key(&at)
+            .ok_or_else(|| format!("{at:?} is not an end of a wall: start or end."))?;
+        let wrap = need(args.wrap, "whether that end wraps")?;
+        Ok::<_, String>((id, end, wrap))
+    })();
+    let (id, end, wrap) = match sent {
+        Ok(sent) => sent,
         Err(refusal) => return Ok(Err(refusal)),
     };
     let wall = match layered_wall(run, &id).await? {
         Ok(wall) => wall,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let changed = (|| {
-        let mut own = OwnWrap::from_json(wall.recipe.args.get(WRAPPING))
-            .map_err(|e| format!("{}: {e}", wall.name))?;
-        if args.ends.is_none() && args.inserts.is_none() {
-            return Err("This command needs a wrapping at ends or at inserts.".to_owned());
+    let Some(type_id) = construct_regen::parameters::type_of(&wall) else {
+        return Ok(Err(format!("{} names no wall type.", wall.name)));
+    };
+    let ty = match records::read_type(run.txn, run.project, run.document, &type_id, context).await?
+    {
+        Ok(ty) => ty,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if !is_stacked_type(&ty) {
+        let ends = match assembly_of(&ty) {
+            Ok(assembly) => assembly.wrap().ends,
+            Err(e) => return Ok(Err(why(e))),
+        };
+        if ends == AtEnds::None {
+            return Ok(Err("End wrapping is disabled in wall type.".to_owned()));
         }
-        // `type` reads the type's own again.
-        if let Some(ends) = &args.ends {
-            own.ends = (ends != "type").then(|| at_ends(ends)).transpose()?;
-        }
-        if let Some(inserts) = &args.inserts {
-            own.inserts = (inserts != "type")
-                .then(|| at_inserts(inserts))
-                .transpose()?;
-        }
-        Ok::<_, String>(with_arg(&wall, WRAPPING, own.to_json()))
-    })();
-    match changed {
-        Ok(record) => run.put_claimed(&record).await,
-        Err(refusal) => Ok(Err(refusal)),
     }
+    let mut own = match OwnWrap::from_json(wall.recipe.args.get(WRAPPING)) {
+        Ok(own) => own,
+        Err(e) => return Ok(Err(format!("{}: {e}", wall.name))),
+    };
+    if let Some(slot) = own.off.get_mut(end.index()) {
+        *slot = !wrap;
+    }
+    let record = with_arg(&wall, WRAPPING, own.to_json());
+    run.put_claimed(&record).await
 }
 
 /// A point from two typed lengths.

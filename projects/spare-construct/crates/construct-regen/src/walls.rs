@@ -30,7 +30,9 @@ use construct_model::element::Element;
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::Value;
 use construct_types::ElementType;
-use construct_walls::{Assembly, Offsets, OwnWrap, Side, WRAPPING, assembly_of, offsets_of};
+use construct_walls::{
+    Assembly, AtEnds, Offsets, OwnWrap, Side, WRAPPING, assembly_of, offsets_of,
+};
 use serde_json::{Value as Json, json};
 
 /// The key of the argument form that reads the layers of the element's wall type.
@@ -111,20 +113,28 @@ pub(crate) fn listed(assembly: &Assembly, offsets: &Offsets) -> Result<Json, Str
     Ok(Json::Array(listed))
 }
 
-/// The [`WRAP`] argument of a wall of `assembly` whose own wrapping is `own`; `None` when it
-/// wraps nothing.
+/// The [`WRAP`] argument of a wall of `assembly` whose own wrapping is `own`: its type's, with
+/// the ends `own` switches off listed (`off`) where the type wraps at ends; `None` when it wraps
+/// nothing.
 pub(crate) fn wrap_arg(assembly: &Assembly, own: OwnWrap) -> Option<Json> {
-    let wrapping = assembly.wrap().overridden(own.ends, own.inserts);
+    let wrapping = assembly.wrap();
     if wrapping.is_none() {
         return None;
     }
     let flags: Vec<bool> = assembly.layers().iter().map(|layer| layer.wraps).collect();
-    Some(json!({
+    let mut out = json!({
         "core": [assembly.boundary(Side::Exterior), assembly.boundary(Side::Interior)],
         "ends": wrapping.ends.key(),
         "inserts": wrapping.inserts.key(),
         "layers": flags,
-    }))
+    });
+    if wrapping.ends != AtEnds::None
+        && let (Some(off), Some(object)) = (own.to_json(), out.as_object_mut())
+        && let Some(listed) = off.get("off")
+    {
+        object.insert("off".to_owned(), listed.clone());
+    }
+    Some(out)
 }
 
 /// The recipe a shape is built from: each `{"wall":"type"}` argument filled with the layers of

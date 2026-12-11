@@ -128,9 +128,9 @@ fn plan_wall_at(
         .checked_add(Length::checked_from_mm(placement.z)?)?;
     // A wall that wraps nothing has no core to read: every layer stands in for it, and nothing
     // turns.
-    let (core, wrap_ends) = match &wall.wrap {
-        Some(wrap) => ([wrap.core.0, wrap.core.1], wrap.ends),
-        None => ([0, layers.len()], AtEnds::None),
+    let (core, wrap_ends, wrap_off) = match &wall.wrap {
+        Some(wrap) => ([wrap.core.0, wrap.core.1], wrap.ends, wrap.off),
+        None => ([0, layers.len()], AtEnds::None, [false; 2]),
     };
     let mut plan = PlanWall::new(
         id,
@@ -143,6 +143,7 @@ fn plan_wall_at(
         core,
     );
     plan.wrap_ends = wrap_ends;
+    plan.wrap_off = wrap_off;
     // A wall whose own choices do not read is joined as if it had none.
     plan.joining = Joining::from_json(recipe.args.get(JOINING)).unwrap_or_default();
     Some(plan)

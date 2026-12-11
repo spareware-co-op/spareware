@@ -317,7 +317,10 @@ function menuRows(event) {
 function gripsRow(piece) {
   if (!straightWall(piece.el.id) || piece.el.id !== S.sel || !canEdit() || many()) return undefined;
   const flips = piece.el.recipe.op === LAYERED ? ' Click its flip arrows, or press Space, to flip it.' : '';
-  const joins = piece.el.recipe.op === LAYERED ? ' Right-click an end dot to allow or disallow joins there.' : '';
+  const joins =
+    piece.el.recipe.op === LAYERED
+      ? ' Right-click an end dot to allow or disallow joins there. Where its type wraps at ends, click the mark by an end to stop or start wrapping there.'
+      : '';
   return `<p class="pad small faint" data-grips-help>Drag an end dot to move that end: the walls that end there go with it. Drag the wall itself to move it square to its line: the walls joined to it go with it.${flips}${joins}</p>${problem(`grips:${piece.el.id}`)}`;
 }
 

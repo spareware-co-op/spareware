@@ -5,12 +5,14 @@ console.log('\n   Wall joins and wrapping');
 //   crates/construct-regen/src/joins.rs app/core/undo.js crates/construct-api/src/cloud/undo.rs
 //   app/core/shapes.js crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs
 //   server/src/geometry.rs crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   app/tools/modify/wall-end-marks.js
 //   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Anna's undo of the drag puts the corner wall back, and the first wall's end with it. A joint's choice is
 // kept by the wall of the lower ID, so she picks that wall and makes the joint a butt in its
 // palette: both pages take the server's new filling of both walls. She lets go of it by clicking
-// off, and Ben picks the same wall, gives it its own wrapping at its ends and switches which wall
-// runs through: Anna's page takes each. Every body both pages built matches the server's, and a
+// off, and Ben picks the same wall: its type wrapping nothing at its ends, it has no wrapping of its
+// own to show, in the palette or by its ends (the marks are 0145's). He switches which wall runs
+// through: Anna's page takes it. Every body both pages built matches the server's, and a
 // fresh load holds what the server has. Nobody changes what the other touched in the last 30 s.
 await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'wall.drag');
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
@@ -85,14 +87,12 @@ check(
   (await ben.locator(`#pv-side select[data-joint="${otherWall}"]`).inputValue()) === 'butt',
   "Ben's palette shows the joint as Anna made it",
 );
-await ben.locator('#pv-side [data-wall-wrap] select[data-wrap="ends"]').selectOption('exterior');
-for (const page of [anna, ben]) {
-  await page.waitForFunction(
-    (w) => window.spare.elements.get(w)?.el.recipe.args.wrapping?.ends === 'exterior' && window.spare.elements.get(w)?.fill?.recipe?.args?.wrap?.ends === 'exterior',
-    keeperWall,
-  );
-}
-pass("Ben gives the wall its own wrapping at its ends, and both pages take it, filled by the server");
+await ben.waitForSelector(`#pv-canvas g.wall-grips[data-grips="${keeperWall}"] [data-wall-end="1"]`);
+check(
+  (await ben.locator('#pv-side [data-wall-wrap]').count()) === 0 &&
+    (await ben.locator('#pv-canvas g.wall-marks [data-wall-wrap-end]').count()) === 0,
+  "its type wrapping nothing at its ends, Ben's page shows no wrapping of the wall's own: none in its palette, no mark by its ends",
+);
 await ben.locator(`#pv-side [data-act="stackjointswitch"][data-joint="${otherWall}"]`).click();
 await bothHold(JSON.stringify({ first: otherWall, kind: 'butt' }), 'Ben switches which wall runs through, and both pages hold it');
 const switched = await until(

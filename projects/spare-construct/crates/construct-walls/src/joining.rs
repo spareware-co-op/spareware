@@ -1,6 +1,6 @@
 //! A wall's own choices for its joins and its wrapping (job 6.1, CON-A4-F2-P2 and P4), as its
 //! record keeps them: whether joins are allowed at each of its ends, how each of its joints is
-//! made, and its own wrapping over its type's. Pure data in one stored spelling each; the join
+//! made, and its wrapping switched off at either end. Pure data in one stored spelling each; the join
 //! rule ([`crate::joins`]) reads them, construct-api's wall commands write them, and
 //! construct-model's FORMAT.md ("Walls") says where they sit in the record (the layered wall's
 //! recipe arguments [`JOINING`] and [`WRAPPING`]).
@@ -11,15 +11,14 @@
 //!   never disagree; a choice naming a wall that no longer meets this one is not read.
 //! - [`Choice`]: the joint's [`JoinKind`] (butt, mitre or square-off) and, for a butt or a
 //!   square-off, which wall runs through ([`Choice::first`]).
-//! - [`OwnWrap`]: the wall's own wrapping at its ends and at its inserts, each over its type's
-//!   where it is given.
+//! - [`OwnWrap`]: whether the wall's wrapping is switched off at each of its ends (the other
+//!   program's control by each end); its type's Wrapping at Ends still says which side wraps.
 //!
 //! Promises: [`Joining::to_json`] and [`OwnWrap::to_json`] write one spelling (keys sorted, as
 //! `serde_json` writes a map), nothing for the defaults, and the readers refuse anything else.
 //! Nothing here is interim.
 
 use crate::error::WallError;
-use crate::wrap::{AtEnds, AtInserts};
 use serde_json::{Map, Value as Json, json};
 use std::collections::BTreeMap;
 
@@ -267,31 +266,37 @@ fn choice(row: &Json, what: &str) -> Result<Choice, WallError> {
     Ok(Choice { kind, first })
 }
 
-/// A wall's own wrapping, each over its type's where it is given.
+/// A wall's own wrapping: whether it is switched off at its start and at its end, the other
+/// program's control by each end of a chosen wall (read from its 2027 on 12 Dec 2026). An end
+/// switched off ends square whatever its type's Wrapping at Ends says; an end not switched off
+/// wraps as the type says. It is kept whatever the type says, so it holds through a change of
+/// the wall's type or of the type's wrapping, as the other program's does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OwnWrap {
-    /// At its free ends.
-    pub ends: Option<AtEnds>,
-    /// At its inserts.
-    pub inserts: Option<AtInserts>,
+    /// Switched off at its start and at its end, by [`WallEnd::index`].
+    pub off: [bool; 2],
 }
 
 impl OwnWrap {
-    /// Its stored form, `{"ends":<choice>,"inserts":<choice>}` with each only when given; `None`
+    /// Whether its wrapping is switched off at `end`.
+    #[must_use]
+    pub fn is_off(&self, end: WallEnd) -> bool {
+        self.off.get(end.index()).copied().unwrap_or(false)
+    }
+
+    /// Its stored form, `{"off":[<end>...]}` naming each end switched off, start first; `None`
     /// when neither is.
     #[must_use]
     pub fn to_json(&self) -> Option<Json> {
-        let mut out = Map::new();
-        if let Some(ends) = self.ends {
-            out.insert("ends".to_owned(), json!(ends.key()));
-        }
-        if let Some(inserts) = self.inserts {
-            out.insert("inserts".to_owned(), json!(inserts.key()));
-        }
-        (!out.is_empty()).then_some(Json::Object(out))
+        let off: Vec<&str> = WallEnd::BOTH
+            .into_iter()
+            .filter(|&end| self.is_off(end))
+            .map(WallEnd::key)
+            .collect();
+        (!off.is_empty()).then(|| json!({ "off": off }))
     }
 
-    /// Reads [`OwnWrap::to_json`]'s form; absent is none given.
+    /// Reads [`OwnWrap::to_json`]'s form; absent is neither end switched off.
     ///
     /// # Errors
     /// [`WallError::Malformed`] for anything that form would not be.
@@ -300,25 +305,20 @@ impl OwnWrap {
             return Ok(Self::default());
         };
         let what = "a wall's own wrapping";
-        let object = value
-            .as_object()
-            .ok_or_else(|| malformed(what, "it is not an object"))?;
-        let text = |key: &str| object.get(key).map(|v| v.as_str().unwrap_or_default());
-        let out = Self {
-            ends: match text("ends") {
-                None => None,
-                Some(key) => Some(
-                    AtEnds::from_key(key).ok_or_else(|| malformed(what, "ends is not a choice"))?,
-                ),
-            },
-            inserts: match text("inserts") {
-                None => None,
-                Some(key) => Some(
-                    AtInserts::from_key(key)
-                        .ok_or_else(|| malformed(what, "inserts is not a choice"))?,
-                ),
-            },
-        };
+        let listed = value
+            .get("off")
+            .and_then(Json::as_array)
+            .ok_or_else(|| malformed(what, "off is not a list"))?;
+        let mut out = Self::default();
+        for key in listed {
+            let end = key
+                .as_str()
+                .and_then(WallEnd::from_key)
+                .ok_or_else(|| malformed(what, "off names an end it has not"))?;
+            if let Some(slot) = out.off.get_mut(end.index()) {
+                *slot = true;
+            }
+        }
         if out.to_json().as_ref() != Some(value) {
             return Err(malformed(what, "it is not in its one spelling"));
         }
@@ -368,15 +368,30 @@ mod tests {
         ] {
             assert!(Joining::from_json(Some(&bad)).is_err(), "{bad}");
         }
-        let own = OwnWrap {
-            ends: Some(AtEnds::Exterior),
-            inserts: None,
-        };
+        let own = OwnWrap { off: [true, false] };
         let text = own.to_json().unwrap();
-        assert_eq!(text.to_string(), r#"{"ends":"exterior"}"#);
+        assert_eq!(text.to_string(), r#"{"off":["start"]}"#);
         assert_eq!(OwnWrap::from_json(Some(&text)).unwrap(), own);
+        assert!(own.is_off(WallEnd::Start) && !own.is_off(WallEnd::End));
+        let both = OwnWrap { off: [true, true] };
+        let text = both.to_json().unwrap();
+        assert_eq!(text.to_string(), r#"{"off":["start","end"]}"#);
+        assert_eq!(OwnWrap::from_json(Some(&text)).unwrap(), both);
+        let end = OwnWrap { off: [false, true] };
+        assert_eq!(end.to_json().unwrap().to_string(), r#"{"off":["end"]}"#);
         assert_eq!(OwnWrap::default().to_json(), None);
-        for bad in [json!({}), json!({"ends": "both"}), json!({"inserts": 1})] {
+        assert_eq!(OwnWrap::from_json(None).unwrap(), OwnWrap::default());
+        for bad in [
+            json!({}),
+            json!({"off": []}),
+            json!({"off": "start"}),
+            json!({"off": ["middle"]}),
+            json!({"off": [1]}),
+            json!({"off": ["end", "start"]}),
+            json!({"off": ["start", "start"]}),
+            json!({"ends": "exterior"}),
+            json!({"off": ["start"], "ends": "exterior"}),
+        ] {
             assert!(OwnWrap::from_json(Some(&bad)).is_err(), "{bad}");
         }
     }

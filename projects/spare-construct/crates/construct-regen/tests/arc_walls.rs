@@ -356,6 +356,58 @@ fn a_free_end_wraps_as_its_type_says() {
 }
 
 #[test]
+fn a_free_end_whose_wrapping_is_switched_off_ends_square() {
+    // As above, its wrapping switched off at its start: there the structure runs to the end
+    // (y = 0), not set back; at its end, (0, 5000) mm, it is still set back 10 mm round the arc.
+    // Switched off at its end instead, the two swap. A fill that lists an end twice, out of
+    // order or by another name is not read.
+    let structure_near = |wrap: &serde_json::Value, start: bool| {
+        let filled = joins::among(&[("W-a", &arc_wall(wrap))]);
+        let wall = ArcWall::of(&filled[0]).unwrap();
+        assert!(Boxes.build(&filled[0]).is_ok());
+        let pieces = wall.joined.as_ref().unwrap();
+        let points = pieces.layers[1].iter().flatten();
+        if start {
+            points
+                .filter(|p| p[0] > 4_000 * MM)
+                .map(|p| p[1])
+                .min()
+                .unwrap()
+        } else {
+            points
+                .filter(|p| p[1] > 4_000 * MM)
+                .map(|p| p[0])
+                .min()
+                .unwrap()
+        }
+    };
+    let off = |ends: serde_json::Value| {
+        json!({ "wrap": { "core": [1, 2], "ends": "exterior", "inserts": "none",
+                          "layers": [true, false, false], "off": ends } })
+    };
+    let mm = |steps: i64| steps as f64 / MM as f64;
+    let at_start = off(json!(["start"]));
+    assert!(mm(structure_near(&at_start, true)).abs() < 0.5);
+    assert!((mm(structure_near(&at_start, false)) - 10.0).abs() < 0.5);
+    let at_end = off(json!(["end"]));
+    assert!((mm(structure_near(&at_end, true)) - 10.0).abs() < 0.5);
+    assert!(mm(structure_near(&at_end, false)).abs() < 0.5);
+    for bad in [
+        json!([]),
+        json!(["end", "start"]),
+        json!(["start", "start"]),
+        json!(["middle"]),
+        json!("start"),
+    ] {
+        let filled = joins::among(&[("W-a", &arc_wall(&off(bad.clone())))]);
+        assert!(
+            ArcWall::of(&filled[0]).is_err() || Boxes.build(&filled[0]).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn two_curved_walls_mitre_where_they_meet() {
     // The quarter circle W-a ends at (0, 5000) mm going -x, its exterior outward (+y). W-b, a
     // quarter of 5 m about (-5000, 5000) mm, starts there going +y, its exterior outward (+x).

@@ -1,6 +1,7 @@
 //! Wrapping (job 6.1, CON-A4-F2-P4): which layers of a wall turn the corner at its free ends and
 //! at the sides of the doors and windows in it, set by the wall type ([`Wrapping`], stored in its
-//! system block from FORMAT.md version 2) with a wall's own choice over it, and where each turned
+//! system block from FORMAT.md version 2) with a wall's own switch at each end over it
+//! ([`crate::OwnWrap`]: an end switched off ends square), and where each turned
 //! layer lies ([`turned`]). Note CON-A4-F2-P4-wall-wrapping says why.
 //!
 //! The rule, as the other program does it (read from its 2027 on 12 Dec 2026, 29 walls' cut lines
@@ -147,15 +148,6 @@ impl Wrapping {
     #[must_use]
     pub fn is_none(self) -> bool {
         self == Self::default()
-    }
-
-    /// This wrapping with a wall's own choices over it: each given choice replaces the type's.
-    #[must_use]
-    pub fn overridden(self, ends: Option<AtEnds>, inserts: Option<AtInserts>) -> Self {
-        Self {
-            ends: ends.unwrap_or(self.ends),
-            inserts: inserts.unwrap_or(self.inserts),
-        }
     }
 }
 

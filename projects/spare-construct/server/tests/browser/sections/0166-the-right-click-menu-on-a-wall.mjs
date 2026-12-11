@@ -1,13 +1,15 @@
 console.log('\n   The right-click menu on a wall');
 // Covers: app/core/menu.js design/ribbon/ribbon.js app/tools/modify/wall-grips.js app/core/selection.js
 //   app/core/nav2d.js app/core/registry.js crates/construct-walls/src/joins/mod.rs
-//   crates/construct-api/src/cloud/walls.rs
+//   crates/construct-api/src/cloud/walls.rs app/tools/modify/wall-end-marks.js
 // Anna picks the first wall and right-clicks its end dot at the corner: the other program's menu in
 // its words, Cancel first, then the wall's own rows (Disallow Join, its J underlined, Change wall's
 // orientation, Select Joined Elements), then Select Previous and Delete, then the zoom rows. She
 // presses J: joins are not allowed at that end, in both browsers; the corner wall still joins the
 // first, stopping on its face, and the first no longer joins it there. The same dot's menu now
-// offers Allow Join: she clicks it, and the end joins again. Two undos leave the wall as it was.
+// offers Allow Join: she clicks it, and the end joins again. Her undo disallows them there again, and
+// a T by that end on the wall's exterior side offers Allow Join, as the other program's (read 12 Dec
+// 2026): she clicks it, and the end joins again. Two more undos leave the wall as it was.
 // The ribbon drawn again while the menu is open, as an edit arriving draws it, leaves the menu open
 // and working: Select Joined Elements then chooses the corner wall alone, and Cancel lets go of it.
 // Ben touches none of it.
@@ -76,9 +78,34 @@ for (const page of [anna, ben]) await disallowedAt(page, []);
 pass('she clicks it, and the end joins again, in both browsers');
 await undoOnce(anna, 'wall.join.end');
 for (const page of [anna, ben]) await disallowedAt(page, ['end']);
+const teeShown = `#pv-canvas g.wall-marks[data-grips="${layeredId}"] [data-wall-join-end="end"]`;
+await anna.waitForSelector(teeShown);
+const centreOf = async (locator, what) => {
+  const box = await boxOf(locator, what);
+  return [box.x + box.width / 2, box.y + box.height / 2];
+};
+const startDot = await centreOf(anna.locator(`${gripsOf(layeredId)} [data-wall-end="0"]`), 'its start dot');
+const endDot = await centreOf(anna.locator(`${gripsOf(layeredId)} [data-wall-end="1"]`), 'its end dot');
+const flipAt = await centreOf(anna.locator(`${gripsOf(layeredId)} [data-wall-flip]`), 'its flip arrows');
+const teeAt = await centreOf(anna.locator(teeShown), 'the Allow Join mark');
+const sideOf = (p) => Math.sign((endDot[0] - startDot[0]) * (p[1] - startDot[1]) - (endDot[1] - startDot[1]) * (p[0] - startDot[0]));
+const apart = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+check(
+  (await anna.locator('#pv-canvas g.wall-marks [data-wall-join-end]').count()) === 1 &&
+    sideOf(flipAt) !== 0 &&
+    sideOf(teeAt) === sideOf(flipAt) &&
+    apart(teeAt, endDot) < apart(teeAt, startDot),
+  "her undo disallows joins there again: a T by that end, on the wall's exterior side, offers Allow Join",
+);
+await anna.mouse.click(...teeAt);
+for (const page of [anna, ben]) await disallowedAt(page, []);
+await anna.waitForFunction(() => !document.querySelector('#pv-canvas g.wall-marks [data-wall-join-end]'));
+pass('she clicks it: the end joins again in both browsers, and the T is gone');
+await undoOnce(anna, 'wall.join.end');
+for (const page of [anna, ben]) await disallowedAt(page, ['end']);
 await undoOnce(anna, 'wall.join.end');
 for (const page of [anna, ben]) await asBefore(page, layeredId, wallAsItWas);
-pass('two undos leave the wall as it was, in both browsers');
+pass('two more undos leave the wall as it was, in both browsers');
 
 await anna.waitForFunction(([w, c]) => (window.spare.elements.get(w)?.fill?.recipe?.args?.joins?.with ?? []).includes(c), [layeredId, cornerId]);
 await rightClickEnd(anna, 0);

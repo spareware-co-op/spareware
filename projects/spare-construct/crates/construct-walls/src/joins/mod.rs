@@ -84,8 +84,11 @@ pub struct PlanWall {
     pub layers: Vec<PlanLayer>,
     /// Its core: the layers `core[0]..core[1]`, its type's two boundaries.
     pub core: [usize; 2],
-    /// How it wraps at a free end: its type's choice, or its own over it.
+    /// How it wraps at a free end: its type's choice.
     pub wrap_ends: AtEnds,
+    /// Whether its wrapping is switched off at its start and at its end (its own
+    /// [`crate::OwnWrap`]): an end switched off ends square.
+    pub wrap_off: [bool; 2],
     /// Its own choices: where joins are allowed, and the choices of the joints it keeps.
     pub joining: Joining,
 }
@@ -109,6 +112,7 @@ impl PlanWall {
             layers,
             core,
             wrap_ends: AtEnds::None,
+            wrap_off: [false; 2],
             joining: Joining::default(),
         }
     }
@@ -191,6 +195,8 @@ struct Wall<'a> {
     core: (usize, usize),
     /// How it wraps at a free end.
     wrap_ends: AtEnds,
+    /// Its wrapping switched off at its start and at its end.
+    wrap_off: [bool; 2],
     /// Its own choices.
     joining: &'a Joining,
     /// The farthest any face is from its line.
@@ -269,6 +275,7 @@ impl<'a> Wall<'a> {
             wraps: w.layers.iter().map(|l| l.wraps).collect(),
             core: (c0, c1),
             wrap_ends: w.wrap_ends,
+            wrap_off: w.wrap_off,
             joining: &w.joining,
             reach: i64::try_from(reach).ok()?,
             z: [within(w.base)?, within(w.top)?],
@@ -984,12 +991,21 @@ fn square(corners: &[P]) -> Option<Vec<Edge>> {
 }
 
 /// A wall's end wrapped as its free-end wrapping says: each layer's edge set back from it, and
-/// each turned part. `None` when nothing turns; an inner `None` when it cannot be laid out.
+/// each turned part. `None` when nothing turns (its wrapping switched off at that end among
+/// them); an inner `None` when it cannot be laid out.
 #[allow(
     clippy::type_complexity,
     reason = "the edges and the turned parts of one end, read once by the caller"
 )]
 fn wrapped(wall: &Wall<'_>, end: End) -> Option<Option<(Vec<Edge>, Vec<(usize, Vec<P>)>)>> {
+    if wall
+        .wrap_off
+        .get(end.stored().index())
+        .copied()
+        .unwrap_or(false)
+    {
+        return None;
+    }
     let (exterior, interior) = wall.wrap_ends.sides();
     if !exterior && !interior {
         return None;
@@ -1166,11 +1182,14 @@ fn set_end(
     }
 }
 
-/// Whether wall `i` wraps at a free end: some end of it would turn a layer.
+/// Whether wall `i` wraps at a free end: some end of it would turn a layer (either, since its
+/// wrapping may be switched off at one).
 fn wraps_at_ends(model: &Model<'_>, i: usize) -> bool {
-    model
-        .wall(i)
-        .is_some_and(|w| matches!(wrapped(w, End::Start), Some(Some(_))))
+    model.wall(i).is_some_and(|w| {
+        [End::Start, End::Finish]
+            .into_iter()
+            .any(|end| matches!(wrapped(w, end), Some(Some(_))))
+    })
 }
 
 /// Wall `me` of `walls` with its joints made and its free ends wrapped: each layer's pieces and

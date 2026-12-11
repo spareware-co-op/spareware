@@ -130,9 +130,10 @@ function wallToolHtml() {
 // The server works every joint out (`filled`'s `joins`: the walls joined and why the others are
 // not); this palette shows what it says and sends a person's choices: how each joint is made and
 // which wall runs through (`wall.join`; a joint's choice is kept by the wall of the lower ID),
-// whether joins are allowed at each end (`wall.join.end`), and the wall's own wrapping over its
-// type's (`wall.wrap`). The type's wrapping is in the wall tool (`wall.type.wrap`). A refusal is
-// the server's reason, under the rows. Nothing is worked out here.
+// whether joins are allowed at each end (`wall.join.end`). The type's wrapping is in the wall tool
+// (`wall.type.wrap`); a wall's own is switched by the marks by its ends, as the other program's
+// (tools/modify/wall-end-marks.js), and has no rows here. A refusal is the server's reason, under the
+// rows. Nothing is worked out here.
 
 const JOIN_KINDS = [
   ['mitre', 'Mitre'],
@@ -192,14 +193,7 @@ function wallJoinsHtml(piece) {
   }
   html += '</table>';
   for (const why of joins.unjoined ?? []) html += `<p class="pad small faint" data-unjoined>${esc(why)}</p>`;
-  html += problem(`joins:${e.id}`);
-  const wrapping = e.recipe.args.wrapping ?? {};
-  const byType = '<option value="type">By its type</option>';
-  html += `<span class="lbl">Wrapping of this wall</span><table class="props" data-wall-wrap="${esc(e.id)}">`;
-  html += prow('At ends', wrapSelect('stackwallwrap', 'ends', WRAP_ENDS, wrapping.ends ?? 'type', byType));
-  html += prow('At inserts', wrapSelect('stackwallwrap', 'inserts', WRAP_INSERTS, wrapping.inserts ?? 'type', byType));
-  html += '</table>';
-  return html + problem(`wrap:${e.id}`);
+  return html + problem(`joins:${e.id}`);
 }
 
 CHG.stackjoint = (select) => {
@@ -221,9 +215,6 @@ ACT.stackjointswitch = (button) => {
 };
 CHG.stackjoinend = (select) => {
   if (S.sel) manage('wall.join.end', { element: S.sel, at: select.dataset.end, allow: select.value === 'yes' }, `joins:${S.sel}`);
-};
-CHG.stackwallwrap = (select) => {
-  if (S.sel) manage('wall.wrap', { element: S.sel, [select.dataset.wrap]: select.value }, `wrap:${S.sel}`);
 };
 CHG.stacktypewrap = (select) => {
   const view = wallTypes();

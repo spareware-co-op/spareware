@@ -1,12 +1,18 @@
 console.log("\n   A wall type's layers, edited on the page");
 // Covers: app/tools/architecture/wall-type.js app/core/plan.js app/core/registry.js
+//   app/tools/modify/wall-end-marks.js crates/construct-walls/src/joining.rs
+//   crates/construct-walls/src/joins/mod.rs crates/construct-regen/src/walls.rs
+//   crates/construct-regen/src/wall_plan.rs
 //   crates/construct-walls/ crates/construct-slabs/src/layers.rs crates/construct-api/src/cloud/walls.rs
 // Anna chooses the Concrete 200 wall the section before drew and lined (225 mm: a 12.5 mm finish
 // either side of 200 mm of concrete), opens Edit Type, and edits its layers in Edit Assembly as the
 // other program's box has them (read from it, 2027, 11 Dec 2026): a layer inserted in the core and
 // moved up out of it wraps; a layer of no thickness is refused in its words; a substrate outside a
 // finish 1 is in order, a structure outside a substrate is not. OK and OK send the layers, core and
-// wrapping as one step: the server's type and Ben's wall follow, and Anna's undo takes it all back.
+// wrapping as one step: the server's type and Ben's wall follow. Its type wrapping at its ends, a
+// mark by each end of the chosen wall, on its interior side, offers to stop it wrapping there, as the
+// other program's (read 12 Dec 2026): a click on the one at its end ends it square, in both
+// browsers, and a click again wraps it; two undos leave it as it was. Anna's undo takes it all back.
 const wtWallOf = () =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && p.el.props['@type'] === 'wall-concrete-200')
     ?.el.id;
@@ -162,6 +168,73 @@ await ben.waitForFunction(
   [wtWall, 4],
 );
 pass("Ben's page draws the wall again in its four layers");
+
+// The wrapping at each end of the chosen wall, by the marks by its ends.
+const wtGrips = `#pv-canvas g.wall-grips[data-grips="${wtWall}"]`;
+const wtMarks = `#pv-canvas g.wall-marks[data-grips="${wtWall}"]`;
+const wtOffAt = (page, want) =>
+  page.waitForFunction(
+    ([w, text]) => {
+      const piece = window.spare.elements.get(w);
+      const own = JSON.stringify(piece?.el.recipe.args.wrapping?.off ?? []);
+      return own === text && JSON.stringify(piece?.fill?.recipe?.args?.wrap?.off ?? []) === text;
+    },
+    [wtWall, JSON.stringify(want)],
+  );
+const wtCentre = async (locator, what) => {
+  const box = await boxOf(locator, what);
+  return [box.x + box.width / 2, box.y + box.height / 2];
+};
+const wtWrapUndo = async () => {
+  await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'wall.wrap');
+  await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+};
+const wtWrapBefore = await anna.evaluate((w) => JSON.stringify(window.spare.elements.get(w)?.el ?? null), wtWall);
+await anna.waitForSelector(`${wtMarks} [data-wall-wrap-end="end"]`);
+const wtMarksNow = () =>
+  anna
+    .locator(`${wtMarks} [data-wall-wrap-end]`)
+    .evaluateAll((marks) => marks.map((m) => `${m.dataset.wallWrapEnd} ${m.dataset.wraps} ${m.getAttribute('aria-label')}`));
+check(
+  JSON.stringify(await wtMarksNow()) === JSON.stringify(['start true Stop wrapping at its start', 'end true Stop wrapping at its end']),
+  'its type wrapping at its ends, a mark by each end of the chosen wall offers to stop it wrapping there',
+);
+const wtStart = await wtCentre(anna.locator(`${wtGrips} [data-wall-end="0"]`), 'its start dot');
+const wtEnd = await wtCentre(anna.locator(`${wtGrips} [data-wall-end="1"]`), 'its end dot');
+const wtFlip = await wtCentre(anna.locator(`${wtGrips} [data-wall-flip]`), 'its flip arrows');
+const wtMark = await wtCentre(anna.locator(`${wtMarks} [data-wall-wrap-end="end"]`), 'the mark by its end');
+const wtSide = (p) => Math.sign((wtEnd[0] - wtStart[0]) * (p[1] - wtStart[1]) - (wtEnd[1] - wtStart[1]) * (p[0] - wtStart[0]));
+const wtFrom = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+check(
+  wtSide(wtFlip) !== 0 && wtSide(wtMark) === -wtSide(wtFlip) && wtFrom(wtMark, wtEnd) < wtFrom(wtMark, wtStart),
+  "the one by its end sits by that end on the wall's interior side, across it from the flip arrows",
+);
+await anna.mouse.click(...wtMark);
+for (const page of [anna, ben]) await wtOffAt(page, ['end']);
+await anna.waitForSelector(`${wtMarks} [data-wall-wrap-end="end"][data-wraps="false"]`);
+check(
+  JSON.stringify(await wtMarksNow()) === JSON.stringify(['start true Stop wrapping at its start', 'end false Wrap at its end']),
+  "she clicks it: the wall stops wrapping at its end, filled so by the server in both browsers, and that mark now offers to wrap it again",
+);
+await anna.mouse.click(...wtMark);
+for (const page of [anna, ben]) await wtOffAt(page, []);
+check(
+  (await anna.evaluate((w) => window.spare.elements.get(w)?.el.recipe.args.wrapping, wtWall)) === undefined,
+  'a click again wraps it there: the wall keeps no wrapping of its own',
+);
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 4000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, wrapped at one end and at both, matches the server's`);
+}
+await wtWrapUndo();
+for (const page of [anna, ben]) await wtOffAt(page, ['end']);
+await wtWrapUndo();
+for (const page of [anna, ben]) {
+  await page.waitForFunction(([w, text]) => JSON.stringify(window.spare.elements.get(w)?.el ?? null) === text, [wtWall, wtWrapBefore]);
+}
+pass('two undos leave the wall as it was, in both browsers');
 
 // Cancel keeps nothing: a deleted layer in Edit Assembly, then Cancel in Type Properties.
 await anna.click('#pv-side [data-act="stackedittype"]');

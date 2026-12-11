@@ -8,7 +8,7 @@ A layered wall's layers stopped flush at every free end and at every opening's s
 
 ## The rule
 
-Each layer has a flag, wraps or not (job 3.4; only a shell layer may wrap). The wall type says where its layers wrap: at free ends (none, exterior or interior) and at inserts (none, exterior, interior or both). A wall may choose either for itself, over its type's (`wall.wrap`), or read its type's again.
+Each layer has a flag, wraps or not (job 3.4; only a shell layer may wrap). The wall type says where its layers wrap: at free ends (none, exterior or interior) and at inserts (none, exterior, interior or both). Where its type wraps at ends, a wall's wrapping may be switched off at either end, as the other program's control by each end of a chosen wall (read from its 2027, 12 Dec 2026, piece A251): that end stops square, every layer flush, while the other turns as the type says (`wall.wrap`, `{element, at, wrap}`). A type that wraps nothing at ends refuses it in the other program's words, "End wrapping is disabled in wall type."; the switches outlast a change of the wall's type. Wrapping at inserts is the type's alone.
 
 - A layer turns where its flag says it wraps and its side wraps there. A free end is a wall end where no joint is made (no wall meets it, or joins are not allowed there, or the rule leaves the joint unjoined). An insert is a door or a placed family's opening; a plain wall opening is a hole and never wraps.
 - At a free end a turned layer runs across the end of every layer between it and the core, across the core, and on across the far side's layers to the inner face of the far side's outermost layer whose priority is the same as its own or stronger (1 the strongest); where the far side has none, to the core's far face. A membrane has no priority: it never stops a turn, and one that wraps is 0 thick and turns nothing. So a cladding (finish 1, priority 4) stops at the core's far face when the interior is a substrate (2) and a finish 2 (5), the substrate not covered, and covers that substrate when the interior finish is a finish 1; a finish 2 turned covers every interior layer inside the interior finish 2.
@@ -41,7 +41,7 @@ So the turned layers fill exactly what the set-back layers give up: the pieces o
 ## Where the answer lives
 
 - The type's wrapping: its `@system.wall` text, version 2, only when it wraps something; a type that wraps nothing keeps version 1, so every type made before keeps its bytes.
-- A wall's own: its recipe argument `wrapping`, only when it has one.
+- A wall's own: its recipe argument `wrapping`, `{"off":[...]}`, the ends it is switched off at, only when it has one (construct-model's FORMAT.md).
 - Derived: the regenerator fills the wall's recipe with `wrap` (its wrapping with each layer's flag and the core) when it wraps anything, so both builders and the page read one answer. A wall that wraps nothing is filled exactly as before.
 - Free ends are among the joined pieces (the recipe's `joins`), so every builder that builds joined pieces builds them. Inserts are the kernel builder's: each layer's own cutters are in the body's `grown`, and each turned part is a piece of its layer in the body and the displays. The stand-in builds its one box as before.
 

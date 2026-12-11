@@ -1084,34 +1084,20 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
         .await
         .unwrap_err();
     assert!(refused.contains("not an end"), "{refused}");
-    // A wall's own wrapping, and `type` to read its type's again (Ben's claim on W-1 run out).
+    // A wall's wrapping at an end is refused while its type does not wrap at ends, in the other
+    // program's words (Ben's claim on W-1 run out).
     stack.later();
-    let own = json!({ "element": "W-1", "ends": "exterior" });
-    undone_and_redone(&stack, "wall.wrap", own).await;
-    let wrapping = |record: &Element| record.recipe.args.get("wrapping").cloned();
-    assert_eq!(
-        wrapping(&stack.record("W-1").await.unwrap()),
-        Some(json!({ "ends": "exterior" }))
-    );
-    stack
-        .edit("wall.wrap", json!({ "element": "W-1", "ends": "type" }))
+    let refused = stack
+        .edit(
+            "wall.wrap",
+            json!({ "element": "W-1", "at": "start", "wrap": false }),
+        )
         .await
-        .unwrap();
-    assert_eq!(wrapping(&stack.record("W-1").await.unwrap()), None);
-    for (args, words) in [
-        (
-            json!({ "element": "W-1", "ends": "both" }),
-            "not a wrapping at ends",
-        ),
-        (json!({ "element": "W-1" }), "needs a wrapping"),
-        (
-            json!({ "element": PARTITION, "ends": "none" }),
-            "not a layered wall",
-        ),
-    ] {
-        let refused = stack.edit("wall.wrap", args.clone()).await.unwrap_err();
-        assert!(refused.contains(words), "{args}: {refused}");
-    }
+        .unwrap_err();
+    assert!(
+        refused.contains("End wrapping is disabled in wall type."),
+        "{refused}"
+    );
     // A wall type's wrapping: version 2 of its text, listed with its layers, kept by an edit of
     // its layers that sends none.
     let wrap = json!({ "type": PARTITION, "ends": "exterior", "inserts": "both" });
@@ -1143,6 +1129,58 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
         listed.assembly["wrap"],
         json!({ "ends": "exterior", "inserts": "both" })
     );
+    // Its type wrapping at ends now, W-1's wrapping is switched off at its start: one entry, kept
+    // as the end it names; at its end too, both kept; switched on again at both, nothing kept.
+    let off = json!({ "element": "W-1", "at": "start", "wrap": false });
+    undone_and_redone(&stack, "wall.wrap", off).await;
+    let wrapping = |record: &Element| record.recipe.args.get("wrapping").cloned();
+    assert_eq!(
+        wrapping(&stack.record("W-1").await.unwrap()),
+        Some(json!({ "off": ["start"] }))
+    );
+    stack
+        .edit(
+            "wall.wrap",
+            json!({ "element": "W-1", "at": "end", "wrap": false }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        wrapping(&stack.record("W-1").await.unwrap()),
+        Some(json!({ "off": ["start", "end"] }))
+    );
+    assert!(stack.bounds("W-1").await.is_ok());
+    for at in ["start", "end"] {
+        stack
+            .edit(
+                "wall.wrap",
+                json!({ "element": "W-1", "at": at, "wrap": true }),
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(wrapping(&stack.record("W-1").await.unwrap()), None);
+    for (args, words) in [
+        (
+            json!({ "element": "W-1", "at": "middle", "wrap": false }),
+            "not an end",
+        ),
+        (
+            json!({ "element": "W-1", "wrap": false }),
+            "an end: start or end",
+        ),
+        (
+            json!({ "element": "W-1", "at": "start" }),
+            "whether that end wraps",
+        ),
+        (
+            json!({ "element": PARTITION, "at": "start", "wrap": false }),
+            "not a layered wall",
+        ),
+    ] {
+        let refused = stack.edit("wall.wrap", args.clone()).await.unwrap_err();
+        assert!(refused.contains(words), "{args}: {refused}");
+    }
     // A wall of it is filled with the wrapping, and builds.
     assert!(stack.bounds("W-1").await.is_ok());
 }
@@ -1347,7 +1385,11 @@ async fn a_wall_dragged_moves_square_to_its_line_with_the_walls_joined_to_it() {
             "{args}"
         );
     }
-    assert_eq!(stack.record("W-1").await.unwrap(), before, "nothing was written");
+    assert_eq!(
+        stack.record("W-1").await.unwrap(),
+        before,
+        "nothing was written"
+    );
 
     stack
         .edit(
@@ -1361,10 +1403,22 @@ async fn a_wall_dragged_moves_square_to_its_line_with_the_walls_joined_to_it() {
         let id = id.to_owned();
         async move { ends(&stack.record(&id).await.unwrap()) }
     };
-    assert_eq!(wall("W-1").await, [stored_at(0, 1000), stored_at(4000, 1000)]);
-    assert_eq!(wall("W-2").await, [stored_at(4000, 1000), stored_at(4000, 3000)]);
-    assert_eq!(wall("W-3").await, [stored_at(2000, 3000), stored_at(2000, 1000)]);
-    assert_eq!(stack.record("D-1").await.unwrap().props["@host.along"], along);
+    assert_eq!(
+        wall("W-1").await,
+        [stored_at(0, 1000), stored_at(4000, 1000)]
+    );
+    assert_eq!(
+        wall("W-2").await,
+        [stored_at(4000, 1000), stored_at(4000, 3000)]
+    );
+    assert_eq!(
+        wall("W-3").await,
+        [stored_at(2000, 3000), stored_at(2000, 1000)]
+    );
+    assert_eq!(
+        stack.record("D-1").await.unwrap().props["@host.along"],
+        along
+    );
     undone_and_redone(
         &stack,
         "wall.drag",
@@ -1677,9 +1731,7 @@ async fn a_walls_top_attached_to_a_pitched_roof_is_one_sloped_face_in_its_unders
 /// A floor `id` of the default concrete 200 type on First, a rectangle from (`x0`, `y0`) to
 /// (`x1`, `y1`) mm, its edges named after it.
 fn floor_on_first(id: &str, [x0, y0]: [i64; 2], [x1, y1]: [i64; 2]) -> Value {
-    let at = |edge: &str, x: i64, y: i64| {
-        json!({ "id": format!("{id}-{edge}"), "at": [x.to_string(), y.to_string()] })
-    };
+    let at = |edge: &str, x: i64, y: i64| json!({ "id": format!("{id}-{edge}"), "at": [x.to_string(), y.to_string()] });
     json!({ "element": id, "type": "floor-concrete-200", "level": "L-1",
             "boundary": { "outer": [at("a", x0, y0), at("b", x1, y0), at("c", x1, y1),
                                     at("d", x0, y1)] } })
@@ -1698,11 +1750,17 @@ async fn a_walls_top_and_base_are_attached_to_floors_and_detached() {
     a_partition(&stack).await;
     stack.edit("floor.defaults", json!({})).await.unwrap();
     stack
-        .edit("floor.create", floor_on_first("F-1", [-1000, -1000], [2000, 1000]))
+        .edit(
+            "floor.create",
+            floor_on_first("F-1", [-1000, -1000], [2000, 1000]),
+        )
         .await
         .unwrap();
     stack
-        .edit("floor.create", floor_on_first("F-2", [3000, -1000], [5000, 1000]))
+        .edit(
+            "floor.create",
+            floor_on_first("F-2", [3000, -1000], [5000, 1000]),
+        )
         .await
         .unwrap();
     let top = json!({ "element": "W-1", "attach": "top", "to": "F-1" });
@@ -1722,7 +1780,9 @@ async fn a_walls_top_and_base_are_attached_to_floors_and_detached() {
     .unwrap()
     .unwrap();
     let mm = |v: i32| {
-        Value::String(construct_params::Value::Length(construct_params::Length::from_mm(v)).stored())
+        Value::String(
+            construct_params::Value::Length(construct_params::Length::from_mm(v)).stored(),
+        )
     };
     let corner = |x: i32, y: i32| json!([mm(x), mm(y)]);
     assert_eq!(
@@ -1749,15 +1809,24 @@ async fn a_walls_top_and_base_are_attached_to_floors_and_detached() {
     };
     assert_eq!(value("wall.top-attached").as_deref(), Some("yesno:yes"));
     assert_eq!(value("wall.base-attached").as_deref(), Some("yesno:no"));
-    let top_row = rows.iter().find(|row| row.id == "wall.top-attached").unwrap();
+    let top_row = rows
+        .iter()
+        .find(|row| row.id == "wall.top-attached")
+        .unwrap();
     assert_eq!(top_row.name, "Top is Attached");
     assert_eq!(top_row.from, "read-only");
 
     let again = stack.edit("wall.attach", top.clone()).await.unwrap_err();
     assert_eq!(again, "W-1's top is already attached to F-1.");
     for (to, refusal) in [
-        ("L-1", "A wall's top or base is attached to a floor, a ceiling or a roof; First is not one."),
-        ("W-1", "A wall's top or base is attached to a floor, a ceiling or a roof; W-1 is not one."),
+        (
+            "L-1",
+            "A wall's top or base is attached to a floor, a ceiling or a roof; First is not one.",
+        ),
+        (
+            "W-1",
+            "A wall's top or base is attached to a floor, a ceiling or a roof; W-1 is not one.",
+        ),
         ("F-9", "F-9 is not in this model."),
     ] {
         let args = json!({ "element": "W-1", "attach": "top", "to": to });
@@ -1779,13 +1848,24 @@ async fn a_walls_top_and_base_are_attached_to_floors_and_detached() {
     assert_eq!(stack.rows("piece").await, before, "nothing written");
 
     stack
-        .edit("wall.attach", json!({ "element": "W-1", "attach": "top", "to": "F-2" }))
+        .edit(
+            "wall.attach",
+            json!({ "element": "W-1", "attach": "top", "to": "F-2" }),
+        )
         .await
         .unwrap();
     let wall = stack.record("W-1").await.unwrap();
-    assert_eq!(wall.recipe.args["attached"], json!({ "top": ["F-1", "F-2"] }));
+    assert_eq!(
+        wall.recipe.args["attached"],
+        json!({ "top": ["F-1", "F-2"] })
+    );
 
-    undone_and_redone(&stack, "wall.detach", json!({ "element": "W-1", "to": "F-1" })).await;
+    undone_and_redone(
+        &stack,
+        "wall.detach",
+        json!({ "element": "W-1", "to": "F-1" }),
+    )
+    .await;
     let wall = stack.record("W-1").await.unwrap();
     assert_eq!(wall.recipe.args["attached"], json!({ "top": ["F-2"] }));
     let missing = json!({ "element": "W-1", "to": "F-1" });
@@ -1797,7 +1877,10 @@ async fn a_walls_top_and_base_are_attached_to_floors_and_detached() {
     let wall = stack.record("W-1").await.unwrap();
     assert!(!wall.recipe.args.contains_key("attached"));
     assert_eq!(
-        stack.edit("wall.detach", json!({ "element": "W-1" })).await.unwrap_err(),
+        stack
+            .edit("wall.detach", json!({ "element": "W-1" }))
+            .await
+            .unwrap_err(),
         "W-1 is not attached to anything."
     );
 }
@@ -1829,7 +1912,10 @@ async fn a_walls_base_and_top_are_set_as_its_constraints_and_its_shape_arrows_se
         let base = props("@level.offset").await;
         let steps = |text: String| text.rsplit(':').next().unwrap().parse::<i64>().unwrap();
         let base = base.map_or(0, |text| steps(text) / 6400);
-        stack.bounds("W-1").await.map(|(lo, hi)| [base, hi[2] - lo[2]])
+        stack
+            .bounds("W-1")
+            .await
+            .map(|(lo, hi)| [base, hi[2] - lo[2]])
     };
     assert_eq!(span().await, Ok([0, 3000]));
 
@@ -1845,7 +1931,9 @@ async fn a_walls_base_and_top_are_set_as_its_constraints_and_its_shape_arrows_se
     assert_eq!(span().await, Ok([250, 2500]));
     assert_eq!(props("@top.level").await, None);
     // The base arrow of an unconnected wall keeps its top: offset and height together.
-    set(json!({ "offset": "-350 mm", "height": "3100 mm" })).await.unwrap();
+    set(json!({ "offset": "-350 mm", "height": "3100 mm" }))
+        .await
+        .unwrap();
     assert_eq!(span().await, Ok([-350, 3100]));
     // Its top arrow: the height alone.
     set(json!({ "height": "2900 mm" })).await.unwrap();
@@ -1877,13 +1965,22 @@ async fn a_walls_base_and_top_are_set_as_its_constraints_and_its_shape_arrows_se
             json!({ "height": "2 m", "top_offset": "100 mm" }),
             "A top offset is measured from a top level; an unconnected top has none.",
         ),
-        (json!({ "height": "0" }), "W-1 would be 0 mm high: a top is above its base."),
-        (json!({ "offset": "a lot" }), "Elevation: \"a lot\" is not a number"),
+        (
+            json!({ "height": "0" }),
+            "W-1 would be 0 mm high: a top is above its base.",
+        ),
+        (
+            json!({ "offset": "a lot" }),
+            "Elevation: \"a lot\" is not a number",
+        ),
         (
             json!({ "offset": "4 m" }),
             "W-1's top would be -900 mm from its base: a top is above its base.",
         ),
-        (json!({ "level": "L-9" }), "There is no level L-9 in this model."),
+        (
+            json!({ "level": "L-9" }),
+            "There is no level L-9 in this model.",
+        ),
     ] {
         assert_eq!(set(args.clone()).await, Err(words.to_owned()), "{args}");
     }
@@ -1899,7 +1996,11 @@ async fn a_walls_base_and_top_are_set_as_its_constraints_and_its_shape_arrows_se
             .await,
         Err("W-9 is not in this model.".to_owned())
     );
-    assert_eq!(stack.record("W-1").await.unwrap(), before, "nothing was written");
+    assert_eq!(
+        stack.record("W-1").await.unwrap(),
+        before,
+        "nothing was written"
+    );
     // An unconnected top has no top offset to change.
     set(json!({ "height": "2 m" })).await.unwrap();
     assert_eq!(

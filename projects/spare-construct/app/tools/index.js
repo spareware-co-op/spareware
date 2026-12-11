@@ -52,6 +52,7 @@ import './modify/array.js';
 import './modify/align.js';
 import './modify/offset.js';
 import './modify/wall-grips.js';
+import './modify/wall-end-marks.js';
 import './modify/boundary-grips.js';
 import './modify/grips-slabs.js';
 import './modify/grips-voids.js';

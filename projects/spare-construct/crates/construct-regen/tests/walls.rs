@@ -520,9 +520,10 @@ fn a_layered_walls_layers_are_read_from_its_type() {
     assert!(refused.message.contains("plain"), "{}", refused.message);
 }
 
-/// A wall's wrapping is filled from its type, each choice replaced by the wall's own where its
-/// record gives one, with each layer's flag and the core; a wall that wraps nothing is filled as
-/// before, with no `wrap`; a wall's own wrapping that does not read fails in words.
+/// A wall's wrapping is filled from its type, with each layer's flag and the core; a wall that
+/// wraps nothing is filled as before, with no `wrap`. The ends its own wrapping is switched off at
+/// are listed under `off`, start first, where its type wraps at ends, and nowhere else; an own
+/// wrapping that does not read (the old whole-wall choice among them) fails in words.
 #[test]
 fn a_walls_wrapping_is_filled_from_its_type_and_its_own() {
     use construct_walls::{AtEnds, AtInserts, Wrapping};
@@ -534,45 +535,58 @@ fn a_walls_wrapping_is_filled_from_its_type_and_its_own() {
         !filled.args.contains_key("wrap"),
         "the default partition wraps nothing"
     );
-    let wrapping = Wrapping {
+    let wrapped_type = |wrapping: Wrapping| {
+        let assembly = assembly_of(&ty).unwrap().with_wrapping(wrapping);
+        with_assembly(ty.clone(), &assembly).unwrap()
+    };
+    let both = wrapped_type(Wrapping {
         ends: AtEnds::Exterior,
         inserts: AtInserts::Both,
-    };
-    let assembly = assembly_of(&ty).unwrap().with_wrapping(wrapping);
-    let wrapped_type = with_assembly(ty.clone(), &assembly).unwrap();
-    let filled = walls::filled(&element.recipe, &context, &element, Some(&wrapped_type)).unwrap();
+    });
+    let filled = walls::filled(&element.recipe, &context, &element, Some(&both)).unwrap();
     assert_eq!(
         filled.args["wrap"],
         json!({ "core": [1, 2], "ends": "exterior", "inserts": "both",
                 "layers": [true, false, true] })
     );
-    // The wall's own choice over its type's, one at a time.
+    // Switched off at its end, then at both.
     let mut own = element.clone();
     own.recipe
         .args
-        .insert("wrapping".to_owned(), json!({ "inserts": "none" }));
-    let filled = walls::filled(&own.recipe, &context, &own, Some(&wrapped_type)).unwrap();
-    assert_eq!(filled.args["wrap"]["inserts"], "none");
-    assert_eq!(filled.args["wrap"]["ends"], "exterior");
-    // Its own wrapping where its type wraps nothing.
-    own.recipe
-        .args
-        .insert("wrapping".to_owned(), json!({ "ends": "interior" }));
-    let filled = walls::filled(&own.recipe, &context, &own, Some(&ty)).unwrap();
-    assert_eq!(filled.args["wrap"]["ends"], "interior");
-    assert_eq!(filled.args["wrap"]["inserts"], "none");
-    // Both its own choices none over a type that wraps: nothing wraps.
-    own.recipe.args.insert(
-        "wrapping".to_owned(),
-        json!({ "ends": "none", "inserts": "none" }),
+        .insert("wrapping".to_owned(), json!({ "off": ["end"] }));
+    let filled = walls::filled(&own.recipe, &context, &own, Some(&both)).unwrap();
+    assert_eq!(
+        filled.args["wrap"],
+        json!({ "core": [1, 2], "ends": "exterior", "inserts": "both",
+                "layers": [true, false, true], "off": ["end"] })
     );
-    let filled = walls::filled(&own.recipe, &context, &own, Some(&wrapped_type)).unwrap();
-    assert!(!filled.args.contains_key("wrap"));
     own.recipe
         .args
-        .insert("wrapping".to_owned(), json!({ "ends": "sideways" }));
-    let refused = walls::filled(&own.recipe, &context, &own, Some(&ty)).unwrap_err();
-    assert_eq!(refused.code, "BadWrapping");
+        .insert("wrapping".to_owned(), json!({ "off": ["start", "end"] }));
+    let filled = walls::filled(&own.recipe, &context, &own, Some(&both)).unwrap();
+    assert_eq!(filled.args["wrap"]["off"], json!(["start", "end"]));
+    // A type that wraps at inserts alone: the switch means nothing, and is not listed.
+    let inserts = wrapped_type(Wrapping {
+        ends: AtEnds::None,
+        inserts: AtInserts::Both,
+    });
+    let filled = walls::filled(&own.recipe, &context, &own, Some(&inserts)).unwrap();
+    assert_eq!(
+        filled.args["wrap"],
+        json!({ "core": [1, 2], "ends": "none", "inserts": "both",
+                "layers": [true, false, true] })
+    );
+    // A type that wraps nothing: no wrap at all.
+    let filled = walls::filled(&own.recipe, &context, &own, Some(&ty)).unwrap();
+    assert!(!filled.args.contains_key("wrap"));
+    for bad in [
+        json!({ "ends": "interior" }),
+        json!({ "off": ["sideways"] }),
+    ] {
+        own.recipe.args.insert("wrapping".to_owned(), bad);
+        let refused = walls::filled(&own.recipe, &context, &own, Some(&ty)).unwrap_err();
+        assert_eq!(refused.code, "BadWrapping");
+    }
 }
 
 /// Walls joined at an angle off every whole ratio keep, at their free ends, the corners their

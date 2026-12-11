@@ -647,6 +647,55 @@ fn a_disallowed_end_is_left_square() {
     );
 }
 
+/// A free end whose wrapping is switched off (the other program's control by each end of a chosen
+/// wall, read from its 2027 on 12 Dec 2026) stops square there, every layer flush, while its other
+/// end turns as its type says; switched off at both, it is laid out as a wall that wraps nothing. On the
+/// interior the same.
+#[test]
+fn a_free_end_whose_wrapping_is_switched_off_ends_square() {
+    let xs = |c: &[[i64; 2]]| {
+        let mut x: Vec<i64> = c.iter().map(|q| q[0]).collect();
+        x.sort_unstable();
+        x.dedup();
+        x
+    };
+    let mut w = wall("W", [0, 0], [3000, 0], &FIVE);
+    w.wrap_ends = AtEnds::Exterior;
+    w.wrap_off = [true, false];
+    let js = joined(&[w.clone()], "W");
+    // The cladding: its strip and one turn, at its end.
+    assert_eq!(js.layers[0].len(), 2);
+    assert_eq!(xs(&steps_of(&js.layers[0][0])), [0, steps(3000)]);
+    assert_eq!(xs(&steps_of(&js.layers[1][0])), [0, steps(2980)]);
+    assert_eq!(xs(&steps_of(&js.layers[3][0])), [0, steps(2980)]);
+    assert_eq!(xs(&steps_of(&js.layers[4][0])), [0, steps(3000)]);
+    tiles(&[&js], area(&[[0, 30_000, -1175, 1175]]));
+    w.wrap_off = [false, true];
+    let je = joined(&[w.clone()], "W");
+    assert_eq!(je.layers[0].len(), 2);
+    assert_eq!(xs(&steps_of(&je.layers[1][0])), [steps(20), steps(3000)]);
+    assert_eq!(xs(&steps_of(&je.layers[3][0])), [steps(20), steps(3000)]);
+    tiles(&[&je], area(&[[0, 30_000, -1175, 1175]]));
+    // Both off: as a wall that wraps nothing and meets nothing, no pieces of its own (its
+    // builder lays its plain strips).
+    w.wrap_off = [true, true];
+    let jb = joined(&[w.clone()], "W");
+    assert!(
+        jb.layers.is_empty() && jb.with.is_empty(),
+        "{:?}",
+        jb.layers
+    );
+    let mut i = w.clone();
+    i.wrap_ends = AtEnds::Interior;
+    i.wrap_off = [true, false];
+    let ji = joined(&[i], "W");
+    assert_eq!(ji.layers[4].len(), 2);
+    assert_eq!(xs(&steps_of(&ji.layers[3][0])), [0, steps(2985)]);
+    assert_eq!(xs(&steps_of(&ji.layers[1][0])), [0, steps(2985)]);
+    assert_eq!(xs(&steps_of(&ji.layers[0][0])), [0, steps(3000)]);
+    tiles(&[&ji], area(&[[0, 30_000, -1175, 1175]]));
+}
+
 /// A free end wrapped on the exterior: the cladding turns across the cavity, sheathing and frame
 /// to the frame's inner face (the lining, a finish as strong as it, stops it there); those three
 /// stop short by the cladding; the lining runs flush. On the interior the lining turns across the

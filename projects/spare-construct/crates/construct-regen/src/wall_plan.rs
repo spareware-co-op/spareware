@@ -46,7 +46,7 @@
 
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{Length, Value};
-use construct_walls::{AtEnds, AtInserts};
+use construct_walls::{AtEnds, AtInserts, WallEnd};
 use serde_json::Value as Json;
 
 /// The operation of a layered wall.
@@ -550,8 +550,9 @@ pub struct Joints {
 pub const JOINS: &str = "joins";
 
 /// The argument a regenerator fills with a layered wall's wrapping, when it wraps anything:
-/// `{"core":[e,i],"ends":<choice>,"inserts":<choice>,"layers":[<wraps>...]}`. Derived, never
-/// stored.
+/// `{"core":[e,i],"ends":<choice>,"inserts":<choice>,"layers":[<wraps>...],"off":[<end>...]}`,
+/// `off` (the ends its wrapping is switched off at, start first) only when there are any and its
+/// type wraps at ends. Derived, never stored.
 pub const WRAP: &str = "wrap";
 
 /// A layered wall's wrapping, as its filled recipe gives it ([`WRAP`]).
@@ -565,6 +566,8 @@ pub struct Wrap {
     pub layers: Vec<bool>,
     /// Its core: the layers `core.0..core.1`.
     pub core: (usize, usize),
+    /// Its wrapping switched off at its start and at its end.
+    pub off: [bool; 2],
 }
 
 /// The wrapping a filled `wrap` argument gives, checked against the wall's `count` layers.
@@ -605,11 +608,33 @@ fn wrap_of(value: Option<&Json>, count: usize) -> Result<Option<Wrap>, GeometryE
     if layers.len() != count || core.0 >= core.1 || core.1 > count {
         return Err(bad());
     }
+    // The ends switched off, each once and start first, as the fill writes them.
+    let mut off = [false; 2];
+    if let Some(listed) = value.get("off") {
+        let listed = listed.as_array().ok_or_else(bad)?;
+        let mut last = None;
+        for key in listed {
+            let end = key.as_str().and_then(WallEnd::from_key).ok_or_else(bad)?;
+            if listed.is_empty()
+                || last.is_some_and(|before: WallEnd| before.index() >= end.index())
+            {
+                return Err(bad());
+            }
+            if let Some(slot) = off.get_mut(end.index()) {
+                *slot = true;
+            }
+            last = Some(end);
+        }
+        if last.is_none() {
+            return Err(bad());
+        }
+    }
     Ok(Some(Wrap {
         ends,
         inserts,
         layers,
         core,
+        off,
     }))
 }
 
