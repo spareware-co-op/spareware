@@ -54,11 +54,17 @@ fn ring(n: usize) -> Vec<(usize, usize)> {
 /// A terrain solid on an `n` by `n` grid of points [`STEP`] apart, at `height(i, j)`: two
 /// triangles a cell, a flat bottom at 0 and an upright quad under each outline edge.
 fn terrain(n: usize, height: impl Fn(usize, usize) -> i64) -> Rows {
+    ground(n, |i, j| [i as i64 * STEP, j as i64 * STEP, height(i, j)])
+}
+
+/// [`terrain`] with its top points where `top(i, j)` puts them; the foot points stay under the
+/// outline's grid points.
+fn ground(n: usize, top: impl Fn(usize, usize) -> [i64; 3]) -> Rows {
     let at = |i: usize, j: usize| i * n + j;
     let mut points: Vec<[i64; 3]> = Vec::new();
     for i in 0..n {
         for j in 0..n {
-            points.push([i as i64 * STEP, j as i64 * STEP, height(i, j)]);
+            points.push(top(i, j));
         }
     }
     let outline = ring(n);
@@ -93,6 +99,34 @@ fn terrain(n: usize, height: impl Fn(usize, usize) -> i64) -> Rows {
 /// A rolling ground, 1,000 to 1,500 steps up.
 fn rolling(i: usize, j: usize) -> i64 {
     1_000 + ((i * 7 + j * 13) % 11) as i64 * 50
+}
+
+/// A level ground, 1,000 steps up.
+fn level(_: usize, _: usize) -> i64 {
+    1_000
+}
+
+/// A ground sloping evenly, up 40 steps a point along one axis and 20 along the other.
+fn sloped(i: usize, j: usize) -> i64 {
+    1_000 + (i * 40 + j * 20) as i64
+}
+
+/// The faults of a full check of `rows` as an exact solid, the work it charged and the logical
+/// bytes it reserved.
+fn used(rows: &Rows) -> (Vec<Fault>, u128, u128) {
+    let mut meter = WorkMeter::new(Budget::UNLIMITED);
+    let report = check(
+        &rows.body(BodyKind::Solid),
+        Exactness::Exact,
+        Level::Full,
+        &mut meter,
+    );
+    let usage = meter.used();
+    (
+        report.unwrap().faults().to_vec(),
+        usage.work,
+        usage.logical_bytes,
+    )
 }
 
 /// A prism on a convex polygon of `k` corners, on the parabola `y = x²` (in hundreds of steps) and
@@ -219,4 +253,78 @@ fn a_budget_short_of_a_many_faced_check_s_need_stops_it() {
             "{short} of {need} logical bytes"
         );
     }
+}
+
+#[test]
+fn a_level_or_evenly_sloped_ground_costs_about_what_a_rolling_one_does() {
+    // Neighbouring triangles of a level or evenly sloped ground lie on one plane. The line of a
+    // side of one has the two on its two sides, meeting on it only at the vertices and the edge
+    // they share: a sign for each corner settles them, as one for each corner settles two that
+    // cross, and keeps no outline. Cutting each side's line against the other face instead cost
+    // these grounds twice a rolling one's work and over twice its logical bytes (1,468,460 work
+    // and 146,867,264 bytes against 730,618 and 65,617,472 at 31 by 31 points).
+    let (_, rolling_work, rolling_bytes) = used(&terrain(31, rolling));
+    for (name, height) in [
+        ("level", level as fn(usize, usize) -> i64),
+        ("sloped", sloped),
+    ] {
+        let (faults, work, bytes) = used(&terrain(31, height));
+        assert_eq!(faults, vec![], "{name}");
+        assert!(
+            2 * work < 3 * rolling_work && bytes < rolling_bytes,
+            "{name}: {work} work and {bytes} bytes, a rolling ground {rolling_work} and              {rolling_bytes}"
+        );
+    }
+}
+
+#[test]
+fn a_level_ground_folded_over_itself_crosses_where_it_overlaps() {
+    // Point (6, 6) of a level ground moved one and a half steps along x, past point (7, 6): the
+    // triangles round it, of cells (5, 5) to (6, 6), now cover those of cells (6, 5) to (7, 6),
+    // on the one plane. Each pair that overlaps is found, as cutting every side's line finds it.
+    let n = 13;
+    let rows = ground(n, |i, j| {
+        let x = if (i, j) == (6, 6) {
+            7 * STEP + STEP / 2
+        } else {
+            i as i64 * STEP
+        };
+        [x, j as i64 * STEP, 1_000]
+    });
+    let (faults, _, _) = used(&rows);
+    let pairs: [(u32, u32); 26] = [
+        (130, 154),
+        (130, 155),
+        (130, 179),
+        (130, 180),
+        (131, 154),
+        (131, 155),
+        (131, 156),
+        (131, 179),
+        (131, 180),
+        (131, 181),
+        (132, 154),
+        (132, 155),
+        (132, 156),
+        (132, 179),
+        (132, 180),
+        (132, 181),
+        (154, 155),
+        (155, 179),
+        (155, 180),
+        (156, 157),
+        (156, 179),
+        (156, 180),
+        (156, 181),
+        (157, 179),
+        (157, 180),
+        (157, 181),
+    ];
+    let expected: Vec<Fault> = pairs
+        .iter()
+        .map(|&(f, g)| {
+            Fault::at(FaultKind::FacesCross, Entity::Face(ix(f))).with(Entity::Face(ix(g)))
+        })
+        .collect();
+    assert_eq!(faults, expected);
 }
