@@ -35,6 +35,9 @@ const KINDS = {
   palettes: { req: { id: 's', palette: 'f' }, opt: { order: 'n', always: 'b' } },
   // Rows a tool adds under the core's own rows for a selected element of its kind (every answer).
   properties: { req: { id: 's', properties: 'f' }, opt: { order: 'n' } },
+  // A type's own Type Properties box ("Edit Type" under the selected element's type): the first
+  // whose `edits(view)` answers for the element's parameters view opens with `open(typeId)`.
+  typeEditors: { req: { id: 's', edits: 'f', open: 'f' }, opt: { order: 'n' } },
   // The side panel for a selection that is not an element (a dimension, a grid): the first answer.
   selections: { req: { id: 's', selection: 'f' }, opt: { order: 'n' } },
   // A kind of element: which elements are its own (`owns`), how the plan draws one (`inPlan`, and

@@ -113,6 +113,7 @@ fn plan_wall_at(
             serde_json::from_value(Json::String(strip.function.clone())).ok()?;
         layers.push(PlanLayer {
             function,
+            priority: strip.priority.or(function.priority()),
             exterior: Length::from_steps(strip.exterior),
             interior: Length::from_steps(strip.interior),
             wraps: wall

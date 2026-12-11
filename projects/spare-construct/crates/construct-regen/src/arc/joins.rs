@@ -232,11 +232,13 @@ impl Curved {
             .iter()
             .enumerate()
             .map(|(k, strip)| {
+                let function = serde_json::from_value::<Function>(serde_json::Value::String(
+                    strip.function.clone(),
+                ))
+                .ok()?;
                 Some(PlanLayer {
-                    function: serde_json::from_value::<Function>(serde_json::Value::String(
-                        strip.function.clone(),
-                    ))
-                    .ok()?,
+                    function,
+                    priority: strip.priority.or(function.priority()),
                     exterior: scale(strip.exterior)?,
                     interior: scale(strip.interior)?,
                     wraps: self

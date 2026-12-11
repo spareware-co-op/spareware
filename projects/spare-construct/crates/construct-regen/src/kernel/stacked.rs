@@ -171,6 +171,7 @@ fn whole(wall: &Stacked) -> Layered {
             material: String::new(),
             exterior,
             interior,
+            priority: None,
         }],
         joined: None,
         wrap: None,

@@ -233,3 +233,12 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw.drawn .sel-many .layered { stroke: var(--app-strong) !important; stroke-width: 1.5px; }
 .dw .sel-box { fill: var(--app); fill-opacity: 0.08; stroke: var(--app-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .sel-box.crossing { stroke-dasharray: 6 4; }
+
+/* A wall type's Edit Assembly box (tools/architecture/wall-type.js): the chosen row, the core
+   boundary rows in bold on grey as the other program draws them, and its refusal box. */
+.wall-ea-layers tr.on td { background: var(--sel, #d9e6ff); }
+.wall-ea-layers tr[data-core] td { background: #e4e4e4; }
+.wall-ea-layers td.num { cursor: pointer; width: 2em; }
+.wall-ea-layers input.inp { width: 6em; }
+.wall-ea-error { border: 1px solid #b00; padding: 8px; margin-bottom: 8px; color: #1a3d8f; }
+.wall-tp-params tr.grp th { background: #c8d4e4; text-align: left; }

@@ -30,8 +30,14 @@
 //! `assembly` is the layers from the exterior face to the interior face and the core between its
 //! two boundaries, as construct-walls takes them: `{"core":{"exterior":1,"interior":2},
 //! "layers":[{"function":"finish","thickness":"12.5 mm","material":"plasterboard-gypsum",
-//! "wraps":true}, ...]}`; `function` is one of construct-walls' stored names, `thickness` typed
-//! text, `wraps` no when left out.
+//! "wraps":true}, ...]}`; `function` is one of construct-walls' stored names (`structure`,
+//! `substrate`, `thermal`, `finish` for Finish 1, `finish_2`, `membrane`), `thickness` typed text,
+//! `wraps` no when left out. A layer may give its own `priority` at joins, 1 to 5 (the other
+//! program's Priority column; its function's when left out, and given back only where it differs).
+//! A layer may also say `"structural":true` (its material is the type's
+//! structural material: one core layer at most) and `"variable":true` (its thickness may vary: one
+//! layer at most, never 0 thick); each is no when left out, and a type's layers are given back with
+//! each only where it is on.
 //!
 //! `wall.draw`: `start` and `end` are the reference line's two points in the model's plan, each
 //! `[x, y]` as typed text (`["0", "4 m"]`); walking from `start` to `end`, the exterior is on the
@@ -279,6 +285,13 @@ struct LayerArgs {
     material: String,
     #[serde(default)]
     wraps: bool,
+    /// Its own priority, 1 to 5 (none for a membrane); its function's when left out.
+    #[serde(default)]
+    priority: Option<u8>,
+    #[serde(default)]
+    structural: bool,
+    #[serde(default)]
+    variable: bool,
 }
 
 /// The part of a person's row a claim needs.
@@ -343,7 +356,12 @@ fn assembly(sent: AssemblyArgs) -> Result<Assembly, String> {
         let thickness = parse_length(&layer.thickness, &units())
             .map_err(|e| format!("layer {at}'s thickness: {e}"))?;
         let material = MaterialId::parse(&layer.material).map_err(|e| why(WallError::from(e)))?;
-        layers.push(Layer::new(layer.function, thickness, material, layer.wraps));
+        layers.push(
+            Layer::new(layer.function, thickness, material, layer.wraps)
+                .with_priority(layer.priority.or(layer.function.priority()))
+                .with_structural(layer.structural)
+                .with_variable(layer.variable),
+        );
     }
     let made = Assembly::new(layers, sent.core.exterior, sent.core.interior).map_err(why)?;
     Ok(match wrap {
@@ -1216,8 +1234,20 @@ pub fn assembly_args(assembly: &Assembly) -> serde_json::Value {
         .layers()
         .iter()
         .map(|layer| {
-            json!({ "function": layer.function, "thickness": layer.thickness.to_string(),
-                    "material": layer.material.as_str(), "wraps": layer.wraps })
+            let mut sent = json!({ "function": layer.function, "thickness": layer.thickness.to_string(),
+                    "material": layer.material.as_str(), "wraps": layer.wraps });
+            if let Some(object) = sent.as_object_mut() {
+                if layer.priority != layer.function.priority() {
+                    object.insert("priority".to_owned(), json!(layer.priority));
+                }
+                if layer.structural {
+                    object.insert("structural".to_owned(), json!(true));
+                }
+                if layer.variable {
+                    object.insert("variable".to_owned(), json!(true));
+                }
+            }
+            sent
         })
         .collect();
     let mut args = json!({

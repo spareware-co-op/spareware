@@ -220,6 +220,7 @@ fn an_opening_that_reaches_into_a_joint_is_refused_not_guessed() {
         material: "m".to_owned(),
         exterior: 0,
         interior: -steps(100),
+        priority: None,
     };
     assert_eq!(wall.layers, [strip]);
     let refused = quantities(&wall, [0, 0], &[insert("WIN-1", 0, 0, 500, 900, 2100)]).unwrap_err();

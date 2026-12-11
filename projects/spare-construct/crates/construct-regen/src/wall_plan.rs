@@ -391,6 +391,9 @@ pub struct Strip {
     pub exterior: i64,
     /// Its interior face's offset, the same way.
     pub interior: i64,
+    /// Its own join priority where it is not its function's (construct-walls'
+    /// [`construct_walls::Layer::priority`]); `None`: its function's.
+    pub priority: Option<u8>,
 }
 
 impl Strip {
@@ -780,6 +783,18 @@ impl Body {
                 material: text(object, "material", at)?,
                 exterior: stored_length(object.get("exterior"), "a layer's exterior")?,
                 interior: stored_length(object.get("interior"), "a layer's interior")?,
+                priority: match object.get("priority") {
+                    None => None,
+                    Some(given) => Some(
+                        given
+                            .as_u64()
+                            .and_then(|p| u8::try_from(p).ok())
+                            .filter(|p| (1..=5).contains(p))
+                            .ok_or_else(|| {
+                                fault("BadLayers", format!("layer {at}'s priority is not 1 to 5"))
+                            })?,
+                    ),
+                },
             });
         }
         let bad = |why: String| fault("BadLayers", why);

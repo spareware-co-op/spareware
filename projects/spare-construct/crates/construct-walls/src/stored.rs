@@ -52,6 +52,23 @@ struct StoredLayer {
     thickness: String,
     material: MaterialId,
     wraps: bool,
+    /// Written only where it is not the function's, so a record from before it reads and writes
+    /// back the same bytes; `0` stands for none (a membrane's, or a layer left with none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    priority: Option<u8>,
+    /// Written only when on, so a record from before it reads and writes back the same bytes.
+    #[serde(default, skip_serializing_if = "is_off")]
+    structural: bool,
+    /// Written only when on, as `structural`.
+    #[serde(default, skip_serializing_if = "is_off")]
+    variable: bool,
+}
+
+/// Whether a flag is off, and so left out of the text (serde's `skip_serializing_if` takes a
+/// reference).
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_off(flag: &bool) -> bool {
+    !*flag
 }
 
 impl Assembly {
@@ -81,6 +98,10 @@ impl Assembly {
                     thickness: length::write(layer.thickness),
                     material: layer.material.clone(),
                     wraps: layer.wraps,
+                    priority: (layer.priority != layer.function.priority())
+                        .then_some(layer.priority.unwrap_or(0)),
+                    structural: layer.structural,
+                    variable: layer.variable,
                 })
                 .collect(),
         };
@@ -127,12 +148,16 @@ impl Assembly {
                     layer.thickness
                 ))
             })?;
-            layers.push(Layer::new(
-                layer.function,
-                thickness,
-                layer.material,
-                layer.wraps,
-            ));
+            layers.push(
+                Layer::new(layer.function, thickness, layer.material, layer.wraps)
+                    .with_priority(match layer.priority {
+                        None => layer.function.priority(),
+                        Some(0) => None,
+                        Some(own) => Some(own),
+                    })
+                    .with_structural(layer.structural)
+                    .with_variable(layer.variable),
+            );
         }
         let assembly =
             Self::new(layers, stored.core.exterior, stored.core.interior)?.with_wrapping(wrapping);

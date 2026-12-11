@@ -93,12 +93,20 @@ pub(crate) fn listed(assembly: &Assembly, offsets: &Offsets) -> Result<Json, Str
         };
         let function = serde_json::to_value(layer.function)
             .map_err(|e| format!("layer {at}'s function: {e}"))?;
-        listed.push(json!({
+        let mut strip = json!({
             "function": function,
             "material": layer.material.as_str(),
             "exterior": Value::Length(*exterior).stored(),
             "interior": Value::Length(*interior).stored(),
-        }));
+        });
+        // A layer's own priority, only where it is not its function's: every wall listed before
+        // layers had their own lists the same.
+        if layer.priority != layer.function.priority()
+            && let (Some(priority), Some(object)) = (layer.priority, strip.as_object_mut())
+        {
+            object.insert("priority".to_owned(), json!(priority));
+        }
+        listed.push(strip);
     }
     Ok(Json::Array(listed))
 }

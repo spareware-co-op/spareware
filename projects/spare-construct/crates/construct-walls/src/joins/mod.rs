@@ -53,8 +53,10 @@ pub const TOLERANCE: Length = Length::from_steps(64);
 /// One layer of a wall, as the join rule reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanLayer {
-    /// What it does: its join priority.
+    /// What it does.
     pub function: Function,
+    /// Its join priority: the layer's own ([`crate::Layer::priority`]), none for a membrane.
+    pub priority: Option<u8>,
     /// Its exterior face's offset from the wall's location line, positive to the right of the
     /// line walking from its start to its end.
     pub exterior: Length,
@@ -232,7 +234,7 @@ impl<'a> Wall<'a> {
                 return None;
             }
             faces.push(within(layer.interior)?);
-            ranks.push(layer.function.priority().unwrap_or(u8::MAX));
+            ranks.push(layer.priority.unwrap_or(u8::MAX));
         }
         let (outer, inner) = (*faces.first()?, *faces.last()?);
         let one_way = faces.windows(2).all(|pair| match pair {

@@ -75,6 +75,14 @@ function handleRows(piece) {
   return html;
 }
 
+/** Edit Type: the first tool that edits the selected element's type opens its Type Properties box. */
+ACT.edittype = (button) => {
+  const piece = C.elements.get(S.sel);
+  const view = piece ? paramsFor(piece) : null;
+  const entry = view && entries('typeEditors').find((one) => one.edits(view));
+  if (entry) entry.open(button.dataset.a);
+};
+
 function propertiesPalette() {
   const piece = C.elements.get(S.sel);
   let html = '<div class="sec">';
@@ -96,6 +104,10 @@ function propertiesPalette() {
     const icon = ['wall', 'door', 'window'].includes(e.kind) ? e.kind : 'family';
     html += typeSel(icon, esc(e.kind), `<b>${esc(e.name)}</b>`);
     const view = paramsFor(piece);
+    // Edit Type, under the type as in the other program's palette: when a tool edits this type.
+    if (view?.type && entries('typeEditors').some((entry) => entry.edits(view))) {
+      html += `<div class="pad"><button class="btn sm" data-act="edittype" data-a="${esc(view.type.id)}">Edit Type</button></div>`;
+    }
     html += `<table class="props">${whereRow(e)}${prow('Level', esc(late.levelName(e)))}${prow('Recipe', `<span class="mono">${esc(e.recipe.op)}</span>`)}`;
     if (view) html += prow('Category', esc(view.category?.name || 'None')) + prow('Type', typeCell(view));
     if (shape) {

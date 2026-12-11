@@ -37,19 +37,24 @@ pub enum Function {
     Substrate,
     /// Insulation, or an air space.
     Thermal,
-    /// The face people see: a screed, a topping, a board, a ceiling lining below.
+    /// Finish 1: the face people see: a screed, a topping, a board, a ceiling lining below.
+    /// Stored as `finish`.
     Finish,
+    /// Finish 2: a second finish over the first, weaker at a join: a tile, a carpet, a paint.
+    #[serde(rename = "finish_2")]
+    Finish2,
     /// A sheet that keeps water, air or vapour out: a damp-proof membrane. It may be 0 thick.
     Membrane,
 }
 
 impl Function {
     /// Every function, strongest first.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Structure,
         Self::Substrate,
         Self::Thermal,
         Self::Finish,
+        Self::Finish2,
         Self::Membrane,
     ];
 
@@ -61,6 +66,7 @@ impl Function {
             Self::Substrate => Some(2),
             Self::Thermal => Some(3),
             Self::Finish => Some(4),
+            Self::Finish2 => Some(5),
             Self::Membrane => None,
         }
     }

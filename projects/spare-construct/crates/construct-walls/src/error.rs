@@ -58,6 +58,46 @@ pub enum WallError {
         /// The layer's index from the exterior face.
         layer: usize,
     },
+    /// A shell layer is outside a layer nearer the core whose priority number is higher: going out
+    /// from the core on either side, the numbers must never fall (membranes have none and are
+    /// passed over). The other program's own check (its shell order, read 11 Dec 2026).
+    ShellOrder {
+        /// The shell layer out of order, its index from the exterior face.
+        layer: usize,
+        /// The layer nearer the core with the higher number.
+        inner: usize,
+    },
+    /// A layer's priority is not one it may have: 1 to 5, and none only for a membrane.
+    BadPriority {
+        /// The layer's index from the exterior face.
+        layer: usize,
+        /// The priority it was given.
+        priority: Option<u8>,
+    },
+    /// The structural material is set on a shell layer; only a core layer may give it.
+    StructuralInShell {
+        /// The layer's index from the exterior face.
+        layer: usize,
+    },
+    /// Two layers each give the structural material; one at most may.
+    TwoStructural {
+        /// The first's index from the exterior face.
+        first: usize,
+        /// The second's.
+        second: usize,
+    },
+    /// Two layers each vary in thickness; one at most may.
+    TwoVariable {
+        /// The first's index from the exterior face.
+        first: usize,
+        /// The second's.
+        second: usize,
+    },
+    /// The layer that varies in thickness is 0 thick.
+    VariableZero {
+        /// The layer's index from the exterior face.
+        layer: usize,
+    },
     /// A centreline falls between two steps of the length unit, so it has no exact offset.
     HalfNotExact {
         /// The line.
@@ -148,6 +188,51 @@ impl From<MaterialError> for WallError {
     }
 }
 
+impl WallError {
+    /// The words of a broken rule of the shell order or of a layer's two flags.
+    fn layer_rule_words(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ShellOrder { layer, inner } => write!(
+                f,
+                "layer {layer} is outside layer {inner} but has a higher priority (a lower number): \
+                 going out from the core the numbers must not fall"
+            ),
+            Self::BadPriority {
+                layer,
+                priority: None,
+            } => {
+                write!(f, "layer {layer} has no priority; only a membrane has none")
+            }
+            Self::BadPriority {
+                layer,
+                priority: Some(priority),
+            } => write!(
+                f,
+                "layer {layer} has priority {priority}; a membrane has none, any other layer 1 to 5"
+            ),
+            Self::StructuralInShell { layer } => write!(
+                f,
+                "layer {layer} is outside the core and so cannot give the structural material"
+            ),
+            Self::TwoStructural { first, second } => write!(
+                f,
+                "layers {first} and {second} both give the structural material; one at most may"
+            ),
+            Self::TwoVariable { first, second } => write!(
+                f,
+                "layers {first} and {second} both vary in thickness; one at most may"
+            ),
+            Self::VariableZero { layer } => {
+                write!(
+                    f,
+                    "layer {layer} varies in thickness and so cannot be 0 thick"
+                )
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 impl fmt::Display for WallError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -179,6 +264,12 @@ impl fmt::Display for WallError {
                 f,
                 "layer {layer} is in the core and so cannot wrap; only a shell layer wraps"
             ),
+            Self::ShellOrder { .. }
+            | Self::BadPriority { .. }
+            | Self::StructuralInShell { .. }
+            | Self::TwoStructural { .. }
+            | Self::TwoVariable { .. }
+            | Self::VariableZero { .. } => self.layer_rule_words(f),
             Self::HalfNotExact { line } => write!(
                 f,
                 "the {} falls between two steps of the length unit",

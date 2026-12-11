@@ -32,6 +32,28 @@ use construct_params::Length;
 /// every depth and offset well inside the range of a length.
 pub const MOST_TOTAL: Length = Length::from_mm(10_000);
 
+/// Refuses the first layer of one shell, read from the core out (`out`), whose own priority number
+/// is lower than a layer's nearer the core: [`WallError::ShellOrder`]. Membranes have no number and
+/// are passed over. With each layer at its function's priority, a finish 2 outside a finish 1 is in
+/// order and a substrate outside a finish 1 is not; a substrate set to priority 1 may lie outside a
+/// structure layer (the other program's own check, read 11 Dec 2026).
+fn shell_order(layers: &[Layer], out: impl Iterator<Item = usize>) -> Result<(), WallError> {
+    let mut highest: Option<(u8, usize)> = None;
+    for at in out {
+        let Some(priority) = layers.get(at).and_then(|layer| layer.priority) else {
+            continue;
+        };
+        match highest {
+            Some((number, inner)) if priority < number => {
+                return Err(WallError::ShellOrder { layer: at, inner });
+            }
+            Some((number, _)) if priority == number => {}
+            _ => highest = Some((priority, at)),
+        }
+    }
+    Ok(())
+}
+
 /// One of the two core boundaries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Side {
@@ -84,7 +106,10 @@ impl Assembly {
     /// [`WallError::ZeroThickness`] (a layer other than a membrane at 0) and
     /// [`WallError::TooThick`]; [`WallError::BoundaryOutOfRange`] (exterior first);
     /// [`WallError::EmptyCore`]; [`WallError::CoreWithoutThickness`];
-    /// [`WallError::CoreLayerWraps`] for the first core layer that wraps.
+    /// [`WallError::CoreLayerWraps`] for the first core layer that wraps; [`WallError::ShellOrder`]
+    /// (the exterior shell, then the interior, each from the core out);
+    /// [`WallError::StructuralInShell`], [`WallError::TwoStructural`], [`WallError::TwoVariable`]
+    /// and [`WallError::VariableZero`], from the exterior.
     pub fn new(layers: Vec<Layer>, exterior: usize, interior: usize) -> Result<Self, WallError> {
         if layers.is_empty() {
             return Err(WallError::NoLayers);
@@ -98,6 +123,15 @@ impl Assembly {
             }
             if layer.thickness == ZERO && !layer.function.may_be_zero() {
                 return Err(WallError::ZeroThickness { layer: at });
+            }
+            let membrane = layer.function == crate::layer::Function::Membrane;
+            if membrane != layer.priority.is_none()
+                || layer.priority.is_some_and(|p| !(1..=5).contains(&p))
+            {
+                return Err(WallError::BadPriority {
+                    layer: at,
+                    priority: layer.priority,
+                });
             }
             depth = sum(depth, layer.thickness)
                 .filter(|total| *total <= MOST_TOTAL)
@@ -128,6 +162,28 @@ impl Assembly {
             return Err(WallError::CoreLayerWraps {
                 layer: exterior.saturating_add(at),
             });
+        }
+        shell_order(&layers, (0..exterior).rev())?;
+        shell_order(&layers, interior..count)?;
+        let mut structural = None;
+        let mut variable = None;
+        for (at, layer) in layers.iter().enumerate() {
+            if layer.structural {
+                if !(exterior..interior).contains(&at) {
+                    return Err(WallError::StructuralInShell { layer: at });
+                }
+                if let Some(first) = structural.replace(at) {
+                    return Err(WallError::TwoStructural { first, second: at });
+                }
+            }
+            if layer.variable {
+                if layer.thickness == ZERO {
+                    return Err(WallError::VariableZero { layer: at });
+                }
+                if let Some(first) = variable.replace(at) {
+                    return Err(WallError::TwoVariable { first, second: at });
+                }
+            }
         }
         Ok(Self {
             layers,
