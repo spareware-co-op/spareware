@@ -103,7 +103,8 @@ impl Assembly {
     /// # Errors
     /// Checked in this order, the first broken rule refused: [`WallError::NoLayers`]; then layer
     /// by layer from the exterior, [`WallError::NegativeThickness`],
-    /// [`WallError::ZeroThickness`] (a layer other than a membrane at 0) and
+    /// [`WallError::ZeroThickness`] (a layer other than a membrane at 0),
+    /// [`WallError::MembraneThick`] (a membrane above 0) and
     /// [`WallError::TooThick`]; [`WallError::BoundaryOutOfRange`] (exterior first);
     /// [`WallError::EmptyCore`]; [`WallError::CoreWithoutThickness`];
     /// [`WallError::CoreLayerWraps`] for the first core layer that wraps; [`WallError::ShellOrder`]
@@ -123,6 +124,9 @@ impl Assembly {
             }
             if layer.thickness == ZERO && !layer.function.may_be_zero() {
                 return Err(WallError::ZeroThickness { layer: at });
+            }
+            if layer.thickness > ZERO && layer.function.may_be_zero() {
+                return Err(WallError::MembraneThick { layer: at });
             }
             let membrane = layer.function == crate::layer::Function::Membrane;
             if membrane != layer.priority.is_none()

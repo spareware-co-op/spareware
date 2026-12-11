@@ -94,6 +94,16 @@ await anna.click('[data-act="stackwalleaclose"]');
 const wtPriority = (row) => anna.locator(`.wall-ea-layers tr:nth-child(${row}) input[data-chg="walleapriority"]`);
 await anna.locator('.wall-ea-layers tr:nth-child(3) input[data-chg="walleathickness"]').fill('10');
 await anna.locator('.wall-ea-layers tr:nth-child(3) input[data-chg="walleathickness"]').press('Tab');
+// Made a membrane, the 10 mm layer is refused on OK: a membrane is always 0 thick.
+await anna.locator('.wall-ea-layers tr:nth-child(3) select[data-chg="walleafunction"]').selectOption('membrane');
+await anna.click('[data-act="stackwalleaok"]');
+await anna.waitForSelector('.wall-ea-error');
+check(
+  (await anna.locator('.wall-ea-error p').textContent()) === "Error: Row   2: 'Membrane Layer' Function requires zero Thickness",
+  "OK with a membrane 10 mm thick is refused in the other program's words, and the box stays",
+);
+await anna.click('[data-act="stackwalleaclose"]');
+await anna.locator('.wall-ea-layers tr:nth-child(3) select[data-chg="walleafunction"]').selectOption('structure');
 await anna.locator('.wall-ea-layers tr:nth-child(3) select[data-chg="walleafunction"]').selectOption('substrate');
 check(
   (await wtPriority(3).inputValue()) === '1' && (await wtPriority(2).inputValue()) === '4',

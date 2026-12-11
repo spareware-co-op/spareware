@@ -43,7 +43,7 @@ pub enum Function {
     /// Finish 2: a second finish over the first, weaker at a join: a tile, a carpet, a paint.
     #[serde(rename = "finish_2")]
     Finish2,
-    /// A sheet that keeps water, air or vapour out: a damp-proof membrane. It may be 0 thick.
+    /// A sheet that keeps water, air or vapour out: a damp-proof membrane. It is always 0 thick.
     Membrane,
 }
 
@@ -71,7 +71,7 @@ impl Function {
         }
     }
 
-    /// Whether a layer of this function may be 0 thick: only a membrane.
+    /// Whether a layer of this function may be 0 thick: only a membrane, which always is.
     #[must_use]
     pub const fn may_be_zero(self) -> bool {
         matches!(self, Self::Membrane)
@@ -83,7 +83,7 @@ impl Function {
 pub struct FloorLayer {
     /// What it does.
     pub function: Function,
-    /// Its thickness, never below 0, and 0 only for a membrane.
+    /// Its thickness: above 0, and 0 for a membrane, which is always 0 thick.
     pub thickness: Length,
     /// What it is made of: a material in the project's materials (construct-materials).
     pub material: MaterialId,
@@ -131,7 +131,8 @@ impl Layers {
     /// # Errors
     /// Checked in this order, the first broken rule refused: [`SlabError::NoLayers`]; then layer
     /// by layer from the top, [`SlabError::NegativeThickness`], [`SlabError::ZeroThickness`] (a
-    /// layer other than a membrane at 0) and [`SlabError::TooThick`]; then
+    /// layer other than a membrane at 0), [`SlabError::MembraneThick`] (a membrane above 0) and
+    /// [`SlabError::TooThick`]; then
     /// [`SlabError::NoThickness`] when every layer is 0 thick.
     pub fn new(layers: Vec<FloorLayer>) -> Result<Self, SlabError> {
         if layers.is_empty() {
@@ -146,6 +147,9 @@ impl Layers {
             }
             if layer.thickness == ZERO && !layer.function.may_be_zero() {
                 return Err(SlabError::ZeroThickness { layer: at });
+            }
+            if layer.thickness > ZERO && layer.function.may_be_zero() {
+                return Err(SlabError::MembraneThick { layer: at });
             }
             depth = depth
                 .checked_add(layer.thickness)

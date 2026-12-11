@@ -19,6 +19,12 @@ pub enum SlabError {
         /// The layer's index from the top.
         layer: usize,
     },
+    /// A membrane is always 0 thick, as in the other program ("'Membrane Layer' Function
+    /// requires zero Thickness", read from its 2027 on 12 Dec 2026).
+    MembraneThick {
+        /// The layer's index from the top.
+        layer: usize,
+    },
     /// A layer's thickness is below 0.
     NegativeThickness {
         /// The layer's index from the top.
@@ -274,6 +280,9 @@ impl fmt::Display for SlabError {
             Self::NoLayers => write!(f, "a floor type needs at least one layer"),
             Self::ZeroThickness { layer } => {
                 write!(f, "layer {layer} is 0 thick; only a membrane may be 0")
+            }
+            Self::MembraneThick { layer } => {
+                write!(f, "layer {layer} is a membrane, which is always 0 thick")
             }
             Self::NegativeThickness { layer } => write!(f, "layer {layer} is less than 0 thick"),
             Self::TooThick { layer } => {

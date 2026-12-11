@@ -110,6 +110,10 @@ function refusal(rows) {
     if (row.thickness === 0 && row.function !== 'membrane') {
       return `Error: Row ${number(at)}: Zero Thickness Layer must have 'Membrane Layer' Function or be deleted`;
     }
+    // Its words for a membrane with a thickness, read from its 2027's own text (12 Dec 2026).
+    if (row.thickness > 0 && row.function === 'membrane') {
+      return `Error: Row ${number(at)}: 'Membrane Layer' Function requires zero Thickness`;
+    }
   }
   const layers = rows.filter((row) => !row.core);
   if (!layers.length) return 'Error: the type needs at least one layer';

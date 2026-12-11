@@ -13,7 +13,7 @@
 //! | [`Function::Thermal`] | Insulation, or an air space | 3 | Cuts finishes and membranes | Insulation: its material's pattern; an air space (material of class air gap): no fill |
 //! | [`Function::Finish`] | Finish 1: the face people see, inside or out | 4 | Cuts the second finish and membranes | Its material's pattern, the finish cut line |
 //! | [`Function::Finish2`] | Finish 2: a finish over the first (a paint or tile over plaster) | 5 | Cuts only membranes | Its material's pattern, the finish cut line |
-//! | [`Function::Membrane`] | A sheet: a wrap, a vapour or damp barrier | none | Never cuts; stops at the first layer it meets | One line (it may be 0 thick) |
+//! | [`Function::Membrane`] | A sheet: a wrap, a vapour or damp barrier | none | Never cuts; stops at the first layer it meets | One line (it is always 0 thick) |
 //!
 //! The join rule ([`join`]), which the plan join solver (job 5.1) applies to each pair of layers
 //! that meet: the layer with the stronger priority (the lower number) runs through the join and
@@ -59,7 +59,7 @@ pub enum Function {
     /// Finish 2: a second finish over the first, weaker at a join: a paint, a tile, a render coat.
     #[serde(rename = "finish_2")]
     Finish2,
-    /// A sheet that keeps water, air or vapour out: a wrap or a barrier. It may be 0 thick.
+    /// A sheet that keeps water, air or vapour out: a wrap or a barrier. It is always 0 thick.
     Membrane,
 }
 
@@ -87,7 +87,7 @@ impl Function {
         }
     }
 
-    /// Whether a layer of this function may be 0 thick: only a membrane.
+    /// Whether a layer of this function may be 0 thick: only a membrane, which always is.
     #[must_use]
     pub const fn may_be_zero(self) -> bool {
         matches!(self, Self::Membrane)
@@ -107,7 +107,7 @@ impl Function {
 pub struct Layer {
     /// What it does.
     pub function: Function,
-    /// Its thickness, never below 0, and 0 only for a membrane.
+    /// Its thickness: above 0, and 0 for a membrane, which is always 0 thick.
     pub thickness: Length,
     /// What it is made of: a material in the project's materials (construct-materials).
     pub material: MaterialId,

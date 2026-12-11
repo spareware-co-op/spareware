@@ -49,7 +49,8 @@ fn refuses_no_layers() {
     assert_eq!(Assembly::new(vec![], 0, 0), Err(WallError::NoLayers));
 }
 
-/// Only a membrane may be 0 thick; the refusal names the first layer that breaks it.
+/// Only a membrane may be 0 thick, and it always is; the refusal names the first layer that breaks
+/// it.
 #[test]
 fn refuses_zero_thickness_but_a_membrane() {
     for function in [
@@ -66,8 +67,11 @@ fn refuses_zero_thickness_but_a_membrane() {
     }
     let wall = Assembly::new(vec![membrane(0), structure(20)], 1, 2).unwrap();
     assert_eq!(wall.total(), mm(20));
-    let thick_membrane = Assembly::new(vec![membrane(1), structure(20)], 1, 2).unwrap();
-    assert_eq!(thick_membrane.total(), mm(21));
+    // A membrane is always 0 thick, as the other program refuses one with a thickness.
+    assert_eq!(
+        Assembly::new(vec![membrane(1), structure(20)], 1, 2),
+        Err(WallError::MembraneThick { layer: 0 })
+    );
 }
 
 #[test]
@@ -181,6 +185,20 @@ fn first_broken_rule_is_refused() {
     assert_eq!(
         Assembly::new(layers, 5, 1),
         Err(WallError::ZeroThickness { layer: 0 })
+    );
+    // A membrane with a thickness, as the other program refuses it.
+    let thick = vec![
+        finish(20),
+        layer(Function::Membrane, 5, "w", false),
+        layer(Function::Structure, 200, "x", false),
+    ];
+    assert_eq!(
+        Assembly::new(thick, 2, 3),
+        Err(WallError::MembraneThick { layer: 1 })
+    );
+    assert_eq!(
+        WallError::MembraneThick { layer: 1 }.to_string(),
+        "layer 1 is a membrane, which is always 0 thick"
     );
 }
 
