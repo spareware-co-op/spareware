@@ -1,4 +1,4 @@
-// The Modify tools' common part (Move, Copy, Rotate, Mirror, Array): what each of them reads from
+// The Modify tools' common part (Move, Copy, Rotate, Mirror, Array, Align, Offset): what each of them reads from
 // the plan and sends. It registers nothing itself; each tool's file registers the tool.
 //
 // A Modify tool works on what is chosen in the plan (the selection, however many: core/selection.js;
@@ -40,20 +40,26 @@ const V = {
   linear: 'spacing',
   radial: 'between',
   step: '60',
+  prefer: 'faces',
+  multipleAlign: false,
+  offsetDistance: '1000 mm',
+  offsetCopy: true,
 };
 /** Where a refusal of any Modify command is shown, in the tool's panel. */
 const WHERE = 'modify';
 /** The tools, by their `S.tool` id: how each applies what was typed (a function), set by its file. */
 const APPLY = {};
 
-const TOOLS = ['move', 'copy', 'rotate', 'mirror', 'array'];
-const LABELS = { move: 'Move', copy: 'Copy', rotate: 'Rotate', mirror: 'Mirror', array: 'Array' };
+const TOOLS = ['move', 'copy', 'rotate', 'mirror', 'array', 'align', 'offset'];
+const LABELS = { move: 'Move', copy: 'Copy', rotate: 'Rotate', mirror: 'Mirror', array: 'Array', align: 'Align', offset: 'Offset' };
 const TIPS = {
   move: 'Move the selected elements: pick a base point and a target, or type a distance and an angle.',
   copy: 'Copy the selected elements: pick a base point and a target, or type a distance and an angle.',
   rotate: 'Turn the selected elements about a centre, by any angle: pick the centre, then two rays, or type an angle.',
   mirror: 'Mirror the selected elements about a line: pick a wall or grid line, or draw the axis.',
   array: 'Copy the selected elements in a row, or round a centre.',
+  align: 'Line up elements with a reference: pick the reference line, then the line to move onto it.',
+  offset: 'Move or copy an element square to its line by a distance: type the distance, then click the side to go to.',
 };
 
 const isTool = () => TOOLS.includes(S.tool);
