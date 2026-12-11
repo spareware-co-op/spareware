@@ -15,6 +15,8 @@
 //! - [`floor_type`]: [`new_floor_type`], [`with_layers`], [`layers_of`].
 //! - [`boundary`]: [`Boundary`], [`Segment`], [`Edge`], [`Ring`], [`Corner`]; every check and
 //!   refusal; [`Boundary::profile`] for the builder; the stored and the plain (command) forms.
+//! - [`lines`]: sketch mode's loose lines made into a floor's loops, or the other program's four
+//!   refusals in its own words with the lines they are about ([`lines::loops`], [`lines::Fault`]).
 //! - [`measure`]: [`area`], [`perimeter`], [`quantities`], [`read_only`], [`layer_read_only`].
 //! - [`shape`]: a sloped floor and slab edges (job 5.2): [`SlopeArrow`], [`Rise`],
 //!   [`EdgeProfile`], [`SlabEdge`], [`Shape`] (a boundary with both, checked), [`EdgePiece`],
@@ -52,7 +54,7 @@
 //! Interim: an arc edge is held in the data and refused ([`SlabError::Arc`]) because the engine
 //! seam's extrusion takes polygons only; it is built once the kernel's exact sweep takes arcs
 //! (geom-sweep, chapter 13.4). Not here, with their places kept: slab edges under a sloped floor
-//! ([`SlabError::SlopeWithEdges`]), floors by picking walls, openings by shafts (job 4.2),
+//! ([`SlabError::SlopeWithEdges`]), openings by shafts (job 4.2),
 //! structural decks.
 
 pub mod boundary;
@@ -64,6 +66,7 @@ pub mod error;
 pub mod floor;
 pub mod floor_type;
 pub mod layers;
+pub mod lines;
 pub mod measure;
 pub mod shape;
 pub mod square;

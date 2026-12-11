@@ -258,14 +258,14 @@ fn diff(a: Point, b: Point) -> (i128, i128) {
 }
 
 /// The cross product of `b - a` and `c - a`: above 0 when `c` is to the left of `a` to `b`.
-fn orient(a: Point, b: Point, c: Point) -> i128 {
+pub(crate) fn orient(a: Point, b: Point, c: Point) -> i128 {
     let (ux, uy) = diff(a, b);
     let (vx, vy) = diff(a, c);
     ux.saturating_mul(vy).saturating_sub(uy.saturating_mul(vx))
 }
 
 /// The dot product of `b - a` and `c - a`.
-fn dot(a: Point, b: Point, c: Point) -> i128 {
+pub(crate) fn dot(a: Point, b: Point, c: Point) -> i128 {
     let (ux, uy) = diff(a, b);
     let (vx, vy) = diff(a, c);
     ux.saturating_mul(vx).saturating_add(uy.saturating_mul(vy))
@@ -277,7 +277,7 @@ fn within(p: Point, a: Point, b: Point) -> bool {
 }
 
 /// Whether the segments `a`-`b` and `c`-`d` have any point in common.
-fn touch((a, b): (Point, Point), (c, d): (Point, Point)) -> bool {
+pub(crate) fn touch((a, b): (Point, Point), (c, d): (Point, Point)) -> bool {
     let (d1, d2) = (orient(c, d, a), orient(c, d, b));
     let (d3, d4) = (orient(a, b, c), orient(a, b, d));
     if d1.signum().saturating_mul(d2.signum()) < 0 && d3.signum().saturating_mul(d4.signum()) < 0 {
@@ -297,7 +297,7 @@ fn fold(from: Point, at: Point, to: Point) -> bool {
 
 /// Whether `p` is inside the loop through `corners` (winding number not 0). Only asked of a point
 /// known to be on no edge of the loop.
-fn inside(p: Point, corners: &[Point]) -> bool {
+pub(crate) fn inside(p: Point, corners: &[Point]) -> bool {
     let mut winding = 0_i64;
     for (at, a) in corners.iter().enumerate() {
         let b = corners

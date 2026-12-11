@@ -793,6 +793,112 @@ async fn a_floors_boundary_is_changed_by_its_own_command() {
         .unwrap();
 }
 
+/// A line of sketch mode's sketch as the floor commands take it: its ID and its two ends, in
+/// millimetres as typed text.
+fn sketch_line(id: &str, from: (i64, i64), to: (i64, i64)) -> Value {
+    json!({ "id": id, "from": [from.0.to_string(), from.1.to_string()],
+            "to": [to.0.to_string(), to.1.to_string()] })
+}
+
+/// A floor drawn in sketch mode (piece A244): its loose lines in any order and either way round
+/// make its outline, each side face named by its line; a sketch that makes none is refused in the
+/// other program's own words alone, and so is a changed outline; nothing is written.
+#[tokio::test]
+async fn a_floor_is_made_and_changed_from_sketch_modes_loose_lines() {
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let square = json!([
+        sketch_line("s-top", (0, 3000), (4000, 3000)),
+        sketch_line("s-bottom", (0, 0), (4000, 0)),
+        sketch_line("s-left", (0, 0), (0, 3000)),
+        sketch_line("s-right", (4000, 3000), (4000, 0)),
+    ]);
+    let args = json!({ "element": "F-1", "type": CONCRETE, "level": "L-1", "lines": square });
+    stack.edit("floor.create", args).await.unwrap();
+    assert_eq!(
+        stack.bounds("F-1").await,
+        Ok(([0, 0, -200], [4000, 3000, 0]))
+    );
+    let BuiltResult::Shape { names, .. } = stack.built("F-1").await.result else {
+        panic!("F-1 builds");
+    };
+    let mut roles: Vec<&str> = names.iter().map(|n| n.role.as_str()).collect();
+    roles.sort_unstable();
+    assert_eq!(
+        roles,
+        [
+            "bottom",
+            "side.s-bottom",
+            "side.s-left",
+            "side.s-right",
+            "side.s-top",
+            "top"
+        ]
+    );
+
+    let before = stack.rows("piece").await;
+    let open = json!([
+        sketch_line("o-1", (0, 0), (2000, 0)),
+        sketch_line("o-2", (2000, 0), (2000, 2000)),
+        sketch_line("o-3", (2000, 2000), (0, 2000)),
+    ]);
+    for (args, words) in [
+        (
+            json!({ "element": "F-2", "type": CONCRETE, "level": "L-1", "lines": open }),
+            "Lines must be in closed loops. The highlighted lines are open on one end.",
+        ),
+        (
+            json!({ "element": "F-2", "type": CONCRETE, "level": "L-1", "lines": [] }),
+            "Sketch is empty.",
+        ),
+        (
+            json!({ "element": "F-2", "type": CONCRETE, "level": "L-1", "lines": square,
+                    "boundary": rectangle(1000, 1000) }),
+            "A floor's outline is its loops (`boundary`) or its sketch's lines (`lines`), not both.",
+        ),
+    ] {
+        let refused = stack.edit("floor.create", args).await.unwrap_err();
+        assert_eq!(refused, words);
+    }
+    let crossing = json!([
+        sketch_line("x-1", (0, 0), (2000, 2000)),
+        sketch_line("x-2", (2000, 0), (0, 2000)),
+        sketch_line("x-3", (0, 0), (2000, 0)),
+        sketch_line("x-4", (0, 2000), (2000, 2000)),
+    ]);
+    let refused = stack
+        .edit(
+            "floor.boundary",
+            json!({ "element": "F-1", "lines": crossing }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "Lines cannot intersect each other. The highlighted lines currently intersect."
+    );
+    assert_eq!(stack.rows("piece").await, before);
+
+    let smaller = json!([
+        sketch_line("t-1", (0, 0), (1000, 0)),
+        sketch_line("t-2", (1000, 0), (1000, 1000)),
+        sketch_line("t-3", (1000, 1000), (0, 1000)),
+        sketch_line("t-4", (0, 1000), (0, 0)),
+    ]);
+    stack
+        .edit(
+            "floor.boundary",
+            json!({ "element": "F-1", "lines": smaller }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.bounds("F-1").await,
+        Ok(([0, 0, -200], [1000, 1000, 0]))
+    );
+}
+
 /// Runs a command, undoes it and redoes it: the undo puts every piece back as it was before the
 /// command, and the redo as it was after.
 async fn undone_and_redone(stack: &Stack, cmd: &str, args: Value) {

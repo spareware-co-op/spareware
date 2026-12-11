@@ -20,8 +20,8 @@
 //! | `floor.type.duplicate` | `type`, `new`, `name` | A copy of the floor type, layers and all, as `type.duplicate` |
 //! | `floor.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a floor is of it |
 //! | `floor.defaults` | none (`{}`) | Each of construct-slabs' default floor types the document lacks (by ID, or by name among its floor types), as `floor.type.create` makes one; nothing when it lacks none |
-//! | `floor.create` | `element`, `name` (default the ID), `type`, `level`, `offset` (default `0`), `boundary` | A new floor |
-//! | `floor.boundary` | `element`, `boundary` | The floor: its boundary |
+//! | `floor.create` | `element`, `name` (default the ID), `type`, `level`, `offset` (default `0`), `boundary` or `lines` | A new floor |
+//! | `floor.boundary` | `element`, `boundary` or `lines` | The floor: its boundary |
 //! | `floor.dimension` | `element`, `constraint` (its number in the sketch), `value` (typed length) | The floor: a sketched outline's dimension changed and the outline solved again |
 //! | `floor.slope` | `element`, `slope`: `{"tail":[x, y],"head":[x, y],"at_tail":len}` and `"at_head":len` or `"gradient":{"rise":n,"run":n}` | The floor: its slope arrow, set or changed |
 //! | `floor.slope.clear` | `element` | The floor: its slope taken away |
@@ -52,7 +52,8 @@
 //! `[x, y]` of typed text and its `id` the permanent ID of the edge from it to the next corner
 //! (left out: `o<n>` on the outer loop, `h<k>-<n>` on hole `k`), which names the floor's side
 //! face there; `holes` may be left out. A boundary drawn again with the same edge IDs keeps its
-//! sides' names.
+//! sides' names. In its place, `lines`: sketch mode's loose lines, made into the loops by
+//! construct-slabs and refused in the other program's words (see `lines`).
 //!
 //! `floor.create`: `level` is the level the floor's top face stands on (its ID), `offset` above it
 //! (typed text). The record: kind `floor`, `level` 0, placement 0, its type and category, its tie,
@@ -81,6 +82,7 @@
 //! their places: a sketch with constraints for its boundary (job 5.2); arc edges, once the
 //! kernel's sweep takes them (the interim register).
 
+mod lines;
 mod shape;
 
 use crate::cloud::elements::ElementTool;
@@ -206,6 +208,8 @@ struct Args {
     level: Option<Json>,
     offset: Option<String>,
     boundary: Option<BoundaryArgs>,
+    /// Sketch mode's loose lines, in place of `boundary` ([`lines`]).
+    lines: Option<Vec<lines::LineArgs>>,
     slope: Option<SlopeArgs>,
     /// A slab edge: the ID of the boundary edge it runs along.
     edge: Option<String>,
@@ -324,6 +328,23 @@ fn boundary(sent: BoundaryArgs, name: &str) -> Result<Boundary, String> {
     let plain = plain_boundary(sent)?;
     let checked = Boundary::from_plain(&plain).and_then(|b| area(&b).map(|_| b));
     checked.map_err(|e| format!("{name}'s boundary: {e}"))
+}
+
+/// A floor's outline from what a person sent: its loops (`boundary`) or sketch mode's loose lines
+/// (`lines`), one of the two.
+fn outline(
+    loops: Option<BoundaryArgs>,
+    sketched: Option<&[lines::LineArgs]>,
+    name: &str,
+) -> Result<Boundary, String> {
+    match (loops, sketched) {
+        (Some(_), Some(_)) => Err(
+            "A floor's outline is its loops (`boundary`) or its sketch's lines (`lines`), not both."
+                .to_owned(),
+        ),
+        (None, Some(sent)) => lines::boundary(sent, name),
+        (sent, None) => need(sent, "a boundary").and_then(|sent| boundary(sent, name)),
+    }
 }
 
 /// A boundary in construct-slabs' plain form (its corners in grid steps) from what a person sent:
@@ -703,7 +724,7 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> 
         Ok(tie) => tie,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let boundary = match need(args.boundary, "a boundary").and_then(|sent| boundary(sent, &name)) {
+    let boundary = match outline(args.boundary, args.lines.as_deref(), &name) {
         Ok(boundary) => boundary,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -763,7 +784,7 @@ async fn set_boundary<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         return Ok(Err(format!("{} is not a floor.", before.name)));
     }
     let name = before.name.clone();
-    let boundary = match need(args.boundary, "a boundary").and_then(|sent| boundary(sent, &name)) {
+    let boundary = match outline(args.boundary, args.lines.as_deref(), &name) {
         Ok(boundary) => boundary,
         Err(refusal) => return Ok(Err(refusal)),
     };
