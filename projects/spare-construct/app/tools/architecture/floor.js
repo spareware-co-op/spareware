@@ -14,16 +14,18 @@ import { heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { colourOf, materialName } from './wall.js';
 import { boundingRows } from './room-bounding.js';
+import { refusedByServer, sketchPress as sketchModePress, sketching as sketchModeFor } from './sketch-mode.js';
 
 // --- The floor tool, and a floor in the plan and the properties palette ---
-// A floor is drawn from a boundary sketched by clicks in the plan: its edge, a closed loop of
-// corners, then any holes, each closed on its first corner or with Enter; Enter on no open loop,
-// or Make floor, sends one `floor.create` edit of the floor type chosen in the properties palette,
-// its top on the plan's level the offset typed there above it (construct-model's FORMAT.md,
-// "Floors"). The page checks nothing and works out no geometry: the floor types, their layers and
-// the materials' colours come from the server (`/floor-types`); where a model has none the page
-// has the server make its default ones through the log (`floor.defaults`); a refusal is the
-// server's reason, under the tool's options, with the boundary it turned back drawn in the plan.
+// The floor tool is sketch mode (./sketch-mode.js, as the other program's: tab "Modify | Create
+// Floor Boundary", Pick Walls chosen first): Finish Edit Mode sends the sketch's lines as one
+// `floor.create` edit of the floor type chosen in the properties palette, its top on the plan's
+// level the offset typed there above it (construct-model's FORMAT.md, "Floors"); the server makes
+// the lines its loops, each side named by its line. The roof tool still sketches by clicking its
+// corners (sketchPress here) until it moves to sketch mode. The page checks nothing and works out
+// no geometry: the floor types, their layers and the materials' colours come from the server
+// (`/floor-types`); where a model has none the page has the server make its default ones through
+// the log (`floor.defaults`); a refusal is the server's reason, in sketch mode's box.
 // In the plan a floor is its edge and holes, from its recipe as the server filled it
 // (`/filled/<element>`), in its top layer's colour seen from above; a selected floor shows its
 // type, its level and offset, its parameters, and apart from them what the server works out of
@@ -34,7 +36,7 @@ const READ_ONLY = 'read-only';
 const CLOSE_PX = 10; // a click this near a loop's first corner on screen closes the loop
 const isFloor = (record) => record?.kind === 'floor' && record?.recipe?.op === FLOOR_OP;
 
-DTOOLS.architecture.push(['floor', 'Floor', 'layers', 'Click the corners of its edge, then any holes. Close each on its first corner or with Enter.']);
+DTOOLS.architecture.push(['floor', 'Floor', 'layers', 'Sketch its boundary: pick walls or draw lines, then Finish Edit Mode.']);
 TOOLNAME.floor = 'floor';
 Object.assign(WORDS, {
   'floor.create': 'drew a floor',
@@ -97,8 +99,8 @@ function makeDefaultFloors() {
   manage('floor.defaults', {}, 'floor-draw');
 }
 
-/** What the sketch holds, and the button that sends it. */
-const sketching = () => S.tool === 'floor' || S.tool === 'roof';
+/** What the roof's corner sketch holds, and the button that sends it (the floor sketches in sketch mode). */
+const sketching = () => S.tool === 'roof';
 function sketchHtml() {
   const noun = S.tool === 'roof' ? 'roof' : 'floor';
   const [outer, ...holes] = FLOOR.loops;
@@ -140,7 +142,8 @@ function floorToolHtml() {
     html += prow(esc(capital(layer.function)), `${esc(layer.thickness)} · ${esc(materialName(view, layer.material))}`);
   }
   html += '</table>';
-  return html + sketchHtml() + problem('floor-draw');
+  if (FLOOR_SENT.check) queueMicrotask(FLOOR_SENT.check); // a refusal of Finish goes to sketch mode's box
+  return html + problem('floor-draw');
 }
 
 CHG.stackfloortype = (select) => {
@@ -150,7 +153,6 @@ CHG.stackfloortype = (select) => {
 CHG.stackflooroffset = (input) => {
   C.floorTool.offset = input.value;
 };
-ACT.stackfloormake = () => makeFloor();
 
 function floorHint() {
   if (S.tool === 'roof') return late.roofHint();
@@ -196,9 +198,12 @@ function floorClick(event) {
   sketchChanged();
 }
 
-/** Sends the sketch as it is: what the server makes of it, or why it refuses, comes back through the log. */
-async function makeFloor() {
-  if (!FLOOR.loops.length || FLOOR.current.length || !canEdit()) return;
+/**
+ * Sketch mode's Finish for the floor tool: the lines, as typed text, sent as one `floor.create`; `made`
+ * leaves sketch mode once the server has made it. A refusal is the server's words in sketch mode's box.
+ */
+async function finishFloor(lines, made) {
+  if (!canEdit()) return;
   let view;
   try {
     view = await floorTypesNow();
@@ -207,20 +212,25 @@ async function makeFloor() {
     return;
   }
   if (!view) return; // the model was left while its types came: nothing is drawn in the one open now
-  const corners = (loop) => loop.map(([x, y]) => ({ at: [`${x} mm`, `${y} mm`] }));
-  const [outer, ...holes] = FLOOR.loops;
-  const args = { element: newId('F'), level: levelOf(), boundary: { outer: corners(outer), holes: holes.map(corners) } };
+  const args = { element: newId('F'), level: levelOf(), lines };
   const type = chosenFloorType(view);
   if (type) args.type = type.id;
   if (C.floorTool.offset.trim() !== '') args.offset = C.floorTool.offset;
-  const sent = { loops: FLOOR.loops };
-  Object.assign(FLOOR, { loops: [], current: [], at: null, sent });
+  FLOOR_SENT.at = (FLOOR_SENT.at ?? 0) + 1;
+  const sent = FLOOR_SENT.at;
   manage('floor.create', args, 'floor-draw', () => {
-    if (FLOOR.sent === sent) FLOOR.sent = null;
+    made();
     queueDraw();
   });
-  sketchChanged();
+  // The refusal, if one comes, is put where it was asked; sketch mode's box shows it.
+  FLOOR_SENT.check = () => {
+    if (FLOOR_SENT.at !== sent || !C.problems.has('floor-draw')) return;
+    FLOOR_SENT.at = null;
+    refusedByServer(C.problems.get('floor-draw'));
+  };
 }
+const FLOOR_SENT = { at: null, check: null };
+sketchModeFor({ tool: 'floor', noun: 'Floor', tab: 'Create Floor Boundary', finish: finishFloor });
 
 /** A press in the plan while the floor or the roof tool is in use (their `press`, register.tools): a corner of the sketch. */
 function sketchPress(event) {
@@ -243,8 +253,7 @@ document.addEventListener('keydown', (event) => {
   if (!sketching() || event.key !== 'Enter' || event.target.closest?.('input,textarea,button')) return;
   event.preventDefault();
   if (FLOOR.current.length) closeLoop();
-  else if (S.tool === 'roof') late.makeRoof();
-  else makeFloor();
+  else late.makeRoof();
 });
 const toolBeforeFloors = ACT.tool;
 ACT.tool = (button) => {
@@ -593,7 +602,7 @@ function floorPalette(piece) {
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
-register.tools({ id: 'floor', discipline: 'architecture', order: 20, press: sketchPress });
+register.tools({ id: 'floor', discipline: 'architecture', order: 20, press: sketchModePress });
 register.ribbons({ id: 'floor', order: 10, ribbon: (config) => floorRibbon(config) });
 register.hints({ id: 'floor', order: 30, hint: () => (S.tool === 'floor' || S.tool === 'roof' ? floorHint() : undefined) });
 register.palettes({ id: 'floor', order: 10, palette: (piece) => floorPalette(piece) || undefined });

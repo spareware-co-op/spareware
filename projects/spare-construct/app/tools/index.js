@@ -15,6 +15,8 @@ import './architecture/wall.js';
 import './architecture/wall-type.js';
 import './architecture/wall-attach.js';
 import './architecture/wall-constraints.js';
+import './architecture/wall-shape.js';
+import './architecture/sketch-mode.js';
 import './architecture/floor.js';
 import './architecture/ceiling.js';
 import './architecture/floor-shape.js';

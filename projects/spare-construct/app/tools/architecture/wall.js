@@ -437,4 +437,4 @@ register.chains({
 // What files loaded before this one use from it, bound once it has loaded.
 provide({ get colourOf() { return colourOf; }, get wallJoinsHtml() { return wallJoinsHtml; } });
 
-export { colourOf, materialName, onWall, wallTop, wallTypes };
+export { colourOf, materialName, onWall, wallTop, wallTypes, wallTypesNow };

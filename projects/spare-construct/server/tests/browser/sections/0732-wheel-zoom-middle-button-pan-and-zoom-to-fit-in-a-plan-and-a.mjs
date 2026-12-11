@@ -634,10 +634,10 @@ await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
 check(nvSameBox(await nvBox(anna), nvFit), 'and ZP still goes back past the turn of the wheel, to zoomed to fit');
 
 // ZR is heard before every tool: while the floor tool sketches, a box dragged for ZR is zoomed to and
-// places no corner (the floor tool hears presses on the document, before the plan does).
+// draws no line (sketch mode hears presses on the document, before the plan does).
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
-await anna.waitForSelector('#pv-side [data-floor-sketch="empty"]');
+await anna.click('#ribbon [data-act="sketchdraw"][data-a="line"]');
 await nvType('zr');
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
 const nvSketchBox = [
@@ -657,10 +657,10 @@ await anna.mouse.up();
 await nvZoomedToRegion(nvSketchRegion);
 check(
   (await nvShowsRegion(nvSketchRegion)) &&
-    (await anna.locator('#pv-canvas .floor-sketch').count()) === 0 &&
-    (await anna.locator('#pv-side [data-floor-sketch="empty"]').count()) === 1 &&
+    (await anna.locator('#pv-canvas [data-sketch-line]').count()) === 0 &&
+    (await anna.locator('#ribbon [data-act="sketchfinish"]').count()) === 1 &&
     (await anna.evaluate(() => S.tool === 'floor' && window.spare.pending.length === 0)),
-  'ZR while the floor tool sketches zooms to the box dragged, places no corner, and leaves the floor tool running',
+  'ZR while the floor tool sketches zooms to the box dragged, draws no line, and leaves the floor tool running',
 );
 await anna.keyboard.press('Escape');
 await anna.evaluate(() => ACT.seltool());

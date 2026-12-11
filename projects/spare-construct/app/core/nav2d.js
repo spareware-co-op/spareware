@@ -399,6 +399,17 @@ function zoomToRegion(to) {
   refresh();
 }
 
+/** Zooms the 2D view on screen to the box from `a` to `b`, in its drawing's units, as large as the
+ *  drawing lets it (an error box's Show: the lines it is about). Nothing when no 2D view is shown. */
+function showBox(a, b) {
+  const view = shown();
+  const drawing = view?.svg()?.getBoundingClientRect();
+  const place = drawing ? placeForBox(view.fit(), a, b, [drawing.width, drawing.height]) : null;
+  if (!place) return;
+  moveTo(view, place);
+  refresh();
+}
+
 /**
  * Before a 2D view is drawn: if its fit box is not the one its place was shown over (a section's
  * picture came, or an edit changed the drawing's size), its place, and each place it can go back to,
@@ -741,5 +752,5 @@ register.menus({
 
 export {
   DRAG_PER_100_PX, FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, NOTCH, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf,
-  movedFrom, panBy, placeForBox, placeOnArrival, pointIn, refit, regionHolds, samePlace, takeOverNavigation, wheelIntent, zoomAbout, zoomWords,
+  movedFrom, panBy, placeForBox, placeOnArrival, pointIn, refit, regionHolds, samePlace, showBox, takeOverNavigation, wheelIntent, zoomAbout, zoomWords,
 };

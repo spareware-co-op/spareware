@@ -343,6 +343,13 @@ class Ribbon {
     const ic = it.icon ? icon(it.icon, size === 'lg' ? 'lg' : '') : '';
     const lbl = size === 'q' ? '' : `<span class="rb-l">${esc(it.label)}${it.menu && !it.split ? icon('chevd', 'dd') : ''}</span>`;
     const id = it.domId ? ` id="${esc(it.domId)}"` : '';
+    // A tool's option on its tab (the other program's 2027 keeps them there): a check box, or typed text.
+    if (it.check != null) {
+      return `<label class="rb-sel rb-chk"${tip}><input type="checkbox"${id}${it.check ? ' checked' : ''}${it.disabled ? ' disabled' : ''}${it.data && !it.disabled ? dataAttrs(it.data) : ''} aria-label="${esc(it.label)}"><span class="rb-l">${esc(it.label)}</span></label>`;
+    }
+    if (it.input != null) {
+      return `<label class="rb-sel"${tip}><span class="rb-l">${esc(it.label)}</span><input class="rb-inp"${id} value="${esc(it.input)}"${it.disabled ? ' disabled' : ''}${it.data && !it.disabled ? dataAttrs(it.data) : ''} aria-label="${esc(it.label)}"></label>`;
+    }
     if (it.options) {
       const sel = `<select${id}${act}${dis ? ' disabled' : ''} aria-label="${esc(it.label)}"${tip}>${it.options.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}"${String(v) === String(it.value) ? ' selected' : ''}>${esc(l)}</option>`; }).join('')}</select>`;
       return `<label class="rb-sel ${size === 'lg' ? 'rb-sel-lg' : ''}">${it.icon ? icon(it.icon) : ''}${it.show ? `<span class="rb-l">${esc(it.label)}</span>` : ''}${sel}</label>`;

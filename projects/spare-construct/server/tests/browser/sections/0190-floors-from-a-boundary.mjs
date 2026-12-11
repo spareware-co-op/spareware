@@ -1,14 +1,20 @@
 console.log('\n   Floors, from a boundary');
-// Covers: app/tools/architecture/floor.js crates/construct-slabs/ crates/construct-api/src/cloud/floors.rs
+// Covers: app/tools/architecture/floor.js app/tools/architecture/sketch-mode.js design/ribbon/ribbon.js
+//   crates/construct-slabs/ crates/construct-api/src/cloud/floors.rs crates/construct-shapes/src/sketch.rs
 //   crates/construct-api/src/cloud/floors/ crates/construct-regen/src/slabs.rs
 //   crates/construct-regen/src/floor_plan.rs crates/construct-types/ crates/construct-materials/
 //   crates/construct-regen/src/catalog.rs crates/construct-params/ crates/construct-api/src/cloud/params.rs
 //   crates/construct-regen/src/parameters.rs
-// Anna draws an L-shaped floor with a hole, of a type she chooses in the floor tool's options, south
-// of the building where nothing else is; Ben sees it, its hole drawn from its record. A boundary
-// that crosses itself is turned back with the server's reason, beside the tool. Her undo and redo
-// of the draw take it away and put it back. Then she picks it, reads its area in units, and lets go
-// of it; only then does Ben pick it, read the same, and delete it, so the plan ends as it began.
+// The floor tool is sketch mode, as the other program's (construct-standard 04, B, C and F): its tab
+// "Create Floor Boundary", Pick Walls chosen. Anna chooses Line there and sketches an L-shaped floor
+// with a hole, of a type she chooses in the palette, south of the building where nothing else is,
+// each loop closed on its first corner, which ends the chain; Finish Edit Mode makes it and leaves
+// the tool. Ben sees it, its hole drawn from its record. Lines that cross are refused before
+// anything is sent, in the other program's box and words, the two lines highlighted; Continue goes
+// back to the sketch, and Cancel Edit Mode asks first ("Sketch Discarded"): No stays, Yes leaves. Her
+// undo and redo of the draw take it away and put it back. Then she picks it, reads its area in
+// units, and lets go of it; only then does Ben pick it, read the same, and delete it, so the plan
+// ends as it began.
 const floorHome = async (page) => {
   await page.click('#b-disc');
   await page.click('#disc-menu [data-a="architecture"]');
@@ -39,14 +45,35 @@ const floorClicks = async (page, corners) => {
     await page.mouse.click(at.x, at.y);
   }
 };
+// Sketch mode: Line chosen on the tool's tab, each loop clicked corner by corner and closed on its
+// first corner (which ends the chain), and Finish Edit Mode.
+const hintIs = (page, words) => page.waitForFunction((w) => document.querySelector('#hint')?.textContent === w, words);
+const sketchLineCount = (page) => page.locator('#pv-canvas [data-sketch-line]').count();
+const sketchLoops = async (page, loops) => {
+  await page.click('#ribbon [data-act="sketchdraw"][data-a="line"]');
+  await hintIs(page, 'Click to enter line start point.');
+  for (const loop of loops) await floorClicks(page, [...loop, loop[0]]);
+};
+const finishSketch = async (page) => {
+  await page.click('#ribbon [data-act="sketchfinish"]');
+  await page.waitForFunction(() => S.tool === 'select');
+};
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Create Floor Boundary' }).waitFor();
+await hintIs(anna, 'Pick walls to create lines.');
+check(
+  (await anna.locator('#ribbon [data-act="sketchdraw"][data-a="pick-walls"][aria-pressed="true"]').count()) === 1 &&
+    (await anna.locator('#ribbon [data-act="sketchfinish"]').count()) === 1 &&
+    (await anna.locator('#ribbon [data-act="sketchcancel"]').count()) === 1,
+  'the floor tool opens sketch mode: its tab Create Floor Boundary, Pick Walls chosen, Finish and Cancel Edit Mode',
+);
 const floorEdge = [[7000, -2300], [10000, -2300], [10000, -1300], [8500, -1300], [8500, -500], [7000, -500]];
 const floorHole = [[7500, -2000], [8000, -2000], [8000, -1600], [7500, -1600]];
-await floorClicks(anna, [...floorEdge, floorEdge[0]]);
-await anna.waitForSelector('#pv-side [data-floor-sketch="closed"]');
-await floorClicks(anna, [...floorHole, floorHole[0]]);
-await anna.waitForFunction(() => /1 hole/.test(document.querySelector('#pv-side [data-floor-sketch="closed"]')?.textContent ?? ''));
-pass('her edge closes on its first corner, and a hole inside it on its own');
-await anna.keyboard.press('Enter');
+await sketchLoops(anna, [floorEdge]);
+await hintIs(anna, 'Click to enter line start point.');
+check((await sketchLineCount(anna)) === 6, 'her edge, six lines, closes on its first corner and the chain ends');
+await sketchLoops(anna, [floorHole]);
+check((await sketchLineCount(anna)) === 10, 'and a hole inside it, four more');
+await finishSketch(anna);
 const floorOf = () => [...window.spare.elements.values()].find((p) => p.el.kind === 'floor')?.el.id;
 await ben.waitForFunction(floorOf);
 const floorId = await ben.evaluate(floorOf);
@@ -63,24 +90,37 @@ check(
 );
 await shot(ben, 'ben-floor');
 
-// A boundary that crosses itself: the server's reason, beside the tool, and the loop it turned back.
-await floorClicks(anna, [[11000, -2300], [12500, -800], [12500, -2300], [11000, -800]]);
-await anna.keyboard.press('Enter');
-await anna.waitForSelector('#pv-side [data-floor-sketch="closed"]');
-await anna.keyboard.press('Enter');
-await anna.waitForSelector('#pv-side [data-problem="floor-draw"]');
-const floorRefusal = await anna.locator('#pv-side [data-problem="floor-draw"]').textContent();
+// Lines that cross: refused before anything is sent, in the other program's box and words.
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
+await sketchLoops(anna, [[[11000, -2300], [12500, -800], [12500, -2300], [11000, -800]]]);
+await anna.click('#ribbon [data-act="sketchfinish"]');
+await anna.waitForSelector('#sketch-box [data-sketch-box="error"]');
 check(
-  /'s boundary: the outer loop crosses or touches itself/.test(floorRefusal) &&
-    floorRefusal === (await anna.locator('#toast-m').textContent()),
-  "a boundary whose edges cross is turned back in the server's words, beside the floor tool",
-);
-await anna.waitForSelector('#pv-canvas [data-floor-refused]');
-check(
-  (await anna.evaluate(() => [...window.spare.elements.values()].filter((p) => p.el.kind === 'floor').length)) === 1,
-  'drawn where it was turned back, and no second floor made',
+  (await anna.locator('#sketch-box [data-sketch-words]').textContent()) ===
+    'Lines cannot intersect each other. The highlighted lines currently intersect.' &&
+    (await anna.locator('#sketch-box .sketch-box-h').textContent()) === 'Error - cannot be ignored' &&
+    (await anna.locator('#pv-canvas .sketch-fault').count()) === 2 &&
+    (await anna.evaluate(() => window.spare.pending.length === 0 && [...window.spare.elements.values()].filter((p) => p.el.kind === 'floor').length === 1)),
+  "lines that cross stop Finish in the other program's box and words, the two that cross highlighted, nothing sent",
 );
 await shot(anna, 'anna-floor-refused');
+await anna.click('#sketch-box [data-act="sketchcontinue"]');
+await anna.waitForSelector('#sketch-box', { state: 'detached' });
+check((await sketchLineCount(anna)) === 4 && (await anna.locator('#pv-canvas .sketch-fault').count()) === 0, 'Continue goes back to the sketch as it was');
+await anna.click('#ribbon [data-act="sketchcancel"]');
+await anna.waitForSelector('#sketch-box [data-sketch-box="ask"]');
+check(
+  /Quitting cannot be undone\. Are you sure you want to discard Floor\?/.test(await anna.locator('#sketch-box').textContent()),
+  'Cancel Edit Mode with lines drawn asks first, in the other program\'s words',
+);
+await anna.click('#sketch-box [data-act="sketchdiscard"][data-a="no"]');
+await anna.waitForSelector('#sketch-box', { state: 'detached' });
+check((await anna.evaluate(() => S.tool)) === 'floor' && (await sketchLineCount(anna)) === 4, 'No keeps the sketch');
+await anna.click('#ribbon [data-act="sketchcancel"]');
+await anna.click('#sketch-box [data-act="sketchdiscard"][data-a="yes"]');
+await anna.waitForFunction(() => S.tool === 'select' && !document.querySelector('#pv-canvas [data-sketch-line]'));
+pass('Yes leaves sketch mode with nothing made');
 
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'floor.create');
