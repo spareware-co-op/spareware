@@ -24,6 +24,8 @@
 //! | `wall.wrap` | `element`, `ends` and `inserts`, each optional: a wrapping choice, or `type` to read its type's again | The wall: its own wrapping over its type's, its recipe's `wrapping` |
 //! | `wall.type.wrap` | `type`, `ends` and `inserts`, each optional (left out, kept) | The wall type: its wrapping at free ends (`none`, `exterior`, `interior`) and at inserts (`none`, `exterior`, `interior`, `both`) |
 //! | `wall.type.stack` | `type`, `name`, `stack` | A stacked wall type (`stacked`): wall types one above another |
+//! | `wall.ends` | `element`; `start`, `end` or both | The wall's ends moved, the walls joined at a moved end with it, what it hosts kept from the end that stayed (`handles`) |
+//! | `wall.flip` | `element` | The wall flipped about its location line (`handles`) |
 //!
 //! `assembly` is the layers from the exterior face to the interior face and the core between its
 //! two boundaries, as construct-walls takes them: `{"core":{"exterior":1,"interior":2},
@@ -73,9 +75,12 @@
 //! `wall.join.end` change walls' faces, so each is refused, naming the curtain system, when a
 //! curtain system on a wall would no longer build (CON-A4-F6-P2).
 //!
+//! A selected wall's handles (plan job 25.5, piece A153) send `wall.ends`, which moves a straight
+//! wall's ends and the walls joined at them, and `wall.flip`, which turns its side over; both are
+//! in this module's `handles` file, with their table.
+//!
 //! Typed text is read with construct-params' metric display settings until a project keeps its
-//! own. Later, with its place: changing a drawn wall's ends, its location line and its side (a
-//! command beside `wall.draw`).
+//! own. Later, with its place: changing a drawn wall's location line after it is drawn.
 //!
 //! The generic commands do not go behind these ([`generic_rules`]), as they do not behind the
 //! floor commands: `element.create` of a layered wall, `element.set` of a layered wall's recipe
@@ -124,10 +129,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 
+mod handles;
 mod stacked;
 
 /// Every command here.
-pub const COMMANDS: [&str; 11] = [
+pub const COMMANDS: [&str; 13] = [
     "wall.draw",
     "wall.join",
     "wall.join.end",
@@ -139,6 +145,8 @@ pub const COMMANDS: [&str; 11] = [
     "wall.type.duplicate",
     "wall.type.delete",
     stacked::CREATE,
+    handles::ENDS,
+    handles::FLIP,
 ];
 
 /// The kind of a drawn wall's record.
@@ -553,6 +561,8 @@ pub async fn apply<T: Txn>(
         "wall.join.end" => join_end(&mut run, args).await,
         "wall.wrap" => wall_wrap(&mut run, args).await,
         stacked::CREATE => stacked::create(&mut run, &document, args).await,
+        handles::ENDS => handles::move_ends(&mut run, args).await,
+        handles::FLIP => handles::flip(&mut run, args).await,
         other => Ok(Err(format!("Unknown command {other}."))),
     }
 }
