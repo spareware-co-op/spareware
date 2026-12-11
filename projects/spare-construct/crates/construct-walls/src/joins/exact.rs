@@ -65,7 +65,7 @@ fn within(value: &BigInt) -> Option<i64> {
 }
 
 /// `a / b` to the nearest whole number, a half away from zero.
-fn nearest(a: &BigInt, b: &BigInt) -> Option<i64> {
+pub(crate) fn nearest(a: &BigInt, b: &BigInt) -> Option<i64> {
     if b.is_zero() {
         return None;
     }

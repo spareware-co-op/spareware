@@ -436,8 +436,10 @@ pub const BASES: &str = "bases";
 /// elements its record names): each element's outline and holes in plan, in grid steps of the
 /// wall's frame, and the height it gives the wall there, in steps up from the wall's base. Each is
 /// written `{"at":<stored length>,"holes":[[[x,y],...],...],"outline":[[x,y],...]}`, every
-/// coordinate a stored length; `holes` only when it has one. construct-walls' `parts` parts each
-/// layer piece by them.
+/// coordinate a stored length; `holes` only when it has one. A sloped face (a roof's underside)
+/// gives its height as the plane through three points in place of `at`:
+/// `"through":[[x,y,z],[x,y,z],[x,y,z]]`, each `z` up from the wall's base (piece A238).
+/// construct-walls' `parts` parts each layer piece by them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attachments {
     /// Each element the top is attached to, where it reaches.
@@ -473,10 +475,36 @@ fn reaches(value: Option<&Json>, what: &str) -> Result<Vec<construct_walls::Reac
                 .collect::<Result<_, _>>()?,
             Some(_) => return Err(bad("holes is not a list")),
         };
+        let at = match object.get("through") {
+            None => construct_walls::Height::Flat(stored_length(object.get("at"), what)?),
+            Some(through) => {
+                let points = through
+                    .as_array()
+                    .filter(|points| points.len() == 3)
+                    .ok_or_else(|| bad("through is not three points"))?
+                    .iter()
+                    .map(|p| {
+                        let xyz = p
+                            .as_array()
+                            .filter(|xyz| xyz.len() == 3)
+                            .ok_or_else(|| bad("a point of through is not [x, y, z]"))?;
+                        let mut out = [0_i64; 3];
+                        for (slot, value) in out.iter_mut().zip(xyz) {
+                            *slot = stored_length(Some(value), what)?;
+                        }
+                        Ok(out)
+                    })
+                    .collect::<Result<Vec<_>, GeometryError>>()?;
+                let [a, b, c] = <[[i64; 3]; 3]>::try_from(points)
+                    .map_err(|_| bad("through is not three points"))?;
+                construct_walls::Height::plane([a, b, c])
+                    .ok_or_else(|| bad("through's points lie on one upright plane"))?
+            }
+        };
         out.push(construct_walls::Reach {
             outer: ring(object.get("outline"))?,
             holes,
-            at: stored_length(object.get("at"), what)?,
+            at,
         });
     }
     Ok(out)

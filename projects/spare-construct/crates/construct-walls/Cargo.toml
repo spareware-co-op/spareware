@@ -17,10 +17,12 @@ construct-types = { path = "../construct-types" }
 kit-core = { path = "../../../kit/crates/kit-core" }
 # Joins at any angle (src/joins/exact.rs): where two layer faces cross, worked exactly in whole
 # numbers that pass 128 bits, then rounded once to the grid. num-bigint's integers, with
-# num-integer and num-traits for their traits; all MIT OR Apache-2.0, the versions the workspace
-# already locks (construct-drawing pins the same).
+# num-integer and num-traits for their traits, and num-rational's fractions for a sloped attached
+# top's heights (src/attach/height.rs); all MIT OR Apache-2.0, the versions the workspace already
+# locks (construct-drawing and construct-regen pin the same).
 num-bigint = "=0.4.8"
 num-integer = "=0.1.47"
+num-rational = "=0.4.2"
 num-traits = "=0.2.19"
 # The stored text is JSON. MIT OR Apache-2.0.
 serde = { version = "1.0.229", features = ["derive"] }

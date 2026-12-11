@@ -306,6 +306,23 @@ fn a_top_attached_below_the_base_is_refused() {
     kernel_suite::attached::a_top_attached_below_the_base_is_refused(engine);
 }
 
+/// A wall's top attached to a pitched roof on solidcore: one sloped face in its plane, a door cut
+/// from it, and one in a wall at an angle cut below the slope (piece A238).
+#[test]
+fn a_top_attached_to_a_pitched_roof_is_one_sloped_face() {
+    kernel_suite::attached::a_top_attached_to_a_pitched_roof_is_one_sloped_face(engine);
+}
+
+#[test]
+fn a_door_under_a_pitched_roof_is_cut_from_the_sloped_wall() {
+    kernel_suite::attached::a_door_under_a_pitched_roof_is_cut_from_the_sloped_wall(engine);
+}
+
+#[test]
+fn a_door_in_a_wall_at_an_angle_under_a_pitched_roof_is_cut_below_its_slope() {
+    kernel_suite::attached::a_door_in_a_wall_at_an_angle_under_a_pitched_roof_is_cut_below_its_slope(engine);
+}
+
 /// A stacked wall on solidcore: each part a layered wall in its band, a door spanning parts cut
 /// from each part it reaches, its layers raised for a drawing (piece A127).
 #[test]

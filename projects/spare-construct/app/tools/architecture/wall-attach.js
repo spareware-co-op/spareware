@@ -3,14 +3,14 @@
 //
 // - "Attach Top" is a split button whose list holds Attach Top and Attach Base, its face the one
 //   used last. Either asks for what the chosen walls attach to, in the other program's words, and
-//   one click on a floor or a ceiling attaches each chosen wall's top (or base) to it: `wall.attach`,
+//   one click on a floor, a ceiling or a roof attaches each chosen wall's top (or base) to it: `wall.attach`,
 //   one entry a wall. The walls stay chosen.
 // - "Detach Top/Base" is a split button whose list holds Detach Top/Base and Detach All. Detach
 //   Top/Base asks for what to detach from, and one click detaches each chosen wall from it at
 //   whichever end (`wall.detach` with `to`); Detach All detaches every chosen wall from everything at
 //   once, with no click, and leaves nothing chosen (`wall.detach` alone).
 //
-// The server refuses in words (a target that is not a floor or a ceiling, an attachment the wall
+// The server refuses in words (a target that is not a floor, a ceiling or a roof, an attachment the wall
 // has, a top that would meet its base, in the other program's words); the refusal shows in the
 // tool's panel. Esc leaves the tool with the walls still chosen. The server works out the shape.
 
@@ -109,7 +109,7 @@ function ribbon(config) {
   tab.panels.push({
     label: 'Modify Wall',
     items: [
-      { ...attach(face), split: true, tip: 'Attach the chosen walls’ top or base to a floor or a ceiling.', menu: [attach('top'), attach('base')] },
+      { ...attach(face), split: true, tip: 'Attach the chosen walls’ top or base to a floor, a ceiling or a roof.', menu: [attach('top'), attach('base')] },
       {
         label: 'Detach Top/Base',
         icon: 'wall',

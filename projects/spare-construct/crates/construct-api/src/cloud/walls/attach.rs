@@ -4,18 +4,19 @@
 //!
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
-//! | `wall.attach` | `element` (the wall); `attach`, `top` or `base`; `to`, a floor or a ceiling | The wall with `to` added to its stored attachments at that end |
+//! | `wall.attach` | `element` (the wall); `attach`, `top` or `base`; `to`, a floor, a ceiling or a roof | The wall with `to` added to its stored attachments at that end |
 //! | `wall.detach` | `element`; `to`, or left out for every one | The wall with `to` taken from its attachments, top and base, or with none |
 //!
 //! What the other program does, read in it: the wall keeps every element it is attached to at an
 //! end; where their outlines overlap the lowest underside wins (the regenerator's
-//! `construct_regen::attach` fills, the builder parts each piece). A floor or a ceiling is
-//! attached to; a level is not, and roofs and walls are later parts of the job. Detach asks for
+//! `construct_regen::attach` fills, the builder parts each piece). A floor, a ceiling or a roof is
+//! attached to, a top to a pitched roof's underside as one sloped face in its plane (piece A238);
+//! a level is not, and walls and toposolids are later parts of the job. Detach asks for
 //! the elements to detach from ("Select the roofs, floors, ceilings, toposolid, or walls from which
 //! the selected walls should be detached."), and an element attached at both ends is detached at
 //! both.
 //!
-//! Refused: a record that is not a layered wall, a `to` that is not a floor or a ceiling of this
+//! Refused: a record that is not a layered wall, a `to` that is not a floor, a ceiling or a roof of this
 //! model, an attachment the wall already has, a detach from an element the wall is not attached
 //! to, and an attachment that would put the wall's top at or below its base anywhere, in the
 //! other program's words. Another person's claim on the wall refuses it, as every wall command.
@@ -30,8 +31,9 @@ pub(super) const ATTACH: &str = "wall.attach";
 /// The command Detach Top/Base sends when an element is picked.
 pub(super) const DETACH: &str = "wall.detach";
 
-/// The kinds a wall is attached to here: construct-slabs' floors and ceilings.
-const TARGETS: [&str; 2] = ["floor", "ceiling"];
+/// The kinds a wall is attached to here: construct-slabs' floors and ceilings and
+/// construct-roofs' roofs.
+const TARGETS: [&str; 3] = ["floor", "ceiling", construct_roofs::ROOF_KIND];
 
 /// Attaches a wall's top or base (this module's header).
 pub(super) async fn attach<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
@@ -55,7 +57,7 @@ pub(super) async fn attach<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Some((_, record)) if TARGETS.contains(&record.kind.as_str()) => record,
         Some((_, record)) => {
             return Ok(Err(format!(
-                "A wall's top or base is attached to a floor or a ceiling; {} is not one.",
+                "A wall's top or base is attached to a floor, a ceiling or a roof; {} is not one.",
                 record.name
             )));
         }

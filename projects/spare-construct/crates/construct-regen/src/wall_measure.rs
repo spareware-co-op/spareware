@@ -219,8 +219,11 @@ fn corners_of(axis: usize, [from, to]: [i64; 2], [c0, c1]: [i64; 2]) -> [[i64; 2
 
 mod attached;
 
-/// A layer's `pieces` times the wall's `height`, or where the wall is attached its pieces' parts
-/// each times its own rise, with those parts (none when it is not attached).
+/// A layer's `pieces` times the wall's `height`, or where the wall is attached its pieces' parts,
+/// each the solid of its corners' rounded heights as the builder makes it (construct-walls'
+/// `Part::six_volume`, exact over each triangle of a sloped part), with those parts (none when it
+/// is not attached). The sum is rounded once to the nearest half cubic step; a flat part's is
+/// whole.
 fn pieces_volume(
     wall: &Layered,
     pieces: &[Vec<[i64; 2]>],
@@ -228,26 +231,35 @@ fn pieces_volume(
 ) -> Result<(Volume, Vec<construct_walls::Part>), MeasureError> {
     let mut volume = Volume::ZERO;
     let mut parted = Vec::new();
-    let add = |volume: Volume, plan: Area, rise: Length| {
-        plan.checked_mul(rise)
-            .and_then(|share| volume.checked_add(share))
-            .ok_or(MeasureError::OutOfRange)
-    };
+    let mut six: i128 = 0;
     for piece in pieces {
         let Some(attached) = &wall.attached else {
-            volume = add(volume, area_of(piece)?, height)?;
+            volume = area_of(piece)?
+                .checked_mul(height)
+                .and_then(|share| volume.checked_add(share))
+                .ok_or(MeasureError::OutOfRange)?;
             continue;
         };
         for part in parts_of(wall, attached, piece)? {
-            let rise = part
-                .top
-                .checked_sub(part.base)
+            six = part
+                .six_volume()
+                .and_then(|v| six.checked_add(v))
                 .ok_or(MeasureError::OutOfRange)?;
-            volume = add(volume, area_of(&part.corners)?, Length::from_steps(rise))?;
             parted.push(part);
         }
     }
+    let halves = halves_of_six(six).ok_or(MeasureError::OutOfRange)?;
+    let volume = volume
+        .checked_add(Volume::from_half_cubic_steps(halves))
+        .ok_or(MeasureError::OutOfRange)?;
     Ok((volume, parted))
+}
+
+/// A volume given six times over in cubic steps, in half cubic steps (a third of it) to the
+/// nearest; `None` beyond range.
+fn halves_of_six(six: i128) -> Option<i128> {
+    let (whole, left) = (six.checked_div_euclid(3)?, six.checked_rem_euclid(3)?);
+    whole.checked_add(i128::from(left == 2))
 }
 
 /// The parts of `piece` (a layer's piece, in the wall's frame) as the builder parts it where the
@@ -262,8 +274,9 @@ pub(crate) fn parts_of(
 }
 
 /// Whether an opening from `from` to `to` along the wall's axis `axis`, from `foot` to `head`,
-/// stands over a part whose base is above its foot or whose top is below its head: over any part
-/// it reaches along the wall, so a part beside it at an angle counts too (refused, not guessed).
+/// stands over a part whose base is above its foot or whose top is below its head anywhere (a
+/// sloped part's highest base corner and lowest top corner): over any part it reaches along the
+/// wall, so a part beside it at an angle counts too (refused, not guessed).
 fn past_attached(
     parted: &[construct_walls::Part],
     axis: usize,
@@ -275,7 +288,13 @@ fn past_attached(
         let (Some(low), Some(high)) = (along.clone().min(), along.max()) else {
             return false;
         };
-        low < to && high > from && (foot < part.base || head > part.top)
+        let (Some(base), Some(top)) = (
+            part.bases().and_then(|b| b.into_iter().max()),
+            part.tops().and_then(|t| t.into_iter().min()),
+        ) else {
+            return low < to && high > from;
+        };
+        low < to && high > from && (foot < base || head > top)
     })
 }
 
@@ -609,4 +628,19 @@ pub async fn read_only_view<R: Reader>(
         },
     );
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::halves_of_six;
+
+    #[test]
+    fn six_volumes_become_half_cubic_steps_to_the_nearest() {
+        assert_eq!(halves_of_six(0), Some(0));
+        assert_eq!(halves_of_six(3), Some(1));
+        assert_eq!(halves_of_six(4), Some(1));
+        assert_eq!(halves_of_six(5), Some(2));
+        assert_eq!(halves_of_six(6), Some(2));
+        assert_eq!(halves_of_six(i128::MAX), Some(i128::MAX / 3));
+    }
 }

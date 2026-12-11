@@ -1,5 +1,6 @@
 //! An attached wall's face on its location line (the module header's attached wall): where the
-//! line crosses its parts' sides, as exact fractions.
+//! line crosses its parts' sides, as exact fractions, and each part's rise along it, exact where
+//! its top or base slopes (piece A238).
 
 #![allow(
     clippy::arithmetic_side_effects,
@@ -50,9 +51,10 @@ fn clipped(
 }
 
 /// The face on the location line of a wall whose top or base is attached (this module's header):
-/// the line's length `length` inside each of its outline's parts times that part's rise, the
-/// taller part's where the line runs along a side two parts share, rounded once to the nearest
-/// half square step.
+/// over each stretch of the line inside one of its outline's parts, that part's rise there, the
+/// taller part's where the line runs along a side two parts share; a sloped part's rise changes
+/// along the line in a straight line, so its stretch is its length times the mean of the rises at
+/// its ends, exactly. The sum is rounded once to the nearest half square step.
 pub(super) fn face(
     wall: &Layered,
     attached: &Attachments,
@@ -76,29 +78,39 @@ pub(super) fn face(
     ];
     for part in &parts {
         if let Some((low, high)) = clipped(&part.corners, start, d) {
-            let rise = part
-                .top
-                .checked_sub(part.base)
-                .ok_or(MeasureError::OutOfRange)?;
             cuts.push(low.clone());
             cuts.push(high.clone());
-            spans.push((low, high, rise));
+            spans.push((low, high, part));
         }
     }
     cuts.sort();
     cuts.dedup();
-    let two = BigRational::from_integer(BigInt::from(2));
+    let big = |v: i64| BigRational::from_integer(BigInt::from(v));
+    // A part's rise at the point `t` along the line, exactly.
+    let rise_at = |part: &construct_walls::Part, t: &BigRational| -> Option<BigRational> {
+        let x = big(start[0]) + t * big(d[0]);
+        let y = big(start[1]) + t * big(d[1]);
+        Some(part.top.at_exact(&x, &y)? - part.base.at_exact(&x, &y)?)
+    };
+    let two = big(2);
     let mut sum = BigRational::zero();
     for pair in cuts.windows(2) {
         let [a, b] = pair else { continue };
         let middle = (a + b) / &two;
-        let rise = spans
-            .iter()
-            .filter(|(low, high, _)| *low <= middle && middle <= *high)
-            .map(|(_, _, rise)| *rise)
-            .max();
-        if let Some(rise) = rise {
-            sum += (b - a) * BigRational::from_integer(BigInt::from(rise));
+        let mut taller: Option<(BigRational, &construct_walls::Part)> = None;
+        for (low, high, part) in &spans {
+            let part: &construct_walls::Part = part;
+            if *low <= middle && middle <= *high {
+                let rise = rise_at(part, &middle).ok_or(MeasureError::OutOfRange)?;
+                if taller.as_ref().is_none_or(|(most, _)| rise > *most) {
+                    taller = Some((rise, part));
+                }
+            }
+        }
+        if let Some((_, part)) = taller {
+            let ends = rise_at(part, a).ok_or(MeasureError::OutOfRange)?
+                + rise_at(part, b).ok_or(MeasureError::OutOfRange)?;
+            sum += (b - a) * ends / &two;
         }
     }
     // Twice the area in square steps: 2 × the line's length × the sum of (span × rise).

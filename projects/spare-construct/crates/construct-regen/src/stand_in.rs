@@ -1490,7 +1490,8 @@ const fn is_zero(value: &i64) -> bool {
 
 /// The lowest base and the highest top of a layered wall in grid steps: from 0 to its height, or
 /// where its top or base is attached, those of its parts over its whole outline (construct-walls'
-/// `parts`, refused in the builder's words as the kernel refuses it).
+/// `parts`, refused in the builder's words as the kernel refuses it), a sloped part's at its
+/// corners, where a plane is lowest and highest over it.
 fn rise(wall: &Layered, outline: &[[i64; 2]]) -> Result<(i64, i64, bool), GeometryError> {
     let Some(attached) = &wall.attached else {
         return Ok((0, wall.height, false));
@@ -1501,10 +1502,23 @@ fn rise(wall: &Layered, outline: &[[i64; 2]]) -> Result<(i64, i64, bool), Geomet
             code: "BadAttached".to_owned(),
             message: e.to_string(),
         })?;
-    let low = parts.iter().map(|part| part.base).min().unwrap_or(0);
-    let high = parts.iter().map(|part| part.top).max().unwrap_or(wall.height);
-    let whole = matches!(parts.as_slice(), [one] if one.base == 0 && one.top == wall.height);
-    Ok((low, high, !whole))
+    let beyond = || GeometryError {
+        code: "BadAttached".to_owned(),
+        message: "a part's corner is beyond the grid".to_owned(),
+    };
+    let mut low = None::<i64>;
+    let mut high = None::<i64>;
+    for part in &parts {
+        let (bases, tops) = (part.bases().ok_or_else(beyond)?, part.tops().ok_or_else(beyond)?);
+        low = bases.into_iter().chain(low).min();
+        high = tops.into_iter().chain(high).max();
+    }
+    let whole = matches!(
+        parts.as_slice(),
+        [one] if one.base == construct_walls::Height::Flat(0)
+            && one.top == construct_walls::Height::Flat(wall.height)
+    );
+    Ok((low.unwrap_or(0), high.unwrap_or(wall.height), !whole))
 }
 
 /// A layered wall as one box of its whole thickness: the prism on its outer outline, the strip

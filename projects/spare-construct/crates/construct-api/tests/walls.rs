@@ -1490,6 +1490,116 @@ async fn walls_are_trimmed_extended_and_split() {
     .await;
 }
 
+/// A wall's top attached to a pitched roof is one sloped face in the roof's underside plane, as
+/// the other program's is (construct-standard 02-walls, read in it, 2027, 12 Dec 2026): a
+/// mono-pitch roof on First (3 m), 30 degrees, rising from its edge at y -7 m, over a wall across
+/// its eave along y from -6.8 m to -4.7 m on Ground. The regenerator fills the roof's underside as
+/// one plane through three points (`through`) over its footprint; the plane gives the wall's top
+/// 3115.47 mm and 4327.91 mm at its ends, the other program's own heights there, to a hundredth of
+/// a millimetre. Its face on its line is the trapezoid between them, 2.1 m long. A roof is named
+/// in the refusal for a target that is not one.
+#[tokio::test]
+async fn a_walls_top_attached_to_a_pitched_roof_is_one_sloped_face_in_its_underside() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    stack
+        .edit(
+            "wall.draw",
+            draw("W-2", PARTITION, ["7.5 m", "-6.8 m"], ["7.5 m", "-4.7 m"]),
+        )
+        .await
+        .unwrap();
+    stack.edit("roof.defaults", json!({})).await.unwrap();
+    let corner = |id: &str, x: &str, y: &str| json!({ "id": id, "at": [x, y] });
+    let footprint = json!({ "outer": [corner("e0", "-0.5 m", "-7 m"), corner("e1", "8 m", "-7 m"),
+                                      corner("e2", "8 m", "-4.5 m"), corner("e3", "-0.5 m", "-4.5 m")] });
+    stack
+        .edit(
+            "roof.create",
+            json!({ "element": "R-1", "type": "roof-concrete-200-insulated", "level": "L-1",
+                    "footprint": footprint, "form": "mono", "pitch": "30°", "eaves": ["e0"] }),
+        )
+        .await
+        .unwrap();
+    undone_and_redone(
+        &stack,
+        "wall.attach",
+        json!({ "element": "W-2", "attach": "top", "to": "R-1" }),
+    )
+    .await;
+    let wall = stack.record("W-2").await.unwrap();
+    assert_eq!(wall.recipe.args["attached"], json!({ "top": ["R-1"] }));
+    let mut reader = stack.store.begin().await.unwrap();
+    let filled = construct_regen::joins::recipe_at(
+        &mut reader,
+        &i("p"),
+        &i(DOCUMENT),
+        &wall,
+        construct_regen::parameters::At::Now,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let tops = filled.args["tops"].as_array().unwrap();
+    assert_eq!(tops.len(), 1, "one plane, one flat piece: {tops:?}");
+    let steps = |v: &Value| match construct_params::Value::from_stored(v.as_str().unwrap()) {
+        Some(construct_params::Value::Length(l)) => l.steps(),
+        other => panic!("not a length: {other:?}"),
+    };
+    let through: Vec<[i64; 3]> = tops[0]["through"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            let p = p.as_array().unwrap();
+            [steps(&p[0]), steps(&p[1]), steps(&p[2])]
+        })
+        .collect();
+    let plane = construct_walls::Height::plane([through[0], through[1], through[2]]).unwrap();
+    // The wall's line ends, in its frame (its placement taken off), in steps.
+    let mm = construct_params::Length::from_mm(1).steps();
+    let frame = |x: i64, y: i64| [(x - wall.placement.x) * mm, (y - wall.placement.y) * mm];
+    // In hundredths of a millimetre, each within one hundredth of the other program's.
+    let near = |got: i64, hundredths: i64| (got * 100 - hundredths * mm).abs() <= mm;
+    let (low, high) = (
+        plane.corner(frame(7500, -6800)).unwrap(),
+        plane.corner(frame(7500, -4700)).unwrap(),
+    );
+    assert!(near(low, 311_547), "{low} steps");
+    assert!(near(high, 432_791), "{high} steps");
+    // Its face: 2100 mm long, from 3115.47 to 4327.91 mm high.
+    let units = construct_params::Units::default();
+    let rows = construct_regen::wall_measure::read_only_view(
+        &mut reader,
+        &i("p"),
+        &i(DOCUMENT),
+        &wall,
+        &units,
+    )
+    .await
+    .unwrap();
+    let value = |id: &str| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .and_then(|row| row.value.clone())
+            .unwrap_or_else(|| panic!("no {id}"))
+    };
+    assert_eq!(value("wall.top-attached"), "yesno:yes");
+    let Some(construct_params::Value::Area(area)) =
+        construct_params::Value::from_stored(&value("wall.area"))
+    else {
+        panic!("the area is an area");
+    };
+    // 2100 x (3115.47 + 4327.91) / 2 mm², in half square steps (two to a square step), within 25 mm².
+    let square_mm = i128::from(mm) * i128::from(mm);
+    let expected = 2100 * (311_547 + 432_791) * square_mm / 100;
+    let face = area.half_square_steps();
+    assert!(
+        (face - expected).abs() < 25 * 2 * square_mm,
+        "{face} half square steps against {expected}"
+    );
+}
+
 /// A floor `id` of the default concrete 200 type on First, a rectangle from (`x0`, `y0`) to
 /// (`x1`, `y1`) mm, its edges named after it.
 fn floor_on_first(id: &str, [x0, y0]: [i64; 2], [x1, y1]: [i64; 2]) -> Value {
@@ -1572,8 +1682,8 @@ async fn a_walls_top_and_base_are_attached_to_floors_and_detached() {
     let again = stack.edit("wall.attach", top.clone()).await.unwrap_err();
     assert_eq!(again, "W-1's top is already attached to F-1.");
     for (to, refusal) in [
-        ("L-1", "A wall's top or base is attached to a floor or a ceiling; First is not one."),
-        ("W-1", "A wall's top or base is attached to a floor or a ceiling; W-1 is not one."),
+        ("L-1", "A wall's top or base is attached to a floor, a ceiling or a roof; First is not one."),
+        ("W-1", "A wall's top or base is attached to a floor, a ceiling or a roof; W-1 is not one."),
         ("F-9", "F-9 is not in this model."),
     ] {
         let args = json!({ "element": "W-1", "attach": "top", "to": to });

@@ -76,6 +76,7 @@
 //! body record).
 
 mod cells;
+mod sloped;
 
 use super::opening::{self, Cut, Frame, Hosted, Long, OPENING_OP, PLAIN_OP, Placed, Span};
 use super::{
@@ -91,7 +92,8 @@ use construct_model::geometry::{
     Bounds, Built, Display, FaceName, GeometryError, Mesh, Part, Recipe,
 };
 use construct_walls::WrapLayer;
-use engine_geometry::value::engine::{DisplayMesh, Engine, EngineError, GridPlane, Profile};
+use construct_walls::Height;
+use engine_geometry::value::engine::{DisplayMesh, Engine, EngineError, Facet, GridPlane, Profile};
 use engine_geometry::value::grid::P3;
 use engine_geometry::value::op::OpId;
 use serde::Serialize;
@@ -130,17 +132,46 @@ struct AskedLayer {
     by: [i64; 3],
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cells: Vec<AskedCell>,
-    /// An attached wall's parts of the piece, each its own profile risen from its own base,
-    /// united in their order (job 28.4).
+    /// An attached wall's parts of the piece, each its own profile risen from its own base or,
+    /// where its top or base slopes, its faces, united in their order (job 28.4, piece A238).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     parts: Vec<AskedCell>,
 }
 
-/// One cell of a layer in a wall at an angle, as the engine was asked for it.
+/// One cell of a layer in a wall at an angle, or one part of an attached wall, as the engine was
+/// asked for it: a profile risen, or a sloped part's faces, each anticlockwise from outside
+/// ([`sloped`]).
 #[derive(Serialize)]
 struct AskedCell {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     extrude: Vec<[i64; 3]>,
-    by: [i64; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    by: Option<[i64; 3]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    faces: Vec<Vec<[i64; 3]>>,
+}
+
+impl AskedCell {
+    /// A cell or a flat part: its profile at its foot and the vector up to its head.
+    fn risen(corners: &[P3], by: [i64; 3]) -> Self {
+        Self {
+            extrude: as_steps(corners),
+            by: Some(by),
+            faces: Vec::new(),
+        }
+    }
+
+    /// What the engine is asked for `stock`.
+    fn of(stock: &Stock) -> Self {
+        match stock {
+            Stock::Prism(corners, by) => Self::risen(corners, *by),
+            Stock::Faces(faces) => Self {
+                extrude: Vec::new(),
+                by: None,
+                faces: faces.iter().map(|face| as_steps(&face.corners)).collect(),
+            },
+        }
+    }
 }
 
 /// An opening's place in a wall at an angle's frame, in steps: along and up.
@@ -1119,9 +1150,46 @@ fn piece<E: Engine>(
 }
 
 /// A piece of a layer before its openings: its whole profile (where it stands in plan, at the
-/// wall's base), how far it rises from there, and, where the wall is attached, its parts, each its
-/// own profile risen from its own base (none when it is built whole).
-type Whole<'p> = (&'p Profile, [i64; 3], &'p [Cell]);
+/// wall's base), how far it rises from there, and, where the wall is attached, its parts in the
+/// engine's steps (construct-walls' `parts`; none when it is built whole).
+type Whole<'p> = (&'p Profile, [i64; 3], &'p [construct_walls::Part]);
+
+/// A part of an attached wall as the engine is asked for it: a prism (its corners at its base and
+/// the vector up to its top) where its base and its top are each one height, else its faces
+/// ([`sloped`]).
+enum Stock {
+    Prism(Vec<P3>, [i64; 3]),
+    Faces(Vec<Facet>),
+}
+
+/// What the engine is asked for `part` (in the engine's steps).
+fn stock(part: &construct_walls::Part) -> Result<Stock, GeometryError> {
+    if let (Height::Flat(base), Height::Flat(top)) = (part.base, part.top) {
+        let outer = part
+            .corners
+            .iter()
+            .map(|&xy| point(xy, base))
+            .collect::<Result<Vec<P3>, _>>()?;
+        let rise = top.checked_sub(base).ok_or_else(super::too_big)?;
+        return Ok(Stock::Prism(outer, [0, 0, rise]));
+    }
+    Ok(Stock::Faces(sloped::facets(part)?))
+}
+
+/// The solid of one part of an attached wall's piece.
+fn part_solid<E: Engine>(engine: &mut E, part: &construct_walls::Part) -> Result<E::Solid, GeometryError> {
+    match stock(part)? {
+        Stock::Prism(outer, by) => engine.extrude(
+            &Profile {
+                outer,
+                holes: Vec::new(),
+            },
+            by,
+        ),
+        Stock::Faces(faces) => engine.polyhedron(&faces),
+    }
+    .map_err(from_engine)
+}
 
 /// The piece's solids before its openings: its profile risen, or its parts united in their groups
 /// (construct-walls' `groups`: one solid unless parts that share no side part it).
@@ -1130,13 +1198,25 @@ fn uncut<E: Engine>(engine: &mut E, (profile, by, parts): Whole<'_>) -> Result<V
         return Ok(vec![engine.extrude(profile, by).map_err(from_engine)?]);
     }
     let mut solids = Vec::new();
-    for group in part_groups(parts)? {
-        solids.push(cells::united(engine, group)?);
+    for group in construct_walls::groups(parts) {
+        let mut made: Option<E::Solid> = None;
+        for k in group {
+            let part = parts
+                .get(k)
+                .ok_or_else(|| fault("BadAttached", "a group names a part the piece lacks"))?;
+            let solid = part_solid(engine, part)?;
+            made = Some(match made {
+                None => solid,
+                Some(so_far) => engine.unite(&so_far, &solid).map_err(from_engine)?,
+            });
+        }
+        solids.extend(made);
     }
     Ok(solids)
 }
 
-/// The lowest base and the highest top of a piece, in steps from the wall's base.
+/// The lowest base and the highest top of a piece, in steps from the wall's base: a sloped part's
+/// at its corners, where a plane is lowest and highest over it.
 fn rise_of((_, by, parts): Whole<'_>) -> (i64, i64) {
     let [_, _, height] = by;
     if parts.is_empty() {
@@ -1144,12 +1224,14 @@ fn rise_of((_, by, parts): Whole<'_>) -> (i64, i64) {
     }
     let low = parts
         .iter()
-        .filter_map(|(outer, _)| outer.first().map(|p| p.z.get()))
+        .filter_map(construct_walls::Part::bases)
+        .flatten()
         .min()
         .unwrap_or(0);
     let high = parts
         .iter()
-        .filter_map(|(outer, [_, _, up])| outer.first().and_then(|p| p.z.get().checked_add(*up)))
+        .filter_map(construct_walls::Part::tops)
+        .flatten()
         .max()
         .unwrap_or(height);
     (low, high)
@@ -1177,29 +1259,15 @@ fn attached_in_steps(
                         .iter()
                         .map(|hole| ring(hole))
                         .collect::<Result<_, GeometryError>>()?,
-                    at: units.from_q0(reach.at)?,
+                    at: reach
+                        .at
+                        .map(|v| units.from_q0(v).ok())
+                        .ok_or_else(super::too_big)?,
                 })
             })
             .collect()
     };
     Ok((each(&attached.tops)?, each(&attached.bases)?))
-}
-
-/// The parts of a piece as the engine is asked for them: each its corners at its base and its
-/// rise, in the order construct-walls parted them.
-fn stock_of(parts: &[construct_walls::Part]) -> Result<Vec<Cell>, GeometryError> {
-    parts
-        .iter()
-        .map(|part| {
-            let outer = part
-                .corners
-                .iter()
-                .map(|&xy| point(xy, part.base))
-                .collect::<Result<Vec<P3>, _>>()?;
-            let rise = part.top.checked_sub(part.base).ok_or_else(super::too_big)?;
-            Ok((outer, [0, 0, rise]))
-        })
-        .collect()
 }
 
 /// Whether an attached wall stands: every piece of every layer parted by what its top and base
@@ -1227,24 +1295,131 @@ pub(crate) fn attach_holds(wall: &Layered) -> Result<(), GeometryError> {
     Ok(())
 }
 
-/// The parts of a piece grouped to be united (construct-walls' `groups`), each group's cells in
-/// its order.
-fn part_groups(parts: &[Cell]) -> Result<Vec<Vec<Cell>>, GeometryError> {
-    let plain: Vec<construct_walls::Part> = parts
-        .iter()
-        .map(|(outer, [_, _, up])| {
-            let base = outer.first().map_or(0, |p| p.z.get());
-            Ok(construct_walls::Part {
-                corners: outer.iter().map(|p| [p.x.get(), p.y.get()]).collect(),
-                base,
-                top: base.checked_add(*up).ok_or_else(super::too_big)?,
+/// One solid of a piece of a wall at an angle with openings, as it is united: its steps in order,
+/// each touching what is united before it.
+type Group = Vec<Step>;
+
+/// A step of a [`Group`]: cells, united on their own first ([`cells::united`]), or the sloped
+/// part above or below the cells of a sloped part ([`part_cells`]).
+enum Step {
+    Cells(Vec<Cell>),
+    Band(construct_walls::Part),
+}
+
+/// The groups of cells as [`Cutting::cells`] gives them, each one step.
+fn plain_groups(groups: Vec<Vec<Cell>>) -> Vec<Group> {
+    groups.into_iter().map(|cells| vec![Step::Cells(cells)]).collect()
+}
+
+/// The cells of one part of a piece of a wall at an angle with openings (in the engine's steps).
+/// A part whose base and top are each one height is cut between them, as every part was
+/// ([`Cutting::cells_between`]). A sloped part that no opening reaches is built whole. A sloped
+/// part an opening reaches is cut between its highest base corner and its lowest top corner, and
+/// the sloped parts above and below those (bands) are united with the cells they touch, the top's
+/// with every group whose cells reach its foot and the base's with every one whose cells stand on
+/// its head; an opening that reaches above the one or below the other is refused, in words, as not
+/// built yet.
+fn part_cells(
+    cutting: &Cutting<'_>,
+    part: &construct_walls::Part,
+    cuts: &[Cut],
+) -> Result<Vec<Group>, GeometryError> {
+    if let (Height::Flat(base), Height::Flat(top)) = (part.base, part.top) {
+        return Ok(plain_groups(cutting.cells_between(&part.corners, cuts, base, top)?));
+    }
+    let beyond = || fault("BadAttached", "a part's corner is beyond the grid");
+    let (bases, tops) = (part.bases().ok_or_else(beyond)?, part.tops().ok_or_else(beyond)?);
+    let extreme = |of: &[i64], low: bool| {
+        if low { of.iter().min() } else { of.iter().max() }
+            .copied()
+            .ok_or_else(beyond)
+    };
+    let (lowest, base_high) = (extreme(&bases, true)?, extreme(&bases, false)?);
+    let (top_low, highest) = (extreme(&tops, true)?, extreme(&tops, false)?);
+    let Some((foot, head)) = cutting.openings_over(&part.corners, cuts, (lowest, highest))? else {
+        return Ok(vec![vec![Step::Band(part.clone())]]);
+    };
+    if base_high >= top_low || foot < base_high || head > top_low {
+        return Err(fault(
+            "BadAttached",
+            "an opening in a wall at an angle reaches up into its sloped top or down into its \
+             sloped base, which is not built yet",
+        ));
+    }
+    let above = (top_low < highest).then(|| construct_walls::Part {
+        corners: part.corners.clone(),
+        base: Height::Flat(top_low),
+        top: part.top,
+    });
+    let below = (lowest < base_high).then(|| construct_walls::Part {
+        corners: part.corners.clone(),
+        base: part.base,
+        top: Height::Flat(base_high),
+    });
+    let reaches = |cells: &[Cell], z: i64, head: bool| {
+        cells.iter().any(|(outer, [_, _, up])| {
+            outer.first().is_some_and(|p| {
+                let foot = p.z.get();
+                if head { foot.checked_add(*up) == Some(z) } else { foot == z }
             })
         })
-        .collect::<Result<_, GeometryError>>()?;
-    Ok(construct_walls::groups(&plain)
-        .into_iter()
-        .map(|group| group.into_iter().filter_map(|k| parts.get(k).cloned()).collect())
-        .collect())
+    };
+    let groups = cutting.cells_between(&part.corners, cuts, base_high, top_low)?;
+    let (mut with, mut alone): (Vec<Vec<Cell>>, Vec<Vec<Cell>>) = (Vec::new(), Vec::new());
+    let mut out = Vec::new();
+    // The top's band, then every group whose cells reach it.
+    let mut joined: Group = Vec::new();
+    for group in groups {
+        if above.is_some() && reaches(&group, top_low, true) {
+            with.push(group);
+        } else {
+            alone.push(group);
+        }
+    }
+    if let Some(above) = above {
+        joined.push(Step::Band(above));
+        joined.extend(with.into_iter().map(Step::Cells));
+    }
+    // The base's band: with the top's when a group already joined stands on it, else on its own,
+    // then every other group standing on it.
+    if let Some(below) = below {
+        let shared = joined.iter().any(|step| match step {
+            Step::Cells(cells) => reaches(cells, base_high, false),
+            Step::Band(_) => false,
+        });
+        let (on, off): (Vec<Vec<Cell>>, Vec<Vec<Cell>>) =
+            alone.into_iter().partition(|group| reaches(group, base_high, false));
+        alone = off;
+        if shared || joined.is_empty() {
+            joined.push(Step::Band(below));
+            joined.extend(on.into_iter().map(Step::Cells));
+        } else {
+            let mut own = vec![Step::Band(below)];
+            own.extend(on.into_iter().map(Step::Cells));
+            out.push(own);
+        }
+    }
+    if !joined.is_empty() {
+        out.insert(0, joined);
+    }
+    out.extend(plain_groups(alone));
+    Ok(out)
+}
+
+/// One [`Group`] united, each step's solid into what is united before it.
+fn united_group<E: Engine>(engine: &mut E, group: Group) -> Result<E::Solid, GeometryError> {
+    let mut made: Option<E::Solid> = None;
+    for step in group {
+        let solid = match step {
+            Step::Cells(cells) => cells::united(engine, cells)?,
+            Step::Band(part) => part_solid(engine, &part)?,
+        };
+        made = Some(match made {
+            None => solid,
+            Some(so_far) => engine.unite(&so_far, &solid).map_err(from_engine)?,
+        });
+    }
+    made.ok_or_else(|| fault("EmptyShape", "a layer with no cell outside its openings"))
 }
 
 /// An attachment's refusal as a build failure, in construct-walls' words.
@@ -1315,30 +1490,31 @@ fn asked_layer(
     layer: &Strip,
     outer: &[P3],
     by: [i64; 3],
-    cells: &[Vec<Cell>],
-    parts: &[Cell],
-) -> AskedLayer {
-    AskedLayer {
+    cells: &[Group],
+    parts: &[construct_walls::Part],
+) -> Result<AskedLayer, GeometryError> {
+    let mut asked_cells = Vec::new();
+    for step in cells.iter().flatten() {
+        match step {
+            Step::Cells(cells) => asked_cells.extend(
+                cells
+                    .iter()
+                    .map(|(corners, up)| AskedCell::risen(corners, *up)),
+            ),
+            Step::Band(part) => asked_cells.push(AskedCell::of(&stock(part)?)),
+        }
+    }
+    Ok(AskedLayer {
         parts: parts
             .iter()
-            .map(|(corners, up)| AskedCell {
-                extrude: as_steps(corners),
-                by: *up,
-            })
-            .collect(),
+            .map(|part| stock(part).map(|s| AskedCell::of(&s)))
+            .collect::<Result<_, _>>()?,
         function: layer.function.clone(),
         material: layer.material.clone(),
         extrude: as_steps(outer),
         by,
-        cells: cells
-            .iter()
-            .flatten()
-            .map(|(corners, up)| AskedCell {
-                extrude: as_steps(corners),
-                by: *up,
-            })
-            .collect(),
-    }
+        cells: asked_cells,
+    })
 }
 
 /// One piece of a layer on the engine: with openings in a wall at an angle it is its `cells`, each
@@ -1348,7 +1524,7 @@ fn cut_piece<E: Engine>(
     engine: &mut E,
     whole: Whole<'_>,
     cutters: &[&Cutter<'_, E::Solid>],
-    (cells, fit): (Option<Vec<Vec<Cell>>>, Option<Fit<'_>>),
+    (cells, fit): (Option<Vec<Group>>, Option<Fit<'_>>),
 ) -> Result<(DisplayMesh, Option<DisplayMesh>), GeometryError> {
     let Some(groups) = cells else {
         return piece(engine, whole, cutters, fit);
@@ -1359,7 +1535,7 @@ fn cut_piece<E: Engine>(
     };
     let mut solids = Vec::with_capacity(groups.len());
     for group in groups {
-        solids.push(cells::united(engine, group)?);
+        solids.push(united_group(engine, group)?);
     }
     let cut = super::mesh_all(engine, &solids)?;
     Ok((plain, Some(cut)))
@@ -1584,7 +1760,7 @@ fn add_turns<E: Engine>(
     for &(at, lo, hi) in &reveal.turns {
         let layer = wall.layers.get(at).ok_or_else(super::too_big)?;
         let (tool, up) = frame.frame_solid(lo, hi)?;
-        asked.layers.push(asked_layer(layer, &tool.outer, up, &[], &[]));
+        asked.layers.push(asked_layer(layer, &tool.outer, up, &[], &[])?);
         let shape: Vec<[i64; 2]> = tool
             .outer
             .iter()
@@ -1672,7 +1848,10 @@ fn add_layers<E: Engine>(
                 Some((tops, bases)) => {
                     let parts = construct_walls::parts(&steps, height, tops, bases)
                         .map_err(attach_fault)?;
-                    let whole = matches!(parts.as_slice(), [one] if one.base == 0 && one.top == height);
+                    let whole = matches!(
+                        parts.as_slice(),
+                        [one] if one.base == Height::Flat(0) && one.top == Height::Flat(height)
+                    );
                     (!whole).then_some(parts)
                 }
                 None => None,
@@ -1680,37 +1859,29 @@ fn add_layers<E: Engine>(
             // A wall at an angle with what it hosts is made of each piece's cells, joined or not
             // (each part's, between its base and its top); one along an axis is cut.
             let cells = match (cutting, &parts) {
-                (Some(cutting), None) => Some(cutting.cells(&steps, cut_list)?),
+                (Some(cutting), None) => Some(plain_groups(cutting.cells(&steps, cut_list)?)),
                 (Some(cutting), Some(parts)) => {
                     let mut all = Vec::new();
                     for part in parts {
-                        all.extend(cutting.cells_between(
-                            &part.corners,
-                            cut_list,
-                            part.base,
-                            part.top,
-                        )?);
+                        all.extend(part_cells(cutting, part, cut_list)?);
                     }
                     Some(all)
                 }
                 (None, _) => None,
             };
-            let stock = match &parts {
-                Some(parts) => stock_of(parts)?,
-                None => Vec::new(),
-            };
+            let parts = parts.unwrap_or_default();
             asked.layers.push(asked_layer(
                 layer,
                 &outer,
                 by,
                 cells.as_deref().unwrap_or_default(),
-                &stock,
-            ));
+                &parts,
+            )?);
             let profile = Profile {
                 outer,
                 holes: Vec::new(),
             };
-            let made = cut_piece(engine, (&profile, by, &stock), &mine, (cells, fit))?;
+            let made = cut_piece(engine, (&profile, by, &parts), &mine, (cells, fit))?;
             levels.add(layer, &outline(&corners, units)?, made, units)?;
         }
     }

@@ -284,6 +284,23 @@ impl Cutting<'_> {
         self.cells_between(ring, cuts, 0, self.height)
     }
 
+    /// The lowest foot and the highest head of the openings of `cuts` that reach the piece `ring`
+    /// between `base` and `top` (steps from the wall's base), each within those; `None` when none
+    /// does.
+    pub(super) fn openings_over(
+        &self,
+        ring: &[[i64; 2]],
+        cuts: &[Cut],
+        (base, top): (i64, i64),
+    ) -> Result<Option<(i64, i64)>, GeometryError> {
+        let spans = self.reaches(ring, cuts, (base, top))?;
+        Ok(spans
+            .iter()
+            .map(|r| r.foot)
+            .min()
+            .zip(spans.iter().map(|r| r.head).max()))
+    }
+
     /// [`Cutting::cells`] of a piece that runs from `base` up to `top` (steps from the wall's base)
     /// rather than the wall's whole height: an attached wall's part (job 28.4).
     pub(super) fn cells_between(

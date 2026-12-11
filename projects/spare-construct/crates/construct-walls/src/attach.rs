@@ -23,9 +23,11 @@
 //!   layered wall's recipe argument [`ATTACHED`]): one spelling, keys sorted, nothing for none,
 //!   and the reader refuses anything else.
 //! - [`Reach`]: one attached element as the regenerator fills it in: its outline in the wall's
-//!   plan, its holes, and the height it gives the wall there.
+//!   plan, its holes, and the height it gives the wall there, one height or a plane
+//!   ([`Height`]: a flat floor's underside, or a pitched roof's).
 //! - [`parts`]: a strictly convex layer piece parted by the reaches' edges into [`Part`]s, each
-//!   with its own base and top.
+//!   with its own base and top; a sloped top or base is one plane over its whole part, as the
+//!   other program's is (read 12 Dec: one sloped face in the roof's underside plane).
 //!
 //! How a piece is parted, exactly: every edge of a reach whose segment meets the inside of the
 //! piece, and whose line has corners of the piece on both sides, cuts the piece along its whole
@@ -38,21 +40,33 @@
 //! part it at the same corners, as their joints share theirs, and every corner is within half a
 //! step (78.125 nm) of the true point on each axis. Everything else is exact whole numbers.
 //!
+//! Where two reaches over one cell give heights that are the same along a line inside it (two
+//! roofs' undersides that cross, a sloped one and a flat one), the cell is cut along that line too,
+//! the line worked exactly and each corner rounded by the same rule, so over each part one height is
+//! the lowest top and one the highest base. A top must stand above the base at every corner of
+//! every part (both are planes over a convex part, so that is everywhere).
+//!
 //! Why the parting is written here and not taken from a package: the cuts must be exact and
 //! rounded by the grid's one rule, the rule the joins and the builders keep, so the parts meet the
 //! walls' other faces exactly; a polygon package works in floats or in its own rounding.
 //!
-//! Depends on `serde_json` (the stored spelling) and the joins' exact plan arithmetic. Nothing here
-//! is interim; a sloped underside (a pitched roof) is filled in by its own piece.
+//! Depends on `serde_json` (the stored spelling), the joins' exact plan arithmetic and
+//! num-bigint's and num-rational's exact numbers. Nothing here is interim.
 
 #![allow(
     clippy::many_single_char_names,
     reason = "geometry's own names: points p, q, r, t, directions d, coordinates x, y"
 )]
 
+mod height;
+
 use crate::error::WallError;
-use crate::joins::exact::meet;
+use crate::joins::exact::{meet, nearest};
 use crate::joins::plan::{P, cross, less, twice_area};
+pub use height::Height;
+use num_bigint::BigInt;
+use num_rational::BigRational;
+use num_traits::{Signed, Zero};
 use serde_json::{Map, Value as Json};
 use std::collections::BTreeSet;
 
@@ -198,8 +212,8 @@ pub struct Reach {
     /// Its holes, each a simple polygon inside the outline, where it does not cover the wall.
     pub holes: Vec<Vec<P>>,
     /// The height it gives the wall, in grid steps up from the wall's base: its underside for a
-    /// top, its top for a base.
-    pub at: i64,
+    /// top, its top for a base; a plane where that slopes.
+    pub at: Height,
 }
 
 /// A part of a layer piece: where it stands in plan and how high it runs.
@@ -207,10 +221,74 @@ pub struct Reach {
 pub struct Part {
     /// Its corners in plan, counter-clockwise, in grid steps; convex but for a corner's rounding.
     pub corners: Vec<P>,
-    /// Its base, in grid steps up from the wall's own base.
-    pub base: i64,
-    /// Its top, in grid steps up from the wall's own base.
-    pub top: i64,
+    /// Its base, in grid steps up from the wall's own base: one height, or a plane over the part.
+    pub base: Height,
+    /// Its top, in grid steps up from the wall's own base: one height, or a plane over the part.
+    pub top: Height,
+}
+
+impl Part {
+    /// Its base's height at each of its corners, in their order, each rounded once to the grid
+    /// ([`Height::corner`]); `None` beyond the grid.
+    #[must_use]
+    pub fn bases(&self) -> Option<Vec<i64>> {
+        self.corners.iter().map(|&c| self.base.corner(c)).collect()
+    }
+
+    /// Its top's height at each of its corners, in their order, each rounded once to the grid;
+    /// `None` beyond the grid.
+    #[must_use]
+    pub fn tops(&self) -> Option<Vec<i64>> {
+        self.corners.iter().map(|&c| self.top.corner(c)).collect()
+    }
+
+    /// Whether its base and its top are each one height everywhere: a prism.
+    #[must_use]
+    pub const fn is_flat(&self) -> bool {
+        matches!((self.base, self.top), (Height::Flat(_), Height::Flat(_)))
+    }
+
+    /// The corner its top and underside are cut into triangles from where their rounded corners
+    /// leave one plane: the first from which every triangle to two neighbouring corners has an
+    /// area in plan (the first corner, unless rounding has put three corners in line); `None`
+    /// when there is none.
+    #[must_use]
+    pub fn apex(&self) -> Option<usize> {
+        let count = self.corners.len();
+        (0..count).find(|&k| {
+            (1..count.saturating_sub(1)).all(|i| {
+                let at = |j: usize| self.corners.get(k.checked_add(j)?.checked_rem(count)?).copied();
+                match (at(0), at(i), at(i.saturating_add(1))) {
+                    (Some(a), Some(b), Some(c)) => twice_area(&[a, b, c]) != Some(0),
+                    _ => false,
+                }
+            })
+        })
+    }
+
+    /// Its volume six times over, in cubic grid steps, as the solid of its corners' rounded
+    /// heights encloses it ([`Part::bases`], [`Part::tops`]): over each triangle from its
+    /// [`Part::apex`], twice the triangle's area times the sum of its three corners' rises (a
+    /// rise is linear over each triangle, so this is exact, and the same whether a face is one
+    /// plane or its triangles). `None` beyond range, or with no apex.
+    #[must_use]
+    pub fn six_volume(&self) -> Option<i128> {
+        let (bases, tops) = (self.bases()?, self.tops()?);
+        let rise = |j: usize| -> Option<i128> {
+            i128::from(*tops.get(j)?).checked_sub(i128::from(*bases.get(j)?))
+        };
+        let count = self.corners.len();
+        let apex = self.apex()?;
+        let mut sum = 0_i128;
+        for i in 1..count.saturating_sub(1) {
+            let at = |j: usize| apex.checked_add(j)?.checked_rem(count);
+            let (a, b, c) = (at(0)?, at(i)?, at(i.saturating_add(1))?);
+            let area = twice_area(&[*self.corners.get(a)?, *self.corners.get(b)?, *self.corners.get(c)?])?;
+            let rises = rise(a)?.checked_add(rise(b)?)?.checked_add(rise(c)?)?;
+            sum = sum.checked_add(area.checked_mul(rises)?)?;
+        }
+        Some(sum)
+    }
 }
 
 /// A line of the plan, as two of its grid points.
@@ -242,12 +320,78 @@ impl Line {
     }
 }
 
+/// The line a cell's side lies on: a reach's edge or a side of the piece, through two grid
+/// points, or where two heights are the same, `a x + b y + c = 0` in whole numbers
+/// ([`Height::meeting`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Side {
+    Grid(Line),
+    Exact([BigInt; 3]),
+}
+
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "arbitrary-precision whole numbers, which never overflow"
+)]
+impl Side {
+    /// The line's `[a, b, c]`, positive on its left as [`Line::side`] counts it.
+    fn coefficients(&self) -> Option<[BigInt; 3]> {
+        match self {
+            Self::Grid(line) => {
+                let [dx, dy] = line.direction()?;
+                let [fx, fy] = line.from;
+                let (dx, dy, fx, fy) = (BigInt::from(dx), BigInt::from(dy), BigInt::from(fx), BigInt::from(fy));
+                let c = &dy * &fx - &dx * &fy;
+                Some([-dy, dx, c])
+            }
+            Self::Exact(abc) => Some(abc.clone()),
+        }
+    }
+
+    /// Which side of the line `p` is on: 1 left, -1 right, 0 on it.
+    fn side(&self, [x, y]: P) -> Option<i64> {
+        match self {
+            Self::Grid(line) => line.side([x, y]),
+            Self::Exact([a, b, c]) => {
+                let value = a * BigInt::from(x) + b * BigInt::from(y) + c;
+                Some(if value.is_positive() {
+                    1
+                } else if value.is_negative() {
+                    -1
+                } else {
+                    0
+                })
+            }
+        }
+    }
+}
+
+/// Where the lines `one` and `two` cross, rounded once to the grid by the joins' rule (two grid
+/// lines by [`meet`] itself); `None` for parallel lines or a crossing beyond the grid.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "arbitrary-precision whole numbers, which never overflow; the divisor is checked beside it"
+)]
+fn crossing(one: &Side, two: &Side) -> Option<P> {
+    if let (Side::Grid(a), Side::Grid(b)) = (one, two) {
+        return meet(a.from, a.direction()?, b.from, b.direction()?);
+    }
+    let ([a1, b1, c1], [a2, b2, c2]) = (one.coefficients()?, two.coefficients()?);
+    let den = &a1 * &b2 - &a2 * &b1;
+    if den.is_zero() {
+        return None;
+    }
+    let x = &b1 * &c2 - &b2 * &c1;
+    let y = &c1 * &a2 - &c2 * &a1;
+    Some([nearest(&x, &den)?, nearest(&y, &den)?])
+}
+
 /// A cell being parted: its corners counter-clockwise and, for each corner, the line its side to
 /// the next corner lies on.
 #[derive(Clone, Debug)]
 struct Cell {
     corners: Vec<P>,
-    sides: Vec<Line>,
+    sides: Vec<Side>,
 }
 
 /// The corner after `at` of a ring of `n` corners.
@@ -267,12 +411,12 @@ fn too_far() -> WallError {
 /// `piece` (a strictly convex polygon of grid points, counter-clockwise) parted where `tops` and
 /// `bases` reach over it, each part with its base and top: the wall's own (0 and `height`) where
 /// nothing reaches, the lowest underside of the tops and the highest top of the bases where they
-/// do. With no reach at all, the piece whole.
+/// do, a part cut again where two of them cross. With no reach at all, the piece whole.
 ///
 /// # Errors
 ///
-/// [`WallError::AttachedThrough`] where a part's top would be at or below its base, and
-/// [`WallError::BadAttached`] for a crossing beyond the grid.
+/// [`WallError::AttachedThrough`] where a part's top would be at or below its base at any of its
+/// corners, and [`WallError::BadAttached`] for a crossing beyond the grid.
 pub fn parts(
     piece: &[P],
     height: i64,
@@ -284,37 +428,53 @@ pub fn parts(
         sides: piece
             .iter()
             .enumerate()
-            .map(|(at, &from)| Line {
-                from,
-                to: piece.get(next(at, piece.len())).copied().unwrap_or(from),
+            .map(|(at, &from)| {
+                Side::Grid(Line {
+                    from,
+                    to: piece.get(next(at, piece.len())).copied().unwrap_or(from),
+                })
             })
             .collect(),
     }];
     for line in cutting_lines(piece, tops.iter().chain(bases))? {
+        let line = Side::Grid(line);
         let mut next = Vec::with_capacity(cells.len().saturating_mul(2));
         for cell in cells {
-            next.extend(cut(&cell, line)?);
+            next.extend(cut(&cell, &line)?);
         }
         cells = next;
     }
-    let mut parts = Vec::with_capacity(cells.len());
-    for cell in cells {
+    // Where two heights over a cell cross inside it, the cell is cut where they meet, its halves in
+    // its place, each line once down a cell's line of halves.
+    let mut cells: Vec<(Cell, Vec<[BigInt; 3]>)> = cells.into_iter().map(|cell| (cell, Vec::new())).collect();
+    let mut at = 0;
+    while let Some((cell, used)) = cells.get(at) {
         let inside = inner_point(&cell.corners).ok_or_else(too_far)?;
-        let mut top: Option<i64> = None;
-        for reach in tops {
-            if covers(reach, inside).ok_or_else(too_far)? {
-                top = Some(top.map_or(reach.at, |so_far| so_far.min(reach.at)));
+        let line = match meeting_line(cell, &over(tops, inside)?, used)? {
+            Some(line) => Some(line),
+            None => meeting_line(cell, &over(bases, inside)?, used)?,
+        };
+        let Some(line) = line else {
+            at = at.saturating_add(1);
+            continue;
+        };
+        let mut used = used.clone();
+        used.push(line.clone());
+        let halves: Vec<(Cell, Vec<[BigInt; 3]>)> = cut(cell, &Side::Exact(line))?
+            .into_iter()
+            .map(|half| (half, used.clone()))
+            .collect();
+        cells.splice(at..=at, halves).for_each(drop);
+    }
+    let mut parts = Vec::with_capacity(cells.len());
+    for (cell, _) in cells {
+        let inside = inner_point(&cell.corners).ok_or_else(too_far)?;
+        let top = extreme(&over(tops, inside)?, inside, true)?.unwrap_or(Height::Flat(height));
+        let base = extreme(&over(bases, inside)?, inside, false)?.unwrap_or(Height::Flat(0));
+        for &corner in &cell.corners {
+            if top.at(corner).ok_or_else(too_far)? <= base.at(corner).ok_or_else(too_far)? {
+                return Err(WallError::AttachedThrough);
             }
-        }
-        let mut base: Option<i64> = None;
-        for reach in bases {
-            if covers(reach, inside).ok_or_else(too_far)? {
-                base = Some(base.map_or(reach.at, |so_far| so_far.max(reach.at)));
-            }
-        }
-        let (top, base) = (top.unwrap_or(height), base.unwrap_or(0));
-        if top <= base {
-            return Err(WallError::AttachedThrough);
         }
         parts.push(Part {
             corners: cell.corners,
@@ -323,6 +483,62 @@ pub fn parts(
         });
     }
     Ok(parts)
+}
+
+/// The heights of the reaches that cover the point `three_p` (three times over), in their order.
+fn over(reaches: &[Reach], three_p: [i128; 2]) -> Result<Vec<Height>, WallError> {
+    let mut out = Vec::new();
+    for reach in reaches {
+        if covers(reach, three_p).ok_or_else(too_far)? {
+            out.push(reach.at);
+        }
+    }
+    Ok(out)
+}
+
+/// The lowest of `heights` at the point `three_p` (three times over) when `lowest`, else the
+/// highest; the first of those that tie. None for no heights.
+fn extreme(heights: &[Height], three_p: [i128; 2], lowest: bool) -> Result<Option<Height>, WallError> {
+    let mut best: Option<(Height, BigRational)> = None;
+    for &height in heights {
+        let here = height.at_times(three_p, 3).ok_or_else(too_far)?;
+        let better = best
+            .as_ref()
+            .is_none_or(|(_, so_far)| if lowest { here < *so_far } else { here > *so_far });
+        if better {
+            best = Some((height, here));
+        }
+    }
+    Ok(best.map(|(height, _)| height))
+}
+
+/// The first line, by the heights' order, where two of `heights` are the same and that has
+/// corners of `cell` strictly on both sides, and is not one of `used`; none when the heights do not
+/// cross inside it.
+fn meeting_line(cell: &Cell, heights: &[Height], used: &[[BigInt; 3]]) -> Result<Option<[BigInt; 3]>, WallError> {
+    for (k, one) in heights.iter().enumerate() {
+        for two in heights.iter().skip(k.saturating_add(1)) {
+            let Some(line) = one.meeting(two) else {
+                continue;
+            };
+            if used.contains(&line) {
+                continue;
+            }
+            let side = Side::Exact(line.clone());
+            let (mut left, mut right) = (false, false);
+            for &corner in &cell.corners {
+                match side.side(corner).ok_or_else(too_far)? {
+                    1 => left = true,
+                    -1 => right = true,
+                    _ => {}
+                }
+            }
+            if left && right {
+                return Ok(Some(line));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The groups `parts` are united in, each in the order its parts are united: from the least part
@@ -359,12 +575,9 @@ pub fn groups(parts: &[Part]) -> Vec<Vec<usize>> {
     out
 }
 
-/// Whether two parts share part of a side: heights that overlap, and a side of each on one line
-/// that overlap along it by a length.
+/// Whether two parts share part of a side: a side of each on one line that overlap along it by a
+/// length, with heights that overlap somewhere along that length.
 fn touch(a: &Part, b: &Part) -> bool {
-    if a.base.max(b.base) >= a.top.min(b.top) {
-        return false;
-    }
     let sides = |part: &Part| -> Vec<(P, P)> {
         let n = part.corners.len();
         (0..n)
@@ -372,15 +585,19 @@ fn touch(a: &Part, b: &Part) -> bool {
             .collect()
     };
     sides(a).iter().any(|&(p, q)| {
-        sides(b).iter().any(|&(r, t)| overlap((p, q), (r, t)).unwrap_or(false))
+        sides(b).iter().any(|&(r, t)| {
+            overlap((p, q), (r, t)).is_some_and(|(u, v)| heights_meet(a, b, (u, v)).unwrap_or(false))
+        })
     })
 }
 
-/// Whether the segments `p q` and `r t` lie on one line and overlap along it by a length.
-fn overlap((p, q): (P, P), (r, t): (P, P)) -> Option<bool> {
+/// Where the segments `p q` and `r t` lie on one line and overlap along it by a length, the ends
+/// of that length (each an end of one of them); none where they do not (or a place is beyond the
+/// grid, where no part is).
+fn overlap((p, q): (P, P), (r, t): (P, P)) -> Option<(P, P)> {
     let d = less(q, p)?;
     if cross(d, less(r, p)?) != 0 || cross(d, less(t, p)?) != 0 {
-        return Some(false);
+        return None;
     }
     // Places along d, times |d|^2 over |d|: dot products, exact.
     let at = |x: P| -> Option<i128> {
@@ -391,9 +608,47 @@ fn overlap((p, q): (P, P), (r, t): (P, P)) -> Option<bool> {
             .checked_mul(i128::from(dx))?
             .checked_add(i128::from(vy).checked_mul(i128::from(dy))?)
     };
-    let (a0, a1) = (0_i128, at(q)?);
-    let (b0, b1) = (at(r)?, at(t)?);
+    let (a0, a1, b0, b1) = (0_i128, at(q)?, at(r)?, at(t)?);
+    let ends = [(a0, p), (a1, q), (b0, r), (b1, t)];
     let (lo, hi) = (a0.min(a1).max(b0.min(b1)), a0.max(a1).min(b0.max(b1)));
+    if lo >= hi {
+        return None;
+    }
+    let point = |place: i128| ends.iter().find(|(here, _)| *here == place).map(|&(_, x)| x);
+    Some((point(lo)?, point(hi)?))
+}
+
+/// Whether two parts' heights overlap somewhere along the length from `u` to `v` they share: a
+/// place where each one's base is below the other's top. Each height is a plane, so each of the
+/// two differences is above zero on one stretch of the length, found exactly.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "exact fractions, which never overflow; the divisor is checked beside it"
+)]
+fn heights_meet(a: &Part, b: &Part, (u, v): (P, P)) -> Option<bool> {
+    // The stretch (from, to) of 0..1 along u -> v where `top` stands above `base`.
+    let above = |top: Height, base: Height| -> Option<(BigRational, BigRational)> {
+        let zero = BigRational::zero();
+        let one = BigRational::from_integer(BigInt::from(1));
+        let start = top.at(u)? - base.at(u)?;
+        let end = top.at(v)? - base.at(v)?;
+        let positive = |x: &BigRational| x > &zero;
+        Some(match (positive(&start), positive(&end)) {
+            (true, true) => (zero, one),
+            (false, false) => (zero.clone(), zero),
+            (first, _) => {
+                let fall = &start - &end;
+                if fall.is_zero() {
+                    return None;
+                }
+                let s = start / fall;
+                if first { (zero, s) } else { (s, one) }
+            }
+        })
+    };
+    let (lo1, hi1) = above(b.top, a.base)?;
+    let (lo2, hi2) = above(a.top, b.base)?;
+    let (lo, hi) = (lo1.max(lo2), hi1.min(hi2));
     Some(lo < hi)
 }
 
@@ -465,7 +720,7 @@ fn parts_piece(piece: &[P], line: Line) -> Option<bool> {
 /// have corners of it strictly on both sides. A corner on the line goes to both; a new corner is
 /// where the line crosses the side's own line, rounded once. Cells that rounding leaves with no
 /// area are dropped.
-fn cut(cell: &Cell, line: Line) -> Result<Vec<Cell>, WallError> {
+fn cut(cell: &Cell, line: &Side) -> Result<Vec<Cell>, WallError> {
     let n = cell.corners.len();
     let mut sides_of = Vec::with_capacity(n);
     for &corner in &cell.corners {
@@ -474,14 +729,13 @@ fn cut(cell: &Cell, line: Line) -> Result<Vec<Cell>, WallError> {
     if !(sides_of.contains(&1) && sides_of.contains(&-1)) {
         return Ok(vec![cell.clone()]);
     }
-    let along = line.direction().ok_or_else(too_far)?;
     let mut halves = [
         Cell { corners: Vec::new(), sides: Vec::new() },
         Cell { corners: Vec::new(), sides: Vec::new() },
     ];
     for at in 0..n {
         let after = next(at, n);
-        let (Some(&p), Some(&s), Some(&t), Some(&on)) = (
+        let (Some(&p), Some(&s), Some(&t), Some(on)) = (
             cell.corners.get(at),
             sides_of.get(at),
             sides_of.get(after),
@@ -489,24 +743,27 @@ fn cut(cell: &Cell, line: Line) -> Result<Vec<Cell>, WallError> {
         ) else {
             return Err(too_far());
         };
+        let crossed = if s != 0 && t != 0 && s != t {
+            Some(crossing(on, line).ok_or_else(too_far)?)
+        } else {
+            None
+        };
         for (half, keep) in halves.iter_mut().zip([1, -1]) {
             if s == keep || s == 0 {
                 half.corners.push(p);
                 // The side from p runs on along the cell's side unless p is on the line and the
                 // next corner is on the far side: then the half's side from p is the line itself.
-                half.sides.push(if s == 0 && t != 0 && t != keep { line } else { on });
+                half.sides.push(if s == 0 && t != 0 && t != keep { line.clone() } else { on.clone() });
             }
-            if s != 0 && t != 0 && s != t {
-                let d = on.direction().ok_or_else(too_far)?;
-                let crossing = meet(on.from, d, line.from, along).ok_or_else(too_far)?;
+            if let Some(crossing) = crossed {
                 if s == keep {
                     // Leaving this half: the side from the crossing runs along the line.
                     half.corners.push(crossing);
-                    half.sides.push(line);
+                    half.sides.push(line.clone());
                 } else {
                     // Entering this half: the side from the crossing runs on along the cell's side.
                     half.corners.push(crossing);
-                    half.sides.push(on);
+                    half.sides.push(on.clone());
                 }
             }
         }
@@ -645,8 +902,17 @@ mod tests {
         Reach {
             outer,
             holes: Vec::new(),
-            at: at_mm * MM,
+            at: Height::Flat(at_mm * MM),
         }
+    }
+
+    fn mm3(x: i64, y: i64, z: i64) -> [i64; 3] {
+        [x * MM, y * MM, z * MM]
+    }
+
+    /// A flat height in millimetres.
+    fn flat_mm(height: Height) -> i64 {
+        height.flat().unwrap() / MM
     }
 
     /// The parts as (lowest x, highest x, base, top) in millimetres, sorted.
@@ -658,8 +924,8 @@ mod tests {
                 (
                     xs.clone().min().unwrap() / MM,
                     xs.max().unwrap() / MM,
-                    part.base / MM,
-                    part.top / MM,
+                    flat_mm(part.base),
+                    flat_mm(part.top),
                 )
             })
             .collect();
@@ -724,10 +990,10 @@ mod tests {
         let wall = rect(0, -50, 6000, 50);
         let floor = vec![mm(1000, -1000), mm(4000, -1000), mm(3000, 1000), mm(1000, 1000)];
         let got = parts(&wall, 4000 * MM, &[reach(floor, 2850)], &[]).unwrap();
-        let notch = got.iter().find(|part| part.top == 2850 * MM).unwrap();
+        let notch = got.iter().find(|part| part.top == Height::Flat(2850 * MM)).unwrap();
         assert!(notch.corners.contains(&mm(3475, 50)), "{:?}", notch.corners);
         assert!(notch.corners.contains(&mm(3525, -50)), "{:?}", notch.corners);
-        let beyond: Vec<_> = got.iter().filter(|part| part.top == 4000 * MM).collect();
+        let beyond: Vec<_> = got.iter().filter(|part| part.top == Height::Flat(4000 * MM)).collect();
         assert!(beyond.iter().any(|part| part.corners.contains(&mm(3475, 50))));
         let total: i128 = got.iter().map(|part| twice_area(&part.corners).unwrap()).sum();
         assert_eq!(total, twice_area(&wall).unwrap(), "the parts tile the piece");
@@ -780,7 +1046,7 @@ mod tests {
             .iter()
             .map(|part| {
                 let ys = part.corners.iter().map(|p| p[1]);
-                (ys.clone().min().unwrap() / MM, ys.max().unwrap() / MM, part.top / MM)
+                (ys.clone().min().unwrap() / MM, ys.max().unwrap() / MM, flat_mm(part.top))
             })
             .collect();
         halves.sort_unstable();
@@ -867,12 +1133,161 @@ mod tests {
         for (at, &k) in group.iter().enumerate().skip(1) {
             assert!(group[..at].iter().any(|&g| touch(&got[g], &got[k])), "part {k} touches one before it");
         }
+        let flat = |base: i64, top: i64| (Height::Flat(base), Height::Flat(top));
+        let part = |corners: Vec<P>, (base, top): (Height, Height)| Part { corners, base, top };
         let apart = vec![
-            Part { corners: rect(0, -50, 1000, 50), base: 0, top: 4000 },
-            Part { corners: rect(2000, -50, 3000, 50), base: 0, top: 4000 },
-            Part { corners: rect(1000, -50, 2000, 50), base: 4000, top: 5000 },
+            part(rect(0, -50, 1000, 50), flat(0, 4000)),
+            part(rect(2000, -50, 3000, 50), flat(0, 4000)),
+            part(rect(1000, -50, 2000, 50), flat(4000, 5000)),
         ];
         assert_eq!(groups(&apart), [vec![0], vec![1], vec![2]]);
+        // Sloped parts side by side, sharing the side at x 1000: the left one's base and top fall
+        // across the wall (from 1500 and 2000 at y -50 to -500 and 0 at y 50), the right one is
+        // 1000 to 1500; they overlap across the middle of the shared side only.
+        let rising = Height::plane([mm3(0, -50, 2000), mm3(100, -50, 2000), mm3(0, 50, 0)]).unwrap();
+        let low = Height::plane([mm3(0, -50, 1500), mm3(100, -50, 1500), mm3(0, 50, -500)]).unwrap();
+        let crossing = vec![
+            part(rect(0, -50, 1000, 50), (low, rising)),
+            part(rect(1000, -50, 2000, 50), flat(1000 * MM, 1500 * MM)),
+        ];
+        assert_eq!(groups(&crossing), [vec![0, 1]]);
+        // The same, its heights wholly below the other's base along the shared side: apart.
+        let under = Height::plane([mm3(0, -50, 900), mm3(100, -50, 900), mm3(0, 50, 100)]).unwrap();
+        let beneath = Height::plane([mm3(0, -50, 0), mm3(100, -50, 0), mm3(0, 50, -800)]).unwrap();
+        let below = vec![
+            part(rect(0, -50, 1000, 50), (beneath, under)),
+            part(rect(1000, -50, 2000, 50), flat(1000 * MM, 1500 * MM)),
+        ];
+        assert_eq!(groups(&below), [vec![0], vec![1]]);
+    }
+
+    // The other program's case, read 12 Dec 2026, with a slope of 1 in 2 in place of its 30
+    // degrees (so the test's heights are whole): a roof's underside rising from z 3000 at y -7000.
+    fn roof() -> Height {
+        Height::plane([mm3(0, -7000, 3000), mm3(6000, -7000, 3000), mm3(0, -5000, 4000)]).unwrap()
+    }
+
+    fn roof_reach(outer: Vec<P>) -> Reach {
+        Reach { outer, holes: Vec::new(), at: roof() }
+    }
+
+    #[test]
+    fn three_corners_in_line_move_the_triangles_to_another_corner() {
+        // Corners 0, 1 and 2 are in line along y = 0, so one triangle from corner 0 has no area;
+        // every one from corner 1 has.
+        let part = |corners: Vec<P>| Part { corners, base: Height::Flat(0), top: Height::Flat(1) };
+        assert_eq!(part(vec![[0, 0], [10, 0], [10, 4], [0, 4]]).apex(), Some(0));
+        assert_eq!(part(vec![[0, 0], [5, 0], [10, 0], [10, 4], [0, 4]]).apex(), Some(1));
+        assert_eq!(part(vec![[0, 0], [5, 0], [10, 0]]).apex(), None);
+    }
+
+    #[test]
+    fn a_parts_volume_is_its_rounded_corners_solid_six_times_over() {
+        let corners = vec![[0, 0], [10, 0], [10, 4], [0, 4]];
+        // A box 10 by 4 by 7, from 3 to 10.
+        let flat = Part { corners: corners.clone(), base: Height::Flat(3), top: Height::Flat(10) };
+        assert_eq!(flat.six_volume(), Some(6 * 40 * 7));
+        // z = 20 + x over it, from 3: rises 17 to 27, 22 on average.
+        let sloped = Part {
+            corners: corners.clone(),
+            base: Height::Flat(3),
+            top: Height::plane([[0, 0, 20], [10, 0, 30], [0, 10, 20]]).unwrap(),
+        };
+        assert_eq!(sloped.six_volume(), Some(6 * 40 * 22));
+        // z = 30 + x / 3 + y / 3 rounds to 30, 33, 35 and 31 at its corners, off one plane: the
+        // triangles from corner 0 hold 20 × (30 + 33 + 35) and 20 × (30 + 35 + 31), twice over.
+        let off = Part {
+            corners,
+            base: Height::Flat(0),
+            top: Height::plane([[0, 0, 30], [3, 0, 31], [0, 3, 31]]).unwrap(),
+        };
+        assert_eq!(off.six_volume(), Some(40 * (30 + 33 + 35) + 40 * (30 + 35 + 31)));
+    }
+
+    #[test]
+    fn a_parts_corners_take_its_heights_there_and_it_is_a_prism_only_when_both_are_flat() {
+        // A top rising 1 in 1 toward +x: z = 20 + x.
+        let slope = Height::plane([[0, 0, 20], [10, 0, 30], [0, 10, 20]]).unwrap();
+        let part = Part { corners: vec![[0, 0], [10, 0], [10, 4]], base: Height::Flat(3), top: slope };
+        assert_eq!(part.bases(), Some(vec![3, 3, 3]));
+        assert_eq!(part.tops(), Some(vec![20, 30, 30]));
+        assert!(!part.is_flat());
+        assert!(Part { top: Height::Flat(20), ..part.clone() }.is_flat());
+        assert!(!Part { base: slope, top: Height::Flat(40), ..part }.is_flat());
+    }
+
+    #[test]
+    fn a_top_under_a_sloped_roof_is_one_plane_across_the_wall_and_along_it() {
+        // Along the eave: its top slopes across its thickness, 3587.5 on its outer face and
+        // 3637.5 on its inner face.
+        let along = rect(0, -5825, 6000, -5725);
+        let got = parts(&along, 4000 * MM, &[roof_reach(rect(-500, -7000, 8000, -4500))], &[]).unwrap();
+        assert_eq!(got.len(), 1);
+        let top = got[0].top;
+        assert_eq!(top, roof());
+        assert_eq!(got[0].base, Height::Flat(0));
+        for (x, y, z) in [(0, -5825, 3587), (6000, -5825, 3587), (6000, -5725, 3637), (0, -5725, 3637)] {
+            assert_eq!(top.corner(mm(x, y)), Some(z * MM + MM / 2), "at {x}, {y}");
+        }
+        // Across the eave: its top slopes along its length, 3100 to 4150.
+        let across = rect(7450, -6800, 7550, -4700);
+        let got = parts(&across, 4000 * MM, &[roof_reach(rect(-500, -7000, 8000, -4500))], &[]).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].top.corner(mm(7450, -6800)), Some(3100 * MM));
+        assert_eq!(got[0].top.corner(mm(7550, -4700)), Some(4150 * MM));
+    }
+
+    #[test]
+    fn a_roof_over_part_of_a_wall_parts_it_at_its_edge() {
+        let wall = rect(0, -5825, 6000, -5725);
+        let got = parts(&wall, 4000 * MM, &[roof_reach(rect(1000, -7000, 4000, -4500))], &[]).unwrap();
+        assert_eq!(got.len(), 3);
+        let under: Vec<_> = got.iter().filter(|part| part.top == roof()).collect();
+        assert_eq!(under.len(), 1);
+        assert!(under[0].corners.contains(&mm(1000, -5825)) && under[0].corners.contains(&mm(4000, -5725)));
+        assert_eq!(got.iter().filter(|part| part.top == Height::Flat(4000 * MM)).count(), 2);
+        assert_eq!(groups(&got).len(), 1, "the parts stay one solid");
+    }
+
+    #[test]
+    fn two_sloped_tops_that_cross_take_the_lower_each_side_of_where_they_meet() {
+        // A wall along y from 0 to 6000 under two roofs over all of it: one rising from 1000 at
+        // y 0, one falling from 4000; they meet at y 3000, z 2500.
+        let wall = rect(-50, 0, 50, 6000);
+        let up = Height::plane([mm3(0, 0, 1000), mm3(100, 0, 1000), mm3(0, 6000, 4000)]).unwrap();
+        let down = Height::plane([mm3(0, 0, 4000), mm3(100, 0, 4000), mm3(0, 6000, 1000)]).unwrap();
+        let cover = |at: Height| Reach { outer: rect(-1000, -1000, 1000, 7000), holes: Vec::new(), at };
+        let got = parts(&wall, 4000 * MM, &[cover(up), cover(down)], &[]).unwrap();
+        assert_eq!(got.len(), 2);
+        let first = got.iter().find(|part| part.top == up).unwrap();
+        let second = got.iter().find(|part| part.top == down).unwrap();
+        assert!(first.corners.iter().all(|p| p[1] <= 3000 * MM));
+        assert!(second.corners.iter().all(|p| p[1] >= 3000 * MM));
+        assert!(first.corners.contains(&mm(50, 3000)) && second.corners.contains(&mm(-50, 3000)));
+        assert_eq!(first.top.corner(mm(50, 3000)), Some(2500 * MM));
+        // A flat floor's underside at 2000 under the same rising roof: the roof up to y 2000.
+        let floor = cover(Height::Flat(2000 * MM));
+        let got = parts(&wall, 4000 * MM, &[cover(up), floor], &[]).unwrap();
+        assert_eq!(got.len(), 2);
+        let sloped = got.iter().find(|part| part.top == up).unwrap();
+        assert!(sloped.corners.iter().all(|p| p[1] <= 2000 * MM));
+        // Two bases the same way: the higher each side.
+        let got = parts(&wall, 9000 * MM, &[], &[cover(up), cover(down)]).unwrap();
+        let low = got.iter().find(|part| part.base == down).unwrap();
+        assert!(low.corners.iter().all(|p| p[1] <= 3000 * MM));
+    }
+
+    #[test]
+    fn a_sloped_top_that_meets_the_base_anywhere_is_refused() {
+        // From -1000 at y 0 to 5000 at y 6000: below the base for the first 1000.
+        let wall = rect(-50, 0, 50, 6000);
+        let steep = Height::plane([mm3(0, 0, -1000), mm3(100, 0, -1000), mm3(0, 6000, 5000)]).unwrap();
+        let cover = Reach { outer: rect(-1000, -1000, 1000, 7000), holes: Vec::new(), at: steep };
+        assert_eq!(parts(&wall, 4000 * MM, &[cover], &[]), Err(WallError::AttachedThrough));
+        // A sloped base over the wall's own top anywhere is refused too.
+        let rising = Height::plane([mm3(0, 0, 0), mm3(100, 0, 0), mm3(0, 6000, 4500)]).unwrap();
+        let slab = Reach { outer: rect(-1000, -1000, 1000, 7000), holes: Vec::new(), at: rising };
+        assert_eq!(parts(&wall, 4000 * MM, &[], &[slab]), Err(WallError::AttachedThrough));
     }
 
     /// Within a step or two of the face through (0, 0) and (5000, 3000) mm, and between its ends.
