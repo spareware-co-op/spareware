@@ -11,12 +11,13 @@
 //   picked one's members that are still in the model, on any level, to what is chosen (read 11 Dec:
 //   with one wall chosen, loading a saved selection of the other chose both), and with none picked
 //   closes and changes nothing. Greyed while there are none.
-// - Edit ("Edit Filters"): the saved selections under "Selection Filters"; Rename... ("Rename":
-//   Previous and New) and Delete ("Delete Filter": "Are you sure you want to delete the filter
-//   <name>?") apply at once, as there, and come back to Edit Filters.
+// - Edit ("Edit Filters"): the saved selections under "Selection Filters"; Edit... opens the Edit
+//   Selection Set mode (selection-edit.js); Rename... ("Rename": Previous and New) and Delete
+//   ("Delete Filter": "Are you sure you want to delete the filter <name>?") apply at once, as
+//   there, and come back to Edit Filters.
 //
-// Not yet (STATUS.md, A234): Edit... and New..., the Edit Selection Set mode (A234b); the
-// rule-based filters' group, which needs named view filters; the dialogs' Help buttons.
+// Not yet (STATUS.md, A234): New...; the rule-based filters' group, which needs named view
+// filters; the dialogs' Help buttons.
 
 import { edit } from '../../core/channel.js';
 import { openManage, renderManage } from '../../core/dialogs.js';
@@ -137,7 +138,7 @@ ACT.stackselectionloadok = async () => {
   for (const id of set.members) if (await holds(model, id)) here.push(id);
   // One with no members left (or none still in the model) changes nothing, as the real one (11 Dec).
   if (C.model?.id !== model || !here.length) return;
-  changeBy('add',new Map(here.map((id) => [id, kindNamed(id)])), here.at(-1));
+  changeBy('add', new Map(here.map((id) => [id, kindNamed(id)])), here.at(-1));
 };
 
 // --- Edit Filters, with Rename and Delete ---
@@ -230,7 +231,7 @@ register.dialogs({
     return (
       '<div class="pick-split" data-selection-edit>' +
       `<div class="pick-tree" role="tree" aria-label="Filters"><div class="pick-group" role="treeitem" aria-expanded="true">Selection Filters</div>${pickList(m, 'stackselectioneditpick', 'Selection Filters')}</div>` +
-      `<div class="pick-buttons"><button class="btn" data-act="stackselectionrename"${off}>Rename...</button><button class="btn" data-act="stackselectiondelete"${off}>Delete</button></div>` +
+      `<div class="pick-buttons"><button class="btn" data-act="stackselectionsetedit"${off}>Edit...</button><button class="btn" data-act="stackselectionrename"${off}>Rename...</button><button class="btn" data-act="stackselectiondelete"${off}>Delete</button></div>` +
       '</div>'
     );
   },
@@ -257,6 +258,8 @@ register.dialogs({
   foot: '<button class="btn pri" data-act="stackselectiondeleteyes">Yes</button> <button class="btn" data-act="stackselectionbacktoedit">No</button>',
 });
 const DIALOGS = new Set(['selection-save', 'selection-load', 'selection-edit']);
+
+export { holds, setOf as savedSelection };
 
 /** Save, Load and Edit, as a panel's items. */
 const buttons = () => [

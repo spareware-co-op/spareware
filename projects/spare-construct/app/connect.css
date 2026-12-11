@@ -257,3 +257,5 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .pick-group { padding: 2px 4px; font-weight: 600; }
 .pick-tree .pick-list { margin-left: 14px; }
 .pick-buttons { display: flex; flex-direction: column; gap: 6px; }
+/* The Edit Selection Set mode (tools/project/selection-edit.js): what is not a member, greyed. */
+.dw .sel-set-out { opacity: 0.4; }
