@@ -15,7 +15,6 @@ console.log('\n   Select many: the right-click menu, the count on the status bar
 // grid line made for it, in both pages. From the menu, Zoom Out (2x) moves the view, Previous
 // Pan/Zoom takes it back, Next Pan/Zoom on again, and Previous Pan/Zoom back to where it was. Ben's
 // page chooses nothing of all this.
-const scAt = (at) => (Array.isArray(at) ? at : [at.x, at.y]);
 const scCount = (page) =>
   page.evaluate(() => {
     const button = document.querySelector('#status-r [data-selection-total]');
@@ -42,7 +41,7 @@ const scMenu = (page) =>
     return { top: words(menu), sub: sub ? words(sub) : [] };
   });
 const scOpenMenu = async (page) => {
-  const [x, y] = scAt(smNothing);
+  const [x, y] = await onScreen(page, ...smNothing); // a point of the model, as smClick takes it
   await page.mouse.move(x, y, { steps: 2 });
   await page.mouse.click(x, y, { button: 'right' });
   await page.waitForSelector('#ctx-menu', { timeout: 5000 }).catch(() => {});
