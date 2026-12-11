@@ -106,6 +106,24 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .stack-manage .note.bad { margin-top: 6px; }
 .stack-manage .fill-swatch { width: 104px; padding: 4px 8px 4px 0; }
 .stack-manage .fill-swatch svg { display: block; width: 96px; height: auto; background: var(--page); border: 1px solid var(--hairline); }
+/* A profile's outline in the Profiles dialog: its material filled, a hollow clear. */
+.stack-manage .profile-drawing { flex: none; width: 56px; height: 56px; background: var(--page); border: 1px solid var(--hairline); }
+.stack-manage .profile-drawing svg { display: block; width: 100%; height: 100%; }
+.stack-manage .profile-drawing path { fill: var(--sink); fill-rule: evenodd; stroke: var(--ink-2); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+/* A person's own outline, drawn on a sheet in the Profiles dialog: the sheet's grid and axes, the outline closed, a handle on each corner. The sheet's frame is an outline, not a border, so a point on it is where the pointer is. */
+.stack-manage .profile-outline { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin-top: 6px; }
+.stack-manage .profile-sheet-box { flex: none; width: 240px; }
+.stack-manage .profile-sheet { display: block; width: 240px; height: 240px; background: var(--page); outline: 1px solid var(--hairline); cursor: crosshair; touch-action: none; user-select: none; }
+.stack-manage .profile-sheet.off { cursor: default; }
+.stack-manage .profile-sheet .sheet-grid { fill: none; stroke: var(--hairline); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.stack-manage .profile-sheet .sheet-axes { fill: none; stroke: var(--ink-3); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.stack-manage .profile-sheet .sheet-outline { fill: var(--sink); fill-opacity: .6; stroke: var(--ink-2); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.stack-manage .profile-sheet .sheet-corner { fill: var(--page); stroke: var(--ink); stroke-width: 1.5px; vector-effect: non-scaling-stroke; cursor: move; }
+.stack-manage .profile-sheet.off .sheet-corner { cursor: default; }
+.stack-manage .profile-sheet .sheet-corner.sel { fill: var(--app-strong); stroke: var(--app-strong); }
+.stack-manage .profile-sheet .sheet-number { fill: var(--ink-2); pointer-events: none; }
+.stack-manage .profile-corners { flex: 1; min-width: 240px; }
+.stack-manage .profile-corners tr.sel td { background: var(--app-tint); }
 
 /* An opening or a shaft: the rectangle or outline it cuts, a quiet tint over what it cuts so it can be picked; the rectangle being drawn. */
 .dw .void { fill: var(--sink); fill-opacity: .35; stroke: var(--ink-2); stroke-width: 1px; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; }
@@ -210,6 +228,10 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .sched-table td.editing input { width: 100%; min-width: 80px; }
 .sched-table td.sched-count { text-align: right; }
 .stack-sched svg.sched-sheet { width: 100%; max-height: 260px; margin: 4px 0 8px; border: 1px solid var(--hairline); color: var(--ink, currentColor); }
+/* Zoom in region (ZR, core/nav2d.js): the view shows a crosshair over everything in it, whatever
+   pointer its own parts show, while the box to zoom to is chosen; the box is drawn over the view. */
+.nav2d-region, .nav2d-region * { cursor: crosshair !important; }
+.nav2d-box { position: fixed; z-index: 50; pointer-events: none; border: 1px solid var(--info); background: var(--info-tint); opacity: .5; }
 
 /* More than one chosen in the plan (core/selection.js): each marked, and the box being drawn, solid
    for a window (what lies wholly inside), dashed for a crossing (what it touches). */

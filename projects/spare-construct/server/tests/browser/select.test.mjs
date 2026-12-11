@@ -343,3 +343,108 @@ test('the state names are those saved after each section but the last', () => {
   const { sections } = mod.read(testText(five));
   assert.deepEqual(mod.stateNames(sections), ['S0', 'S1', 'S2', 'S3'].map(stateName));
 });
+
+// A pull request's targeted plan (select.mjs, TARGETED_STACK): the sections chosen, the paths that
+// ran none, and the runs as [start, stop].
+function targetedPlan({ base, head, changed = [], context = {}, saved = () => true }) {
+  const b = base === null ? null : mod.read(base);
+  const h = mod.read(head);
+  const chosen = mod.choose(b, h, changed, { ...context, targeted: true });
+  const labels = [...chosen.keys()].sort((x, y) => x - y).map((i) => h.sections[i].label);
+  const runs = mod.jobs(h.sections, chosen.keys(), saved, { targeted: true, links: chosen.links }).map((j) => [j.start, j.stop]);
+  return { labels, runs, uncovered: chosen.uncovered };
+}
+const stackCrates = [
+  { name: 'construct-a', dir: `${C}crates/construct-a/`, deps: [] },
+  { name: 'construct-b', dir: `${C}crates/construct-b/`, deps: [`${C}crates/construct-a/`] },
+  { name: 'construct-api', dir: `${C}crates/construct-api/`, deps: [`${C}crates/construct-a/`, `${C}crates/construct-b/`] },
+  { name: 'construct-c', dir: `${C}crates/construct-c/`, deps: [`${C}crates/construct-api/`] },
+  { name: 'spare-server', dir: `${C}server/`, deps: [`${C}crates/construct-api/`] },
+];
+
+test("targeted, a file in a crate of the stack runs only the sections that name it", () => {
+  const t = testText([
+    ['S0', 'crates/construct-api/src/cloud/walls.rs'],
+    ['S1', 'crates/construct-api/src/cloud/floors.rs'],
+    ['S2', 'server/src/fills.rs'],
+  ]);
+  const changed = [`${C}crates/construct-api/src/cloud/walls.rs`];
+  assert.deepEqual(targetedPlan({ base: t, head: t, changed, context: { crates: stackCrates } }).labels, ['S0']);
+  // Untargeted (a push), the stack's crate runs every section, as before.
+  assert.deepEqual(plan({ base: t, head: t, changed, context: { crates: stackCrates } }).labels, ['S0', 'S1', 'S2']);
+});
+
+test("targeted, a crate's change reaches the sections of the crates that depend on it, never through the stack's crates", () => {
+  const t = testText([
+    ['S0', 'crates/construct-b/'],
+    ['S1', 'crates/construct-api/src/cloud/x.rs'],
+    ['S2', 'crates/construct-c/'],
+    ['S3', 'app/tools/c.js'],
+  ]);
+  const changed = [`${C}crates/construct-a/src/deep.rs`];
+  // construct-b depends on construct-a; construct-c depends on it only through construct-api.
+  assert.deepEqual(targetedPlan({ base: t, head: t, changed, context: { crates: stackCrates } }).labels, ['S0']);
+  assert.deepEqual(plan({ base: t, head: t, changed, context: { crates: stackCrates } }).labels, ['S0', 'S1', 'S2', 'S3']);
+});
+
+test("targeted, a path no Covers line names runs no section and is named; the plan's own code none; the test's runners every one", () => {
+  const t = testText([
+    ['S0', 'app/tools/a.js'],
+    ['S1', 'app/tools/b.js'],
+  ]);
+  const none = targetedPlan({ base: t, head: t, changed: [`${C}app/tools/z.js`] });
+  assert.deepEqual(none.labels, []);
+  assert.deepEqual(none.uncovered, [`${C}app/tools/z.js`]);
+  assert.deepEqual(plan({ base: t, head: t, changed: [`${C}app/tools/z.js`] }).labels, ['S0', 'S1']);
+  for (const file of [`${C}server/tests/browser/select.mjs`, `${C}server/tests/browser/states.mjs`]) {
+    assert.deepEqual(targetedPlan({ base: t, head: t, changed: [file] }).labels, [], file);
+  }
+  for (const file of [`${C}server/scripts/start-server.sh`, `${C}server/src/seed.rs`, '.github/workflows/construct-server.yml', `${C}server/tests/browser/sections.mjs`]) {
+    assert.deepEqual(targetedPlan({ base: t, head: t, changed: [file] }).labels, ['S0', 'S1'], file);
+  }
+});
+
+test('targeted, each stretch of chosen sections is a run of its own, stopping at its last section', () => {
+  const ten = testText(Array.from({ length: 10 }, (_, i) => [`S${i}`, `app/tools/t${i}.js`]));
+  const changed = [2, 3, 7].map((i) => `${C}app/tools/t${i}.js`);
+  assert.deepEqual(targetedPlan({ base: ten, head: ten, changed }).runs, [['S2', 'S3'], ['S7', 'S7']]);
+  // No state saved before S7: its run starts at the nearest section before it that has one.
+  const noS6 = (name) => name !== stateName('S6');
+  assert.deepEqual(targetedPlan({ base: ten, head: ten, changed, saved: noS6 }).runs, [['S2', 'S3'], ['S6', 'S7']]);
+  // A stretch whose start walks back to where the one before stops runs on from it.
+  const near = [2, 4].map((i) => `${C}app/tools/t${i}.js`);
+  const noS3 = (name) => name !== stateName('S3');
+  assert.deepEqual(targetedPlan({ base: ten, head: ten, changed: near, saved: noS3 }).runs, [['S2', 'S4']]);
+  // The first section starts on the seed.
+  const first = mod.jobs(mod.read(ten).sections, [0], () => true, { targeted: true });
+  assert.equal(first[0].state, null);
+  assert.equal(first[0].sections, 1);
+});
+
+test('targeted, past MAX_RUNS stretches the two with the fewest sections between them are joined', () => {
+  const n = 2 * (mod.MAX_RUNS + 1) + 1;
+  const t = testText(Array.from({ length: n }, (_, i) => [`S${i}`, `app/tools/t${i}.js`]));
+  // Every other section, MAX_RUNS + 1 stretches; the gap after the last but one is the narrowest.
+  const picked = Array.from({ length: mod.MAX_RUNS + 1 }, (_, k) => 2 * k);
+  picked[picked.length - 1] -= 1;
+  const runs = targetedPlan({ base: t, head: t, changed: picked.map((i) => `${C}app/tools/t${i}.js`) }).runs;
+  assert.equal(runs.length, mod.MAX_RUNS);
+  const last = picked.at(-1);
+  assert.deepEqual(runs.at(-1), [`S${picked.at(-2)}`, `S${last}`]);
+  assert.deepEqual(runs[0], ['S0', 'S0']);
+});
+
+test('targeted, a section that uses a name a section before it declares anew runs in one stretch with it', () => {
+  const at = (value) =>
+    testText([
+      ['S0', 'app/tools/t0.js'],
+      ['S1', 'app/tools/t1.js', `const shared = ${value};`],
+      ['S2', 'app/tools/t2.js'],
+      ['S3', 'app/tools/t3.js'],
+      ['S4', 'app/tools/t4.js', 'check(shared);'],
+      ['S5', 'app/tools/t5.js'],
+    ]);
+  const { labels, runs } = targetedPlan({ base: at(1), head: at(2) });
+  assert.deepEqual(labels, ['S1', 'S4']);
+  assert.deepEqual(runs, [['S1', 'S4']]);
+});

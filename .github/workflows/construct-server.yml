@@ -381,7 +381,7 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml).
-          key: server-kernel-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/rust-toolchain.toml', 'projects/spare-construct/server/.cargo/config.toml', 'projects/spare-construct/rust-toolchain.toml', 'projects/spare-construct/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          key: server-kernel-c92e8770501afe59931f1f23926884b7168b12e8-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/rust-toolchain.toml', 'projects/spare-construct/server/.cargo/config.toml', 'projects/spare-construct/rust-toolchain.toml', 'projects/spare-construct/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           workspaces: projects/spare-construct/server -> target
           add-rust-environment-hash-key: false
       - name: Build with the kernel feature
@@ -417,7 +417,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          key: solidcore-browser-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', 'projects/engines/geometry/geom-solidcore/rust-toolchain.toml', 'projects/engines/geometry/geom-solidcore/.cargo/config.toml', 'projects/engines/geometry/rust-toolchain.toml', 'projects/engines/geometry/.cargo/config.toml', 'projects/engines/rust-toolchain.toml', 'projects/engines/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          key: solidcore-browser-c92e8770501afe59931f1f23926884b7168b12e8-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', 'projects/engines/geometry/geom-solidcore/rust-toolchain.toml', 'projects/engines/geometry/geom-solidcore/.cargo/config.toml', 'projects/engines/geometry/rust-toolchain.toml', 'projects/engines/geometry/.cargo/config.toml', 'projects/engines/rust-toolchain.toml', 'projects/engines/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           workspaces: projects/engines/geometry/geom-solidcore -> target
           add-rust-environment-hash-key: false
       - name: Check geom-solidcore for wasm32-unknown-unknown
@@ -557,7 +557,7 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml).
-          shared-key: checklist-kernel-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/shapes-kernel/Cargo.lock', 'projects/spare-construct/server/shapes-kernel/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', 'projects/spare-construct/server/rust-toolchain.toml', 'projects/spare-construct/server/.cargo/config.toml', 'projects/spare-construct/rust-toolchain.toml', 'projects/spare-construct/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml', 'projects/spare-construct/server/shapes-kernel/rust-toolchain.toml', 'projects/spare-construct/server/shapes-kernel/.cargo/config.toml', 'projects/kit/services/rust-toolchain.toml', 'projects/kit/services/.cargo/config.toml', 'projects/kit/rust-toolchain.toml', 'projects/kit/.cargo/config.toml') }}
+          shared-key: checklist-kernel-c92e8770501afe59931f1f23926884b7168b12e8-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/shapes-kernel/Cargo.lock', 'projects/spare-construct/server/shapes-kernel/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', 'projects/spare-construct/server/rust-toolchain.toml', 'projects/spare-construct/server/.cargo/config.toml', 'projects/spare-construct/rust-toolchain.toml', 'projects/spare-construct/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml', 'projects/spare-construct/server/shapes-kernel/rust-toolchain.toml', 'projects/spare-construct/server/shapes-kernel/.cargo/config.toml', 'projects/kit/services/rust-toolchain.toml', 'projects/kit/services/.cargo/config.toml', 'projects/kit/rust-toolchain.toml', 'projects/kit/.cargo/config.toml') }}
           add-rust-environment-hash-key: false
           workspaces: |
             projects/spare-construct/server
@@ -684,8 +684,12 @@ jobs:
   # crate built with that one); at the first section of all when the change touches the stack every
   # section runs on (select.mjs's STACK: the test's prelude and runners, what starts the server and
   # makes its first data, this workflow, the server, the page's core), or a path this workflow runs
-  # for that nothing names. A change that touches none of them runs no browser. A run goes on to the
-  # end of the test, so what a section changes reaches every section after it.
+  # for that nothing names. A change that touches none of them runs no browser. A run on a push goes
+  # on to the end of the test, so what a section changes reaches every section after it. A pull
+  # request's run is targeted: only the sections its change reaches, each stretch of them alone from
+  # the state main saved before it, through its last section; only the test's own runners, its
+  # helpers, what starts the server and this workflow run every section there (select.mjs's
+  # TARGETED_STACK). The push that lands it runs on to the end, so nothing goes untested on main.
   #
   # A run starts on the state saved after the section before its start. The states are saved by this
   # workflow's own runs on a push (and by hand), each engine's as the artifact browser-states-<engine>,
@@ -761,8 +765,8 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  # One job an engine (the plan makes at most one run of each): the server built for that engine,
-  # then the run, so neither engine waits for the other's build.
+  # One job an engine (the plan makes at most one of each): the server built for that engine, then
+  # its stretches in turn, so neither engine waits for the other's build.
   sections:
     name: ${{ matrix.name }}
     needs: sections-plan
@@ -805,7 +809,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-          shared-key: checklist-kernel-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/shapes-kernel/Cargo.lock', 'projects/spare-construct/server/shapes-kernel/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', 'projects/spare-construct/server/rust-toolchain.toml', 'projects/spare-construct/server/.cargo/config.toml', 'projects/spare-construct/rust-toolchain.toml', 'projects/spare-construct/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml', 'projects/spare-construct/server/shapes-kernel/rust-toolchain.toml', 'projects/spare-construct/server/shapes-kernel/.cargo/config.toml', 'projects/kit/services/rust-toolchain.toml', 'projects/kit/services/.cargo/config.toml', 'projects/kit/rust-toolchain.toml', 'projects/kit/.cargo/config.toml') }}
+          shared-key: checklist-kernel-c92e8770501afe59931f1f23926884b7168b12e8-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/shapes-kernel/Cargo.lock', 'projects/spare-construct/server/shapes-kernel/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', 'projects/spare-construct/server/rust-toolchain.toml', 'projects/spare-construct/server/.cargo/config.toml', 'projects/spare-construct/rust-toolchain.toml', 'projects/spare-construct/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml', 'projects/spare-construct/server/shapes-kernel/rust-toolchain.toml', 'projects/spare-construct/server/shapes-kernel/.cargo/config.toml', 'projects/kit/services/rust-toolchain.toml', 'projects/kit/services/.cargo/config.toml', 'projects/kit/rust-toolchain.toml', 'projects/kit/.cargo/config.toml') }}
           add-rust-environment-hash-key: false
           workspaces: |
             projects/spare-construct/server
@@ -831,8 +835,8 @@ jobs:
           features=()
           if [ "$ENGINE" = kernel ]; then features=(--features kernel); fi
           cargo build --locked --release -p spare-server --bins --examples "${features[@]}"
-      - name: The saved state the run starts on
-        if: matrix.state
+      - name: The saved states the stretches start on
+        if: matrix.states
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sections-start-${{ matrix.engine }}
@@ -850,7 +854,10 @@ jobs:
         run: |
           npm ci
           npx playwright-core install --with-deps chromium
-      # From START_AT to the end of the test, on the state saved after the section before it: the
+      # Each stretch (RUNS, the plan's): from START_AT through STOP_AT (or to the end of the test), on
+      # the state saved after the section before it, every stretch run though one fails, the first
+      # failed stretch's start kept for the states' step (select.mjs's TARGETED_STACK says why a
+      # stretch alone is enough). For each: the
       # test names it and checks its stamp (SECTIONS_PLAN), and the server starts on it
       # (scripts/browser-state.sh). The states are carried from one commit of the branch to the next
       # (SECTION_STATES_CARRIED, PLAN_BASE and STATES_COMMIT; sections.mjs says what that changes).
@@ -859,28 +866,36 @@ jobs:
         id: run
         env:
           ENGINE: ${{ matrix.engine }}
-          START_AT: ${{ matrix.start }}
-          STATE: ${{ matrix.state }}
+          RUNS: ${{ toJSON(matrix.runs) }}
           PLAN_BASE: ${{ matrix.base }}
           STATES_COMMIT: ${{ needs.sections-plan.outputs[format('states-commit-{0}', matrix.engine)] }}
           SAVE: ${{ needs.sections-plan.outputs.save }}
         run: |
           sudo prlimit --pid $$ --nofile=1000000:1000000
           mkdir -p "$RUNNER_TEMP/states"
-          export SECTION_STATES="$RUNNER_TEMP/states" SECTION_STATES_CARRIED=1 BROWSER=bundled
+          export SECTION_STATES="$RUNNER_TEMP/states" SECTION_STATES_CARRIED=1 SECTION_STATES_TARGETED=1 BROWSER=bundled
           export SECTION_CODE="$GITHUB_SHA $ENGINE"
           if [ "$ENGINE" = kernel ]; then export STACK_GEOMETRY=kernel RUST_MIN_STACK=8388608; fi
-          plan="$(cd tests/browser && SECTIONS_PLAN=1 node two_browsers.mjs)"
-          echo "$plan"
-          state="$(sed -n 's/^STATE \([^ ]*\).*/\1/p' <<<"$plan" | head -1)"
-          test "$state" = "${STATE:-none}"
-          bash scripts/browser-state.sh start "$state"
           trap "bash $PWD/scripts/store-sync-times.sh" EXIT
           if [ "$SAVE" = true ]; then export SAVE_SECTIONS=1 STACK_SAVE="bash $PWD/scripts/browser-state.sh save"; fi
-          cd tests/browser
           touch "$RUNNER_TEMP/started"
-          SECTIONS_RESTORED=1 STACK_KILL='pkill -9 -x spare-server' \
-            STACK_START='bash ../../scripts/start-server.sh' node two_browsers.mjs
+          : >"$RUNNER_TEMP/failed-from"
+          # Fields apart by the unit separator, not a tab: read keeps an empty one (a stretch to the end).
+          while IFS=$'\x1f' read -r start stop want; do
+            export START_AT="$start" STOP_AT="$stop"
+            echo "::group::$start through ${stop:-the end}"
+            plan="$(cd tests/browser && SECTIONS_PLAN=1 node two_browsers.mjs)"
+            echo "$plan"
+            state="$(sed -n 's/^STATE \([^ ]*\).*/\1/p' <<<"$plan" | head -1)"
+            test "$state" = "$want"
+            bash scripts/browser-state.sh start "$state"
+            if ! (cd tests/browser && SECTIONS_RESTORED=1 STACK_KILL='pkill -9 -x spare-server' \
+              STACK_START='bash ../../scripts/start-server.sh' node two_browsers.mjs); then
+              test -s "$RUNNER_TEMP/failed-from" || echo "$start" >"$RUNNER_TEMP/failed-from"
+            fi
+            echo "::endgroup::"
+          done < <(jq -r '.[] | [.start, (.stop // ""), (.state // "none")] | join("\u001f")' <<<"$RUNS")
+          ! test -s "$RUNNER_TEMP/failed-from"
       # On a push and by hand, once the run passed or failed: as this commit's
       # browser-states-<engine>, the states before the run's start (the one it started on and those
       # before it) and the states the run saved itself as its sections passed (a state's meta.json is
@@ -891,9 +906,7 @@ jobs:
         id: keep
         if: ${{ !cancelled() && needs.sections-plan.outputs.save == 'true' && (steps.run.outcome == 'success' || steps.run.outcome == 'failure') }}
         working-directory: projects/spare-construct/server/tests/browser
-        env:
-          STATE: ${{ matrix.state }}
-        run: node states.mjs --keep --states "$RUNNER_TEMP/states" --started "$RUNNER_TEMP/started" --state "$STATE"
+        run: node states.mjs --keep --states "$RUNNER_TEMP/states" --started "$RUNNER_TEMP/started" --targeted --failed-from "$(cat "$RUNNER_TEMP/failed-from")"
       - if: ${{ !cancelled() && steps.keep.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -1,0 +1,56 @@
+[package]
+name = "construct-snap"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+# Points in plan and the kernel's coordinate limit, as the grids' own types.
+construct-grids = { path = "../construct-grids" }
+# Lengths in grid steps, angles in angle units.
+construct-params = { path = "../construct-params" }
+# The direction of a vector and the point at an angle on a circle, each within the bound its
+# `trig` module proves: an arc's middle and the angle increments.
+construct-dimensions = { path = "../construct-dimensions" }
+# Exact whole numbers of any size, and the floor of a square root of one, so that a snap's point is
+# worked out without rounding until its last step. MIT OR Apache-2.0; pinned to the version the
+# workspace already locks.
+num-bigint = "=0.4.8"
+# Floor division of those numbers. MIT OR Apache-2.0; pinned to the version the workspace locks.
+num-integer = "=0.1.47"
+# The page asks and is answered in JSON. Both MIT OR Apache-2.0; pinned to the versions the
+# workspace already locks.
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+# Spare Construct's lint posture: the geometry kernel's [lints] tables (geom-num's Cargo.toml), so
+# that nothing here crashes (AGENTS.md, rule 8). The crate is written to clippy's pedantic idioms;
+# CI denies every warning. projects/spare-construct/clippy.toml lets tests use what is denied here.
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+# The kernel's chapter 21 bans live in its own clippy.toml and are not Spare Construct's; these two
+# stay denied so a ban added to projects/spare-construct/clippy.toml is an error at once.
+disallowed_methods = "deny"
+disallowed_types = "deny"
+# The panics clippy::panic does not name.
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+# Every fixed-width arithmetic step is a checked method, and no cast loses a value silently. Tests
+# may use native arithmetic and casts: each test file and test module allows these four, and other
+# code allows a cast only where its bound is written beside it.
+arithmetic_side_effects = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+# No double is in the crate's own code; one compared exactly would be a mistake here.
+float_cmp = "deny"

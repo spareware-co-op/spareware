@@ -51,10 +51,16 @@
 //! a panel `glazed` or `solid` (a `thickness`, an `offset` across, default `0`, and a `material`),
 //! `empty`, or `door` (a `family` of the library by its permanent ID and its `type` by its key); a
 //! mullion slot left out has none; `crossing` defaults to `vertical`. Every length is typed text.
+//! The mullion slots are `interior-vertical` and `interior-horizontal`, and the four borders:
+//! `border-vertical` puts one profile at both ends of a wall (or a face's verges) and
+//! `border-horizontal` one at its foot and its head (a face's other edges), or each border is sent
+//! on its own, `border-start` (a wall's left end, seen from outside), `border-end`, `border-foot`
+//! and `border-head`; a pair sent both ways is refused. A type is listed the same way, each pair
+//! once where its two borders are alike ([`spec_args`]).
 //! A mullion slot is a rectangle (`width` and `depth`) or made from one of the document's profiles
 //! (`profile`, its ID; job 14.1c, [`crate::cloud::profiles`]: then its width and depth are the
 //! profile's box), with an `offset` across (default `0`) and a `material`. A profile the document
-//! lacks, a corner profile on any slot but `border-vertical`, and a profile on a sloped glazing
+//! lacks, a corner profile on any slot but a wall's two ends, and a profile on a sloped glazing
 //! type are refused; so is a horizontal mullion made from a profile that does not fill its box on
 //! a type one of whose curtain walls runs off the plan's x and y axes, naming the wall and the
 //! profile (construct-curtain's `stands_on`: such a mullion is swept along its wall, and its
@@ -111,13 +117,13 @@ use crate::cloud::hosting::HostingTool;
 use crate::cloud::hosting::{self, Which, fit};
 use crate::cloud::params::ParamTool;
 use crate::cloud::profiles::{self, ProfileTool};
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{MadeFrom, Tool};
 use crate::cloud::walls::{MaterialView, materials_view};
 use crate::cloud::{elements, levels, params};
 use construct_categories::{CURTAIN_WALLS, CategoryId, ROOFS};
 use construct_curtain::{
     CURTAIN_KIND, Crossing, Curtain, CurtainSpec, Direction, DoorPanel, Edits, Filled, Infill,
-    Justify, Layout, Mullions, Panel, Profile, Segment, curtain_recipe, default_curtains,
+    Justify, Layout, Mullions, Panel, Profile, Segment, Slot, curtain_recipe, default_curtains,
     default_glazing, embedded_recipe, glazing_spec_of, is_curtain, is_glazing_type,
     new_curtain_type, new_glazing_type, spec_of, system_recipe, with_edits, with_glazing_spec,
     with_spec,
@@ -214,6 +220,16 @@ impl Tool for CurtainTool {
     ) -> Result<Result<(), String>, StoreError> {
         undo_rules(txn, project, document, written, deleted).await
     }
+
+    async fn made_from_profile<R: Reader>(
+        reader: &mut R,
+        project: &Id,
+        document: &Id,
+        profile: &Id,
+        instead: Option<&Id>,
+    ) -> Result<Result<Vec<MadeFrom>, String>, StoreError> {
+        made_from_profile(reader, project, document, profile, instead).await
+    }
 }
 
 /// The arguments of every command here; each uses some of them.
@@ -301,7 +317,8 @@ enum PanelArgs {
     },
 }
 
-/// The four mullion slots as a person sends them; one left out has none.
+/// The mullion slots as a person sends them; one left out has none. A pair of borders is sent
+/// once (`border-vertical`, `border-horizontal`) or each of its two on its own.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct MullionArgs {
@@ -313,6 +330,58 @@ struct MullionArgs {
     border_vertical: Option<ProfileArgs>,
     #[serde(rename = "border-horizontal")]
     border_horizontal: Option<ProfileArgs>,
+    #[serde(rename = "border-start")]
+    border_start: Option<ProfileArgs>,
+    #[serde(rename = "border-end")]
+    border_end: Option<ProfileArgs>,
+    #[serde(rename = "border-foot")]
+    border_foot: Option<ProfileArgs>,
+    #[serde(rename = "border-head")]
+    border_head: Option<ProfileArgs>,
+}
+
+/// A pair of borders as a person sent it: `both` (the pair's key) at the two, or each on its own;
+/// sent both ways, refused naming the keys.
+fn pair_from(
+    both: Option<ProfileArgs>,
+    own: [Option<ProfileArgs>; 2],
+    keys: [&str; 3],
+) -> Result<[Option<Profile>; 2], String> {
+    let [first, last] = own;
+    match both {
+        Some(_) if first.is_some() || last.is_some() => Err(format!(
+            "A type's mullions name `{}` for both its borders, or `{}` and `{}` each on its own: \
+             not both.",
+            keys[0], keys[1], keys[2]
+        )),
+        Some(both) => {
+            let profile = profile_from(Some(both))?;
+            Ok([profile.clone(), profile])
+        }
+        None => Ok([profile_from(first)?, profile_from(last)?]),
+    }
+}
+
+/// A type's mullions as a person sent them.
+fn mullions_from(sent: MullionArgs) -> Result<Mullions, String> {
+    let [border_start, border_end] = pair_from(
+        sent.border_vertical,
+        [sent.border_start, sent.border_end],
+        ["border-vertical", "border-start", "border-end"],
+    )?;
+    let [border_foot, border_head] = pair_from(
+        sent.border_horizontal,
+        [sent.border_foot, sent.border_head],
+        ["border-horizontal", "border-foot", "border-head"],
+    )?;
+    Ok(Mullions {
+        interior_vertical: profile_from(sent.interior_vertical)?,
+        interior_horizontal: profile_from(sent.interior_horizontal)?,
+        border_start,
+        border_end,
+        border_foot,
+        border_head,
+    })
 }
 
 /// A mullion profile as a person sends it: a rectangle (`width` and `depth`), or made from one of
@@ -442,12 +511,7 @@ async fn profiles_fit<R: Reader>(
 
 /// A type's grid and parts from what a person sent, checked by construct-curtain.
 fn spec_from(sent: SpecArgs) -> Result<CurtainSpec, String> {
-    let mullions = Mullions {
-        interior_vertical: profile_from(sent.mullions.interior_vertical)?,
-        interior_horizontal: profile_from(sent.mullions.interior_horizontal)?,
-        border_vertical: profile_from(sent.mullions.border_vertical)?,
-        border_horizontal: profile_from(sent.mullions.border_horizontal)?,
-    };
+    let mullions = mullions_from(sent.mullions)?;
     let spec = CurtainSpec::new(
         layout_from(sent.vertical)?,
         layout_from(sent.horizontal)?,
@@ -530,17 +594,36 @@ fn profile_json(profile: Option<&Profile>) -> Option<Json> {
 }
 
 /// A type's grid and parts as `curtain.type.create` and `curtain.type.spec` take them, each
-/// length as typed text that reads back exactly; an empty mullion slot is left out.
+/// length as typed text that reads back exactly; an empty mullion slot is left out, and a pair of
+/// borders that are alike is named once (`border-vertical`, `border-horizontal`), as a type's
+/// text names it (construct-curtain's FORMAT.md).
 #[must_use]
 pub fn spec_args(spec: &CurtainSpec) -> Json {
     let m = spec.mullions();
-    let mut mullions = serde_json::Map::new();
-    for (key, profile) in [
+    let mut slots = vec![
         ("interior-vertical", m.interior_vertical.as_ref()),
         ("interior-horizontal", m.interior_horizontal.as_ref()),
-        ("border-vertical", m.border_vertical.as_ref()),
-        ("border-horizontal", m.border_horizontal.as_ref()),
+    ];
+    for (pair, [first, last], keys) in [
+        (
+            "border-vertical",
+            [&m.border_start, &m.border_end],
+            ["border-start", "border-end"],
+        ),
+        (
+            "border-horizontal",
+            [&m.border_foot, &m.border_head],
+            ["border-foot", "border-head"],
+        ),
     ] {
+        if first == last {
+            slots.push((pair, first.as_ref()));
+        } else {
+            slots.extend([(keys[0], first.as_ref()), (keys[1], last.as_ref())]);
+        }
+    }
+    let mut mullions = serde_json::Map::new();
+    for (key, profile) in slots {
         if let Some(p) = profile_json(profile) {
             mullions.insert(key.to_owned(), p);
         }
@@ -2028,11 +2111,33 @@ async fn profile_rules<T: Txn>(
         return Ok(Ok(()));
     }
     if edit.cmd == profiles::DELETE {
-        let names: Vec<&str> = made_from.iter().map(|(_, name, _)| name.as_str()).collect();
-        return Ok(Err(format!(
-            "The mullions of {} are made from this profile: make them of another first.",
-            names.join(", ")
-        )));
+        // With another profile in its place, every type made from it must take that one where it
+        // stood, and every wall of those types stand with it; its own command checks the rest (a
+        // profile in its own place, or one the document lacks).
+        let Some(instead) = profiles::deleted_instead(edit) else {
+            let names: Vec<&str> = made_from.iter().map(|(_, name, _)| name.as_str()).collect();
+            return Ok(Err(format!(
+                "The mullions of {} are made from this profile: make them of another first, or \
+                 take it out with another in its place.",
+                names.join(", ")
+            )));
+        };
+        if instead == id {
+            return Ok(Ok(()));
+        }
+        let Ok(section) = profiles::section_of(txn, project, &edit.target, &instead).await? else {
+            return Ok(Ok(()));
+        };
+        for (ty, name, spec) in &made_from {
+            if let Err(e) = spec.takes(&id, &section) {
+                return Ok(Err(format!("{name}: {e}")));
+            }
+            let stand = walls_stand(txn, project, &edit.target, ty, Some((&id, &section))).await?;
+            if let Err(refusal) = stand {
+                return Ok(Err(refusal));
+            }
+        }
+        return Ok(Ok(()));
     }
     let Some((_, changed)) = profiles::changed_to(edit) else {
         return Ok(Ok(()));
@@ -2132,6 +2237,25 @@ async fn types_made_from<R: Reader>(
     document: &Id,
     id: Option<&Id>,
 ) -> Result<Result<Vec<(Id, String, CurtainSpec)>, String>, StoreError> {
+    Ok(types_with_specs(reader, project, document, id)
+        .await?
+        .map(|made_from| {
+            made_from
+                .into_iter()
+                .map(|(ty, spec)| (ty.id().clone(), ty.name().to_owned(), spec))
+                .collect()
+        }))
+}
+
+/// [`types_made_from`]'s types themselves, each with its spec: the curtain wall types and the
+/// sloped glazing types whose mullions are made from the profile `id` (from any, with none), by
+/// name.
+async fn types_with_specs<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    id: Option<&Id>,
+) -> Result<Result<Vec<(ElementType, CurtainSpec)>, String>, StoreError> {
     let context = match records::read_context(reader, project, document).await? {
         Ok(context) => context,
         Err(refusal) => return Ok(Err(refusal)),
@@ -2146,21 +2270,102 @@ async fn types_made_from<R: Reader>(
         Ok(types) => types,
         Err(e) => return Ok(Err(why(e))),
     };
-    let mut made_from: Vec<(Id, String, CurtainSpec)> = types
+    let curtain_types = types
         .in_category(CURTAIN_WALLS)
         .into_iter()
-        .filter_map(|ty| {
-            spec_of(ty)
-                .ok()
-                .map(|spec| (ty.id().clone(), ty.name().to_owned(), spec))
-        })
-        .filter(|(_, _, spec)| {
+        .filter_map(|ty| spec_of(ty).ok().map(|spec| (ty.clone(), spec)));
+    let glazing_types = types
+        .in_category(ROOFS)
+        .into_iter()
+        .filter(|ty| is_glazing_type(ty))
+        .filter_map(|ty| glazing_spec_of(ty).ok().map(|spec| (ty.clone(), spec)));
+    let mut made_from: Vec<(ElementType, CurtainSpec)> = curtain_types
+        .chain(glazing_types)
+        .filter(|(_, spec)| {
             let named = spec.profiles_named();
             id.map_or(!named.is_empty(), |id| named.contains(id))
         })
         .collect();
-    made_from.sort_by(|a, b| a.1.cmp(&b.1));
+    made_from.sort_by(|a, b| a.0.name().cmp(b.0.name()));
     Ok(Ok(made_from))
+}
+
+/// `spec` with each of its mullions made from the profile `from` made from `to` instead, each
+/// keeping its offset across the wall and its material.
+fn made_instead(spec: &CurtainSpec, from: &Id, to: &Id) -> Result<CurtainSpec, String> {
+    let swap = |slot: Slot| {
+        spec.mullions()
+            .get(slot)
+            .map(|p| {
+                if p.profile_id() == Some(from) {
+                    Profile::made_from(to.clone(), p.offset(), p.material().clone()).map_err(why)
+                } else {
+                    Ok(p.clone())
+                }
+            })
+            .transpose()
+    };
+    let mullions = Mullions::try_from_slots(swap)?;
+    Ok(spec.clone().with_mullions(mullions))
+}
+
+/// What of this tool's types is made from the document's profile `profile`, as the profile tool
+/// lists and replaces it ([`Tool::made_from_profile`]): each curtain wall or sloped glazing type
+/// by its name, with the mullions made from it; with `instead`, the type with those mullions made
+/// from that profile, each keeping its offset and material. The inner error is why the types do
+/// not read.
+async fn made_from_profile<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    profile: &Id,
+    instead: Option<&Id>,
+) -> Result<Result<Vec<MadeFrom>, String>, StoreError> {
+    let made_from = match types_with_specs(reader, project, document, Some(profile)).await? {
+        Ok(made_from) => made_from,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut out = Vec::with_capacity(made_from.len());
+    for (ty, spec) in made_from {
+        let slots: Vec<String> = Slot::ALL
+            .into_iter()
+            .filter(|slot| {
+                spec.mullions().get(*slot).and_then(Profile::profile_id) == Some(profile)
+            })
+            .map(|slot| slot.to_string())
+            .collect();
+        let glazing = is_glazing_type(&ty);
+        let what = if glazing {
+            "sloped glazing type"
+        } else {
+            "curtain wall type"
+        };
+        let listed = match slots.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => slots.join(""),
+        };
+        let words = format!("The {what} {}: its {listed} mullions", ty.name());
+        let instead = match instead {
+            None => None,
+            Some(to) => {
+                let spec = match made_instead(&spec, profile, to) {
+                    Ok(spec) => spec,
+                    Err(refusal) => return Ok(Err(refusal)),
+                };
+                let changed = if glazing {
+                    with_glazing_spec(ty, &spec)
+                } else {
+                    with_spec(ty, &spec)
+                };
+                match changed {
+                    Ok(changed) => Some(changed.to_record(document)),
+                    Err(e) => return Ok(Err(why(e))),
+                }
+            }
+        };
+        out.push(MadeFrom { words, instead });
+    }
+    Ok(Ok(out))
 }
 
 /// The `curtain.type.create` arguments that make construct-curtain's default types, in their

@@ -60,12 +60,12 @@ fn wall(mullions: Mullions, crossing: Crossing, panel: Panel, edits: Edits) -> C
 /// `interior` on the interior vertical lines and `across` on the interior horizontal ones, 50 mm
 /// square rectangles on the borders.
 fn mullions(interior: Profile, across: Profile) -> Mullions {
-    Mullions {
-        interior_vertical: Some(interior),
-        interior_horizontal: Some(across),
-        border_vertical: Some(mullion(50, 50)),
-        border_horizontal: Some(mullion(50, 50)),
-    }
+    Mullions::paired(
+        Some(interior),
+        Some(across),
+        Some(mullion(50, 50)),
+        Some(mullion(50, 50)),
+    )
 }
 
 fn panel(grid: &Grid, along: i64, up: i64) -> PanelPlace {
@@ -219,10 +219,7 @@ fn a_round_mullion_is_met_at_its_point_nearest_the_panel() {
 #[test]
 fn a_corner_trapezoid_is_met_where_its_inside_face_crosses_the_part() {
     let grid = wall(
-        Mullions {
-            border_vertical: Some(made_from("trapezoid-80")),
-            ..mullions(mullion(50, 50), mullion(50, 50))
-        },
+        mullions(mullion(50, 50), mullion(50, 50)).with_ends(Some(made_from("trapezoid-80"))),
         Crossing::Vertical,
         glazed(24),
         Edits::new(),
@@ -246,10 +243,7 @@ fn a_corner_trapezoid_is_met_where_its_inside_face_crosses_the_part() {
 #[test]
 fn a_corner_round_is_met_at_its_straight_side() {
     let grid = wall(
-        Mullions {
-            border_vertical: Some(made_from("round-60")),
-            ..mullions(mullion(50, 50), mullion(50, 50))
-        },
+        mullions(mullion(50, 50), mullion(50, 50)).with_ends(Some(made_from("round-60"))),
         Crossing::Vertical,
         glazed(24),
         Edits::new(),
