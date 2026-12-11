@@ -6,8 +6,8 @@ console.log('\n   A wall dragged while the server answers slowly');
 //   app/tools/architecture/room.js crates/construct-rooms/ crates/construct-spatial/
 //   crates/construct-api/src/cloud/rooms.rs crates/construct-api/src/cloud/spaces.rs
 //   crates/construct-regen/src/rooms.rs crates/construct-regen/src/room_plan.rs
-// A drag is an entry for each move, and each entry has every element that reads records filled
-// again by the server. On a busy computer each filling comes late; a page that asked for every
+// Each entry has every element that reads records filled again by the server (a wall dragged is one
+// entry, when it is let go; a drag of other elements is an entry for each move). On a busy computer each filling comes late; a page that asked for every
 // element again on every move queued all of them, and the room's last filling, the one the page
 // keeps, came after the 30 s wait (issue #1404, Ben's page after his drag in the rooms section).
 // Here Ben's page is answered as by a server that fills one element at a time, 500 ms each, while

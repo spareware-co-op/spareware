@@ -6,7 +6,9 @@
 // location line, one `wall.flip` edit. Each is one undo step. While an end is dragged it keeps to the
 // plan's snap, or lands exactly on the end of another wall near the pointer, so the two join; the
 // wall's new line is drawn dashed until the server answers. Nothing is worked out here beyond where
-// the pointer is: a refusal is the server's reason, in the wall's properties. Right-click an end dot of a
+// the pointer is: a refusal is the server's reason, in the wall's properties. Press the chosen wall itself
+// and pull, and it moves square to its line only, as the other program's does (piece A240): one
+// `wall.drag` edit, the walls joined to it at its ends or abutting it going with it. Right-click an end dot of a
 // selected layered wall and the menu offers Disallow Join or Allow Join there, as the other program's
 // (piece A239), with the wall's own rows: Change wall's orientation and Select Joined Elements.
 
@@ -18,7 +20,7 @@ import { STEP_WORDS } from '../../core/undo.js';
 import { ARC, LAYERED, STEPS_PER_MM, lineOf } from '../../core/shapes.js';
 import { canEdit, manage, problem } from '../../core/problems.js';
 import { claimedByOther, queueDraw, snap, toModel } from '../../core/plan.js';
-import { changeBy, kindNamed, many } from '../../core/selection.js';
+import { DRAG_PX, changeBy, kindNamed, many } from '../../core/selection.js';
 import { typedLength } from '../architecture/grid.js';
 
 const STACKED = 'wall.stacked';
@@ -26,11 +28,15 @@ const ENDS = ['start', 'end'];
 /** How near an end of another wall the pointer is, in paper millimetres at 1:1, for the end to land on it. */
 const REACH = 300;
 
-Object.assign(WORDS, { 'wall.ends': 'moved an end of', 'wall.flip': 'flipped' });
-Object.assign(STEP_WORDS, { 'wall.ends': 'moving an end of a wall', 'wall.flip': 'flipping a wall' });
+Object.assign(WORDS, { 'wall.ends': 'moved an end of', 'wall.flip': 'flipped', 'wall.drag': 'moved' });
+Object.assign(STEP_WORDS, { 'wall.ends': 'moving an end of a wall', 'wall.flip': 'flipping a wall', 'wall.drag': 'moving a wall' });
 
 // drag: an end being dragged, { id, end, to }; held: an end let go of, drawn until the server answers
 const H = { drag: null, held: null };
+// The chosen wall pressed away from its handles (piece A240): press, { id, x, y, from } until it moves
+// DRAG_PX; body, { id, by } once it is a drag, `by` the pull square to its line in millimetres; held,
+// a drag let go of, drawn until the server answers.
+const B = { press: null, body: null, held: null };
 
 /** A straight wall of the open model, which has end handles: layered or stacked. */
 function straightWall(id) {
@@ -100,12 +106,20 @@ function gripsSvg(s) {
   // An end let go of is drawn where it landed while its edit is out; a refusal ends that.
   const held = H.held?.id === piece.el.id && C.asked.has(H.held.counter) ? H.held : null;
   const moving = (H.drag?.id === piece.el.id && H.drag.to ? H.drag : null) ?? held;
+  const heldBody = B.held?.id === piece.el.id && C.asked.has(B.held.counter) ? B.held : null;
+  const body = (B.body?.id === piece.el.id ? B.body : null) ?? heldBody;
   let g = '';
   if (moving) {
     points[moving.end] = moving.to.mm;
     g += L(points[0], points[1], 'ln ap dd');
+  } else if (body) {
+    for (const point of points) {
+      point[0] += body.by[0];
+      point[1] += body.by[1];
+    }
+    g += L(points[0], points[1], 'ln ap dd');
   }
-  if (piece.el.recipe.op === LAYERED && !moving) g += flipArrows(piece, points, s);
+  if (piece.el.recipe.op === LAYERED && !moving && !body) g += flipArrows(piece, points, s);
   const r = 110 * s;
   for (const [end, [x, y]] of points.entries()) {
     g += `<circle class="ln ap pf wall-end" data-wall-end="${end}" cx="${n0(x)}" cy="${n0(y)}" r="${n0(r)}"/>`;
@@ -140,6 +154,84 @@ function letGo() {
   manage('wall.ends', { element: drag.id, [ENDS[drag.end]]: typed }, `grips:${drag.id}`, answered);
   queueDraw();
 }
+
+/**
+ * The part of a pull `[x, y]` (millimetres) square to the line of wall `id`, as the other program moves
+ * a wall dragged by its body (construct-standard 02-walls, read 12 Dec 2026): its distance across the
+ * line keeps to the plan's snap. The server takes only that part again (construct-modify's `drag`).
+ */
+function squarePull(id, [x, y]) {
+  const ends = endsOf(C.elements.get(id)?.el ?? {});
+  if (!ends) return [0, 0];
+  const [a, b] = ends.map((end) => end.mm);
+  const run = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (!run) return [0, 0];
+  const n = [-(b[1] - a[1]) / run, (b[0] - a[0]) / run];
+  const across = snap(x * n[0] + y * n[1]);
+  return [n[0] * across, n[1] * across];
+}
+
+/** A drag of the wall itself let go: the pull square to its line goes to the server. */
+function letGoOfBody() {
+  // Only a press on a wall is this drag's: any other button let go (a right-click's, a click in a
+  // menu) leaves the plan as it is.
+  if (!B.press && !B.body) return;
+  const body = B.body;
+  B.press = null;
+  B.body = null;
+  if (!body || !body.by.some((v) => Math.abs(v) > 1e-9)) {
+    queueDraw();
+    return;
+  }
+  const typed = body.by.map((mm) => typedLength(`length:q0:${Math.round(mm * STEPS_PER_MM)}`));
+  const counter = C.counter + 1;
+  B.held = { ...body, counter };
+  const answered = () => {
+    if (B.held?.counter === counter) B.held = null;
+    queueDraw();
+  };
+  manage('wall.drag', { element: body.id, by: typed }, `grips:${body.id}`, answered);
+  queueDraw();
+}
+
+// A press on a straight wall itself, away from its handles: the plan's own (it chooses the wall), and
+// once it moves DRAG_PX a drag of the wall, square to its line, as the other program's.
+document.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey) return;
+    if (S.screen !== 'plan' || S.tool !== 'select' || late.DM.adding || !canEdit() || many()) return;
+    if (event.target.closest?.('[data-grips]')) return;
+    // The wall pressed, chosen or not: the plan's own press chooses it.
+    const piece = straightWall(event.target.closest?.('#pv-canvas svg [data-id]')?.dataset.id);
+    if (!piece || claimedByOther(piece.el.id)) return;
+    B.press = { id: piece.el.id, x: event.clientX, y: event.clientY, from: toModel(event) };
+  },
+  true,
+);
+window.addEventListener('pointermove', (event) => {
+  const press = B.press;
+  if (!press || !$('#pv-canvas svg')) return;
+  if (!(event.buttons & 1)) {
+    B.press = null;
+    B.body = null;
+    queueDraw();
+    return;
+  }
+  if (!B.body && Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_PX) return;
+  // The plan's own press claimed the wall (core/plan.js).
+  if (!B.body) B.held = null;
+  const at = toModel(event);
+  B.body = { id: press.id, by: squarePull(press.id, [at.x - press.from.x, at.y - press.from.y]) };
+  queueDraw();
+});
+window.addEventListener('pointerup', letGoOfBody);
+window.addEventListener('pointercancel', () => {
+  if (!B.press && !B.body) return;
+  B.press = null;
+  B.body = null;
+  queueDraw();
+});
 
 // In the plan, before the elements' own handlers: an end dot taken, or the flip arrows clicked.
 document.addEventListener(
@@ -225,10 +317,13 @@ function gripsRow(piece) {
   if (!straightWall(piece.el.id) || piece.el.id !== S.sel || !canEdit() || many()) return undefined;
   const flips = piece.el.recipe.op === LAYERED ? ' Click its flip arrows, or press Space, to flip it.' : '';
   const joins = piece.el.recipe.op === LAYERED ? ' Right-click an end dot to allow or disallow joins there.' : '';
-  return `<p class="pad small faint" data-grips-help>Drag an end dot to move that end: the walls that end there go with it.${flips}${joins}</p>${problem(`grips:${piece.el.id}`)}`;
+  return `<p class="pad small faint" data-grips-help>Drag an end dot to move that end: the walls that end there go with it. Drag the wall itself to move it square to its line: the walls joined to it go with it.${flips}${joins}</p>${problem(`grips:${piece.el.id}`)}`;
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.layers({ id: 'wall-grips', order: 90, over: (scale) => gripsSvg(scale) });
 register.properties({ id: 'wall-grips', order: 70, properties: (piece) => gripsRow(piece) });
 register.menus({ id: 'wall-grips', order: 100, items: menuRows });
+// A straight wall is dragged by its body here, square to its line, never by the plan's own drag of an
+// element's placement (register.elements, `drags`).
+register.elements({ id: 'wall-body', owns: (el) => el?.recipe?.op === LAYERED || el?.recipe?.op === STACKED, drags: () => false });

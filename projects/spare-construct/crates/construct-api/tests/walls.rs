@@ -1299,6 +1299,80 @@ async fn a_walls_handles_move_its_ends_and_flip_it() {
     .await;
 }
 
+/// A wall dragged by its body (piece A240), as the other program drags one (construct-standard
+/// 02-walls, read 12 Dec 2026): of a pull 500 mm along it and a metre across, only the metre
+/// counts; the wall at its corner goes with it and one abutting it at a T keeps abutting it, each
+/// far end staying; its door keeps its place along it. A pull along its line, and none, are refused
+/// in words and write nothing; the drag is one entry, undone and redone.
+#[tokio::test]
+async fn a_wall_dragged_moves_square_to_its_line_with_the_walls_joined_to_it() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    for (id, from, to) in [
+        ("W-2", ["4 m", "0"], ["4 m", "3 m"]),
+        ("W-3", ["2 m", "3 m"], ["2 m", "0"]),
+    ] {
+        stack
+            .edit("wall.draw", draw(id, PARTITION, from, to))
+            .await
+            .unwrap();
+    }
+    let door = json!({ "element": "D-1", "host": "W-1", "face": "box.exterior", "along": "1200 mm",
+                       "recipe": { "owner": "construct", "schema": 1, "op": "door.single",
+                                   "op_version": 1,
+                                   "args": { "width": 900, "thickness": 100, "height": 2100 } } });
+    stack.edit("hosted.place", door).await.unwrap();
+    let along = stack.record("D-1").await.unwrap().props["@host.along"].clone();
+    let ends = |record: &Element| {
+        [
+            record.recipe.args["start"].clone(),
+            record.recipe.args["end"].clone(),
+        ]
+    };
+    let before = stack.record("W-1").await.unwrap();
+    for (args, words) in [
+        (
+            json!({ "element": "W-1", "by": ["700 mm", "0"] }),
+            "W-1: the pull is along its line, and a wall dragged moves only square to its line",
+        ),
+        (json!({ "element": "W-1" }), "This command needs a pull."),
+        (
+            json!({ "element": "D-1", "by": ["0", "1 m"] }),
+            "D-1: it is not a straight wall, which is what a drag of a wall moves",
+        ),
+    ] {
+        assert_eq!(
+            stack.edit("wall.drag", args.clone()).await,
+            Err(words.to_owned()),
+            "{args}"
+        );
+    }
+    assert_eq!(stack.record("W-1").await.unwrap(), before, "nothing was written");
+
+    stack
+        .edit(
+            "wall.drag",
+            json!({ "element": "W-1", "by": ["500 mm", "1 m"] }),
+        )
+        .await
+        .unwrap();
+    let wall = |id: &str| {
+        let stack = &stack;
+        let id = id.to_owned();
+        async move { ends(&stack.record(&id).await.unwrap()) }
+    };
+    assert_eq!(wall("W-1").await, [stored_at(0, 1000), stored_at(4000, 1000)]);
+    assert_eq!(wall("W-2").await, [stored_at(4000, 1000), stored_at(4000, 3000)]);
+    assert_eq!(wall("W-3").await, [stored_at(2000, 3000), stored_at(2000, 1000)]);
+    assert_eq!(stack.record("D-1").await.unwrap().props["@host.along"], along);
+    undone_and_redone(
+        &stack,
+        "wall.drag",
+        json!({ "element": "W-1", "by": ["0", "-500 mm"] }),
+    )
+    .await;
+}
+
 /// The walls `id`'s filled recipe says it is joined with, as construct-regen's joins build it.
 async fn trim_joins_of(stack: &Stack, id: &str) -> Value {
     let mut snapshot = stack.store.snapshot().await.unwrap();

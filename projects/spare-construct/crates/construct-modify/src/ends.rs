@@ -39,7 +39,7 @@ pub const ENDS: [&str; 2] = ["start", "end"];
 pub(crate) const BITS: u32 = 20;
 
 /// Each wall rewritten, by ID, with its ends before and after, points of the model.
-type Moves = BTreeMap<Id, ([Steps; 2], [Steps; 2])>;
+pub(crate) type Moves = BTreeMap<Id, ([Steps; 2], [Steps; 2])>;
 
 /// `wall`'s ends moved to the points of the model given (`[start, end]`, each left as it is where
 /// none is given), with every straight wall that ends on a moved end, and what they host (this
@@ -96,6 +96,25 @@ pub fn moved_ends(
         return Err(refused(record, "it already ends there"));
     }
     let walls = walls_moved(document, record, [was, now])?;
+    planned(document, walls)
+}
+
+/// The plan that writes each wall of `walls` with its ends after, and moves what each hosts so it
+/// keeps its distance from that wall's end that did not move (this module's header): what an end
+/// handle and a drag of a wall ([`crate::drag`]) both write.
+///
+/// # Errors
+///
+/// [`ModifyError::Refused`] for a wall left with no length; [`ModifyError::Missing`] and
+/// [`ModifyError::TooLarge`] as [`moved_ends`].
+pub(crate) fn planned(
+    document: &BTreeMap<Id, Element>,
+    walls: Moves,
+) -> Result<Plan, ModifyError> {
+    let refused = |record: &Element, why: &str| ModifyError::Refused {
+        element: record.name.clone(),
+        why: why.to_owned(),
+    };
     let mut changed: BTreeMap<Id, Element> = BTreeMap::new();
     for (id, (before, after)) in &walls {
         let record = document
@@ -110,6 +129,9 @@ pub fn moved_ends(
             continue;
         }
         let grew = length_change(*before, *after)?;
+        if grew == 0 {
+            continue;
+        }
         for (on_id, on) in document {
             if let Ok(Some(Hosting::OnFace { host, along, .. })) = hosting::read(on)
                 && host == *id
@@ -141,7 +163,7 @@ pub fn moved_ends(
 /// # Errors
 ///
 /// [`ModifyError::Refused`], naming `record`, for a curved wall that ends on a moved end.
-fn walls_moved(
+pub(crate) fn walls_moved(
     document: &BTreeMap<Id, Element>,
     record: &Element,
     [was, now]: [[Steps; 2]; 2],

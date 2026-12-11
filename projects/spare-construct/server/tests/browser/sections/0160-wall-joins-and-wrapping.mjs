@@ -6,24 +6,21 @@ console.log('\n   Wall joins and wrapping');
 //   app/core/shapes.js crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs
 //   server/src/geometry.rs crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
 //   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
-// Anna's undo of the move puts the corner wall back at the first wall's end. A joint's choice is
+// Anna's undo of the drag puts the corner wall back, and the first wall's end with it. A joint's choice is
 // kept by the wall of the lower ID, so she picks that wall and makes the joint a butt in its
 // palette: both pages take the server's new filling of both walls. She lets go of it by clicking
 // off, and Ben picks the same wall, gives it its own wrapping at its ends and switches which wall
 // runs through: Anna's page takes each. Every body both pages built matches the server's, and a
 // fresh load holds what the server has. Nobody changes what the other touched in the last 30 s.
-await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'element.move');
+await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'wall.drag');
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 await bothTake(layeredId, cornered, 'her undo puts the corner wall back, and both pages take the first wall at the corner again');
-// One drag is one step, however many moves it sent: both pages draw the corner wall where it stood
-// before the drag, and her next undo is the drawing of that wall, not another part of the drag.
+// The drag is one step: both pages hold the corner wall where it stood before the drag, and her next
+// undo is the drawing of that wall, not another part of the drag.
 for (const page of [anna, ben]) {
   await page.waitForFunction(
-    ([id, x, y]) => {
-      const g = document.querySelector(`g.element[data-id="${id}"]`);
-      return g && Number(g.dataset.x) === x && Number(g.dataset.y) === y;
-    },
-    [cornerId, ...cornerBeforeDrag],
+    ([id, was]) => JSON.stringify([[window.spare.elements.get(id)?.el.recipe.args.start, window.spare.elements.get(id)?.el.recipe.args.end]]) === was,
+    [cornerId, cornerBeforeDrag],
   );
 }
 await anna.waitForFunction(() => window.spare.steps.redo?.cmd === 'edit.undo');

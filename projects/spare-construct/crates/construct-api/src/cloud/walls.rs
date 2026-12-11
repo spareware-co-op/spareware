@@ -25,6 +25,7 @@
 //! | `wall.type.wrap` | `type`, `ends` and `inserts`, each optional (left out, kept) | The wall type: its wrapping at free ends (`none`, `exterior`, `interior`) and at inserts (`none`, `exterior`, `interior`, `both`) |
 //! | `wall.type.stack` | `type`, `name`, `stack` | A stacked wall type (`stacked`): wall types one above another |
 //! | `wall.ends` | `element`; `start`, `end` or both | The wall's ends moved, the walls joined at a moved end with it, what it hosts kept from the end that stayed (`handles`) |
+//! | `wall.drag` | `element`, `by` | The straight wall moved square to its line, the walls joined to it going with it (`handles`) |
 //! | `wall.flip` | `element` | The wall flipped about its location line (`handles`) |
 //! | `wall.attach` | `element`, `attach` (`top` or `base`), `to` (a floor or a ceiling) | The wall's top or base attached to `to`, kept in its recipe's `attached` (`attach`) |
 //! | `wall.detach` | `element`, `to` (left out, every one) | The wall detached from `to`, at both ends, or from all (`attach`) |
@@ -142,7 +143,7 @@ mod handles;
 mod stacked;
 
 /// Every command here.
-pub const COMMANDS: [&str; 15] = [
+pub const COMMANDS: [&str; 16] = [
     "wall.draw",
     "wall.join",
     "wall.join.end",
@@ -155,6 +156,7 @@ pub const COMMANDS: [&str; 15] = [
     "wall.type.delete",
     stacked::CREATE,
     handles::ENDS,
+    handles::DRAG,
     handles::FLIP,
     attach::ATTACH,
     attach::DETACH,
@@ -243,6 +245,8 @@ struct Args {
     /// `wall.join`'s wall that runs through.
     #[serde(default, with = "kit_ops::id::option")]
     first: Option<Id>,
+    /// `wall.drag`'s pull, `[x, y]` as typed text: only its part square to the wall's line counts.
+    by: Option<[String; 2]>,
     /// `wall.join.end`'s end: `start` or `end`.
     at: Option<String>,
     /// `wall.join.end`'s answer.
@@ -590,6 +594,7 @@ pub async fn apply<T: Txn>(
         "wall.wrap" => wall_wrap(&mut run, args).await,
         stacked::CREATE => stacked::create(&mut run, &document, args).await,
         handles::ENDS => handles::move_ends(&mut run, args).await,
+        handles::DRAG => handles::drag_wall(&mut run, args).await,
         handles::FLIP => handles::flip(&mut run, args).await,
         attach::ATTACH => attach::attach(&mut run, args).await,
         attach::DETACH => attach::detach(&mut run, args).await,
