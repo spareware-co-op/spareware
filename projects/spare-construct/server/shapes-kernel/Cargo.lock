@@ -263,6 +263,8 @@ dependencies = [
  "kit-ops",
  "num-bigint",
  "num-integer",
+ "num-rational",
+ "num-traits",
  "serde",
  "serde_json",
 ]
@@ -288,6 +290,8 @@ version = "0.0.0"
 dependencies = [
  "construct-model",
  "construct-regen",
+ "construct-slabs",
+ "kit-core",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -363,6 +367,7 @@ dependencies = [
  "kit-core",
  "num-bigint",
  "num-integer",
+ "num-rational",
  "num-traits",
  "serde",
  "serde_json",
