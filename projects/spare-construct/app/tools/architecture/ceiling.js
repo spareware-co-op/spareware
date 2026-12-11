@@ -64,7 +64,8 @@ Object.assign(STEP_WORDS, {
 });
 
 C.ceilingTypes = null; // { key, view } of the open model
-C.ceilingTool = { type: null, offset: '2700 mm', mode: 'room', grid: false, width: '600 mm', depth: '1200 mm', angle: '0' };
+// Height Offset From Level 2600 by default, as the other program's 2027 (construct-standard 04, Ceiling).
+C.ceilingTool = { type: null, offset: '2600 mm', mode: 'room', grid: false, width: '600 mm', depth: '1200 mm', angle: '0' };
 C.madeCeilingDefaults = null; // the model the default ceiling types were asked for
 
 /** The open model's ceiling types and materials; null until they have come. */

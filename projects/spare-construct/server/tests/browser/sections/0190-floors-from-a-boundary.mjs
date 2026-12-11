@@ -48,7 +48,12 @@ const floorClicks = async (page, corners) => {
 // Sketch mode: Line chosen on the tool's tab, each loop clicked corner by corner and closed on its
 // first corner (which ends the chain), and Finish Edit Mode.
 const hintIs = (page, words) => page.waitForFunction((w) => document.querySelector('#hint')?.textContent === w, words);
-const sketchLineCount = (page) => page.locator('#pv-canvas [data-sketch-line]').count();
+// The plan is drawn on the next frame: a count is read once it settles on `n` (true), or after 5 s (false).
+const sketchLinesAre = (page, n) =>
+  page.waitForFunction((n) => document.querySelectorAll('#pv-canvas [data-sketch-line]').length === n, n, { timeout: 5000 }).then(
+    () => true,
+    () => false,
+  );
 const sketchLoops = async (page, loops) => {
   await page.click('#ribbon [data-act="stacksketchdraw"][data-a="line"]');
   await hintIs(page, 'Click to enter line start point.');
@@ -70,9 +75,9 @@ const floorEdge = [[7000, -2300], [10000, -2300], [10000, -1300], [8500, -1300],
 const floorHole = [[7500, -2000], [8000, -2000], [8000, -1600], [7500, -1600]];
 await sketchLoops(anna, [floorEdge]);
 await hintIs(anna, 'Click to enter line start point.');
-check((await sketchLineCount(anna)) === 6, 'her edge, six lines, closes on its first corner and the chain ends');
+check((await sketchLinesAre(anna, 6)), 'her edge, six lines, closes on its first corner and the chain ends');
 await sketchLoops(anna, [floorHole]);
-check((await sketchLineCount(anna)) === 10, 'and a hole inside it, four more');
+check((await sketchLinesAre(anna, 10)), 'and a hole inside it, four more');
 await finishSketch(anna);
 const floorOf = () => [...window.spare.elements.values()].find((p) => p.el.kind === 'floor')?.el.id;
 await ben.waitForFunction(floorOf);
@@ -107,7 +112,7 @@ check(
 await shot(anna, 'anna-floor-refused');
 await anna.click('#sketch-box [data-act="stacksketchcontinue"]');
 await anna.waitForSelector('#sketch-box', { state: 'detached' });
-check((await sketchLineCount(anna)) === 4 && (await anna.locator('#pv-canvas .sketch-fault').count()) === 0, 'Continue goes back to the sketch as it was');
+check((await sketchLinesAre(anna, 4)) && (await anna.locator('#pv-canvas .sketch-fault').count()) === 0, 'Continue goes back to the sketch as it was');
 await anna.click('#ribbon [data-act="stacksketchcancel"]');
 await anna.waitForSelector('#sketch-box [data-sketch-box="ask"]');
 check(
@@ -116,7 +121,7 @@ check(
 );
 await anna.click('#sketch-box [data-act="stacksketchdiscard"][data-a="no"]');
 await anna.waitForSelector('#sketch-box', { state: 'detached' });
-check((await anna.evaluate(() => S.tool)) === 'floor' && (await sketchLineCount(anna)) === 4, 'No keeps the sketch');
+check((await anna.evaluate(() => S.tool)) === 'floor' && (await sketchLinesAre(anna, 4)), 'No keeps the sketch');
 await anna.click('#ribbon [data-act="stacksketchcancel"]');
 await anna.click('#sketch-box [data-act="stacksketchdiscard"][data-a="yes"]');
 await anna.waitForFunction(() => S.tool === 'select' && !document.querySelector('#pv-canvas [data-sketch-line]'));

@@ -12,8 +12,10 @@ use wasm_bindgen::prelude::wasm_bindgen;
 
 mod pick;
 mod sketch;
+mod sketch_line;
 pub use pick::{picked_wall_line, sketch_crossing};
 pub use sketch::sketch_loops;
+pub use sketch_line::sketch_offset_line;
 
 /// What builds shapes here: the edition, as JSON.
 #[wasm_bindgen]

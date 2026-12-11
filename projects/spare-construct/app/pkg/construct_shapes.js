@@ -154,6 +154,31 @@ export function sketch_loops(lines) {
         wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
     }
 }
+
+/**
+ * The line `line` (`[[x, y], [x, y]]` in grid steps) moved `offset` steps to its right in the
+ * grid's terms, to the left of the way it was drawn on screen (the other side for a negative
+ * offset), each end to the nearest step:
+ * `{"line": [[x, y], [x, y]]}`, or `{"line": null}` for a line with no length, one that cannot
+ * be read, or one moved beyond the grid.
+ * @param {string} line
+ * @param {bigint} offset
+ * @returns {string}
+ */
+export function sketch_offset_line(line, offset) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(line, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.sketch_offset_line(ptr0, len0, offset);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,

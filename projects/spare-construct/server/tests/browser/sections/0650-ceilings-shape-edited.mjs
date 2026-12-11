@@ -4,7 +4,7 @@ console.log('\n   Ceilings, shape-edited');
 // starts with Automatic Ceiling chosen ("Click in an area bounded by walls to create ceiling"); Sketch
 // Ceiling opens sketch mode, its tab Create Ceiling Boundary with Line chosen and Auto Ceiling there
 // until a line is drawn; Cancel then asks to discard Ceiling, and No keeps the sketch.
-// Anna sketches a plain ceiling, 3 m by 1.8 m, of the first ceiling type, 2700 mm over its level, picks
+// Anna sketches a plain ceiling, 3 m by 1.8 m, of the first ceiling type, 2600 mm over its level (the default), picks
 // it, and puts a point 100 mm up in the middle: a dome. Both plans draw the point with its height and the
 // creases the server's triangles make (four falls, so eight lines), and both browsers hold the body as it
 // was built: every layer follows the top, the 13 mm plaster measured square to its falls, so the box goes
@@ -121,6 +121,10 @@ console.log('\n   Ceilings, shape-edited');
   await csPick(anna, 7000, -1400);
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Ceilings' }).waitFor();
   check((await anna.locator('#ribbon [data-act="stacksketchedit"]').count()) === 1, "a chosen ceiling's tab is Ceilings, with Mode: Edit Boundary");
+  check(
+    (await anna.locator('#pv-side input[data-key="ceiling-height"]').inputValue()) === '2600 mm',
+    'the sketched ceiling stands 2600 mm over its level, the default, as the other program',
+  );
   check((await anna.locator('#pv-side [data-ceiling-top-now]').textContent()) === 'Plain', "Anna's palette says the ceiling's top is plain");
   await anna.locator('#pv-side input[data-key="ceiling-top-height"]').fill('100 mm');
   await anna.locator('#pv-side input[data-key="ceiling-top-height"]').press('Enter');

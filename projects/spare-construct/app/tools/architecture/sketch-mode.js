@@ -86,6 +86,9 @@ const SK = {
   chain: true,
   extend: true,
   offset: '0',
+  lineOffset: '0', // Line's Offset, in mm
+  flip: false, // Space has put Line's offset on the other side
+  run: null, // { first, last } the lines of the chain now being drawn, which meet at their corners
   from: null,
   first: null,
   at: null,
@@ -119,7 +122,9 @@ const active = () => (SK.owner && ownerNow() === SK.owner ? SK.owner : null);
 function begin(owner) {
   const lines = (owner.lines ?? []).map((line) => ({ ...line, from: [...line.from], to: [...line.to] }));
   const draw = owner.first === undefined ? 'pick-walls' : owner.first;
-  Object.assign(SK, { owner, lines, draw, from: null, first: null, at: null, hover: null, box: null, sending: false, sent: null, chosen: new Set(), edited: false });
+  Object.assign(SK, { owner, lines, draw, from: null, first: null, at: null, hover: null, box: null, sending: false, sent: null, chosen: new Set(), edited: false, flip: false, run: null });
+  // Begun while the ribbon is drawn, after the plan has written the status bar: its prompt once the drawing is done.
+  queueMicrotask(changed);
   closeBox();
 }
 
@@ -152,17 +157,60 @@ const snapped = (event) => {
 const inMm = ([x, y]) => [x / STEPS_PER_MM, y / STEPS_PER_MM];
 const same = (a, b) => Boolean(a && b) && a[0] === b[0] && a[1] === b[1];
 
-/** The package's plain functions, which no engine changes (sketch_loops, picked_wall_line, sketch_crossing). */
+/** The package's plain functions, which no engine changes (sketch_loops, picked_wall_line, sketch_crossing, sketch_offset_line); kept once loaded, for the preview. */
+let SHAPES = null;
 async function maths() {
-  return (await loadGeometry(null))?.shapes ?? null;
+  SHAPES ??= (await loadGeometry(null))?.shapes ?? null;
+  return SHAPES;
 }
+
+// Lines drawn with an offset wait on the package's maths, one after another in the order clicked.
+let drawing = Promise.resolve();
+let waiting = 0;
 
 // --- Drawing ---
 
 function addLine(from, to) {
-  if (same(from, to)) return;
-  SK.lines.push({ id: newId('sk'), from, to });
+  if (same(from, to)) return null;
+  const line = { id: newId('sk'), from, to };
+  SK.lines.push(line);
   SK.edited = true;
+  return line;
+}
+
+/** Line's Offset in grid steps, to the left of the way a line is drawn on screen (the right once Space flips it). */
+function lineOffset() {
+  const steps = toSteps(Number.parseFloat(SK.lineOffset) || 0);
+  return SK.flip ? -steps : steps;
+}
+
+/** `line` joins the chain `run`. */
+function joinRun(run, line) {
+  if (!line) return;
+  run.first ??= line;
+  run.last = line;
+}
+
+/**
+ * Line's Offset, as the other program's 2027 (read 12 Dec 2026): the line clicked from `from` to `to` lies `offset`
+ * to its left on screen (a loop drawn clockwise comes out larger, anticlockwise smaller), meets the chain's last line
+ * where they cross, and, closing the loop, the chain's first line too.
+ */
+async function offsetLine(from, to, offset, closed, run) {
+  const shapes = await maths();
+  const moved = shapes && JSON.parse(shapes.sketch_offset_line(JSON.stringify([from, to]), BigInt(offset))).line;
+  if (!moved) return;
+  let [a, b] = moved;
+  const meet = (one, other) => JSON.parse(shapes.sketch_crossing(JSON.stringify(one), JSON.stringify(other))).at;
+  if (run.last) {
+    const at = meet([run.last.from, run.last.to], [a, b]);
+    if (at) [run.last.to, a] = [at, at];
+  }
+  if (closed && run.first && run.first !== run.last) {
+    const at = meet([a, b], [run.first.from, run.first.to]);
+    if (at) [run.first.from, b] = [at, at];
+  }
+  joinRun(run, addLine(a, b));
 }
 
 function nearOnScreen(point, event) {
@@ -175,11 +223,21 @@ function nearOnScreen(point, event) {
 function linePress(event) {
   const at = SK.first && SK.from && nearOnScreen(SK.first, event) ? SK.first : snapped(event);
   if (!SK.from) {
-    Object.assign(SK, { from: at, first: at, chained: 0 });
+    Object.assign(SK, { from: at, first: at, chained: 0, run: { first: null, last: null } });
   } else {
-    addLine(SK.from, at);
+    const [from, closed, offset, run] = [SK.from, same(at, SK.first), lineOffset(), SK.run];
+    if (offset || waiting) {
+      waiting += 1;
+      drawing = drawing
+        .then(() => offsetLine(from, at, offset, closed, run))
+        .finally(() => {
+          waiting -= 1;
+          changed();
+        });
+    } else {
+      joinRun(run, addLine(from, at));
+    }
     SK.chained += 1;
-    const closed = same(at, SK.first);
     SK.from = SK.chain && !closed ? at : null;
     if (!SK.from) SK.first = null;
   }
@@ -220,7 +278,7 @@ async function pickedLine(piece, exterior) {
   const shapes = await maths();
   const core = await coreOf(piece);
   if (!shapes || !core) return null;
-  const offset = toSteps(Number.parseFloat(SK.offset) || 0);
+  const offset = BigInt(toSteps(Number.parseFloat(SK.offset) || 0));
   const answer = JSON.parse(shapes.picked_wall_line(JSON.stringify(piece.fill.recipe), JSON.stringify(core), exterior, SK.extend, offset));
   if (!answer.line) {
     say(answer.failed ?? 'That wall’s line could not be worked out.');
@@ -327,6 +385,7 @@ function changed() {
 async function finish() {
   const owner = active();
   if (!owner || SK.box || SK.sending) return;
+  await drawing;
   const shapes = await maths();
   const loose = SK.lines.map(({ id, from, to }) => ({ id, from, to }));
   const answer = shapes ? JSON.parse(shapes.sketch_loops(JSON.stringify(loose))) : {};
@@ -436,6 +495,13 @@ ACT.stacksketchdraw = (button) => {
   renderRibbon();
   changed();
 };
+// Boundary Line: the kind of line drawn; with no drawing chosen (Edit Boundary's start) it chooses Line.
+ACT.stacksketchboundary = () => {
+  if (!active() || SK.box || SK.draw) return;
+  Object.assign(SK, { draw: 'line', from: null, first: null });
+  renderRibbon();
+  changed();
+};
 CHG.sketchchain = (input) => {
   SK.chain = input.checked;
 };
@@ -445,16 +511,21 @@ CHG.sketchextend = (input) => {
 CHG.sketchoffset = (input) => {
   SK.offset = input.value;
 };
+CHG.sketchlineoffset = (input) => {
+  SK.lineOffset = input.value;
+  changed();
+};
 
 // Esc ends the chain or the rectangle being drawn, then leaves the drawing (the lines can be
 // picked), then lets go of what is picked; it never leaves sketch mode. Delete deletes the picked
-// lines and nothing else (not the element whose boundary is edited). The box takes Enter and Esc
-// while it is up.
+// lines and nothing else (not the element whose boundary is edited). Space puts Line's offset on the
+// other side while a line is drawn with one. The box takes Enter and Esc while it is up.
 window.addEventListener(
   'keydown',
   (event) => {
     if (!active() || event.target.closest?.('input,textarea,select')) return;
-    const ours = event.key === 'Escape' || event.key === 'Delete' || (event.key === 'Enter' && SK.box);
+    const flips = event.key === ' ' && !SK.box && SK.draw === 'line' && SK.from && lineOffset() !== 0;
+    const ours = flips || event.key === 'Escape' || event.key === 'Delete' || (event.key === 'Enter' && SK.box);
     if (!ours) return;
     event.stopPropagation();
     event.preventDefault();
@@ -466,6 +537,11 @@ window.addEventListener(
     }
     if (event.key === 'Delete') {
       deleteChosen();
+      return;
+    }
+    if (flips) {
+      SK.flip = !SK.flip;
+      queueDraw();
       return;
     }
     if (SK.from) {
@@ -559,7 +635,10 @@ function sketchSvg(scale) {
       const [[x0, y0], [x1, y1]] = [inMm(SK.from), inMm(SK.at)];
       svg += `<path class="sketch-line sketch-rubber" d="M${x0},${y0}L${x1},${y0}L${x1},${y1}L${x0},${y1}Z"/>`;
     } else {
-      svg += `<path class="sketch-line sketch-rubber" d="${path({ from: SK.from, to: SK.at })}"/>`;
+      // With Line's Offset, the line where it will lie.
+      const moved = lineOffset() && SHAPES ? JSON.parse(SHAPES.sketch_offset_line(JSON.stringify([SK.from, SK.at]), BigInt(lineOffset()))).line : null;
+      const [from, to] = moved ?? [SK.from, SK.at];
+      svg += `<path class="sketch-line sketch-rubber" d="${path({ from, to })}"/>`;
     }
   }
   return svg;
@@ -571,8 +650,10 @@ function sketchHint() {
   if (SK.draw === 'pick-walls') return PROMPT['pick-walls'];
   if (SK.draw === 'rectangle') return SK.from ? PROMPT['rectangle-end'] : PROMPT.rectangle;
   if (!SK.from) return PROMPT.line;
-  const chained = SK.chained >= 2 && SK.first && !same(SK.from, SK.first);
-  return chained ? `${PROMPT['line-end']} (SZ) to close loop.` : PROMPT['line-end'];
+  // As the other program's status bar, two spaces between its sentences.
+  const closes = SK.chained >= 2 && SK.first && !same(SK.from, SK.first);
+  const flips = SK.chained >= 1 && lineOffset() !== 0;
+  return [PROMPT['line-end'], closes && '(SZ) to close loop.', flips && 'Space Bar toggles offset direction.'].filter(Boolean).join('  ');
 }
 
 /** The owner's tab in place of the tool's own: Mode, Draw and the chosen drawing's options. */
@@ -595,7 +676,10 @@ function sketchRibbon(config) {
       { label: 'Offset', input: SK.offset, data: { chg: 'sketchoffset', key: 'sketch-offset' }, tip: 'How far into the element the line lies from the face.' },
     );
   } else if (SK.draw === 'line') {
-    options.push({ label: 'Chain', check: SK.chain, data: { chg: 'sketchchain', key: 'sketch-chain' }, tip: 'Each click ends a line and starts the next.' });
+    options.push(
+      { label: 'Offset', input: SK.lineOffset, data: { chg: 'sketchlineoffset', key: 'sketch-line-offset' }, tip: 'How far to the left of the way it is drawn each line lies (Space flips it).' },
+      { label: 'Chain', check: SK.chain, data: { chg: 'sketchchain', key: 'sketch-chain' }, tip: 'Each click ends a line and starts the next.' },
+    );
   }
   config.contextual.push({
     id: 'sketch',
@@ -614,7 +698,7 @@ function sketchRibbon(config) {
         label: 'Draw',
         items: [
           // On while a drawing is chosen, off with none (Edit Boundary's start), as the other program's.
-          { label: 'Boundary Line', icon: 'boundary', act: 'stacksketchdraw', a: SK.draw ?? 'line', pressed: Boolean(SK.draw), tip: 'The lines drawn are the boundary.' },
+          { label: 'Boundary Line', icon: 'boundary', act: 'stacksketchboundary', pressed: Boolean(SK.draw), tip: 'The lines drawn are the boundary.' },
           ...DRAWINGS.map(([id, label, icon]) => ({ label, icon, act: 'stacksketchdraw', a: id, pressed: SK.draw === id })),
         ],
       },
