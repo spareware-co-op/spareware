@@ -69,8 +69,10 @@
 /* split buttons: the top runs the command, the arrow opens its menu */
 .rb-sb{display:flex;border-radius:var(--radius)}
 .rb-sb.rb-lg{flex-direction:column;gap:0;padding:0;height:70px}
-.rb-sb.rb-lg .rb-main{flex:1;height:auto;padding-bottom:0;border-bottom:0;border-radius:var(--radius) var(--radius) 0 0}
-.rb-sb.rb-lg .rb-arrow{height:14px;border-radius:0 0 var(--radius) var(--radius)}
+/* a large one as the other program's: its icon runs the command, its words and arrow below open its list, so two lines of words fit */
+.rb-sb.rb-lg .rb-main{flex:none;height:38px;padding:3px 4px 2px;border-bottom:0;border-radius:var(--radius) var(--radius) 0 0}
+.rb-sb.rb-lg .rb-arrow{display:block;flex:1;min-height:0;width:100%;padding:0 4px 1px;font-size:12px;line-height:1.2;text-align:center;color:var(--ink);border-radius:0 0 var(--radius) var(--radius)}
+.rb-sb.rb-lg .rb-arrow .rb-l{display:block;max-height:2.4em;overflow:hidden;text-wrap:balance}
 .rb-sb.rb-sm{gap:0;height:22px;padding:0}
 .rb-sb.rb-sm .rb-main{border-radius:var(--radius) 0 0 var(--radius)}
 .rb-arrow{display:flex;align-items:center;justify-content:center;min-width:14px;padding:0;border:1px solid transparent;background:none;color:var(--ink-2)}

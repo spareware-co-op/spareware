@@ -344,6 +344,9 @@ class Ribbon {
       return `<button type="button" class="rb-mi" role="${role}" data-rk="${esc(rk)}"${act}${dis}${it.tip ? ` title="${esc(it.tip)}"` : ''}>${it.pressed != null ? `<span class="rb-mck">${it.pressed ? icon('check') : ''}</span>` : ''}${ic}<span class="rb-l">${esc(it.label)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ''}</button>`;
     }
     const cls = size === 'q' ? 'rb-q' : 'rb-' + size;
+    if (it.menu && it.split && size === 'lg') {
+      return `<div class="rb-sb ${cls}"><button type="button" class="${cls} rb-main"${id} data-rk="${esc(rk)}"${act}${dis}${pressed}${tip} aria-label="${esc(it.label)}">${ic}</button><button type="button" class="rb-arrow" data-rb-menu="${k}" data-rk="${esc(rk)}|more" aria-haspopup="menu" aria-expanded="false" aria-label="More: ${esc(it.label)}"${dis}><span class="rb-l">${esc(it.label)}${icon('chevd', 'dd')}</span></button></div>`;
+    }
     if (it.menu && it.split) {
       return `<div class="rb-sb ${cls}"><button type="button" class="${cls} rb-main"${id} data-rk="${esc(rk)}"${act}${dis}${pressed}${tip} aria-label="${esc(it.label)}">${ic}${lbl}</button><button type="button" class="rb-arrow" data-rb-menu="${k}" data-rk="${esc(rk)}|more" aria-haspopup="menu" aria-expanded="false" aria-label="More: ${esc(it.label)}"${dis}>${icon('chevd', 'dd')}</button></div>`;
     }

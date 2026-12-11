@@ -44,12 +44,32 @@ const atClick = async (x, y) => {
 };
 await atClick(7500, -1500);
 const atMain = (act) => `#ribbon .rb-sb [data-act="${act}"]`;
+// What a split button's face reads: the words under its icon.
+const atFace = async (act) => (await anna.locator(`#ribbon .rb-sb:has([data-act="${act}"])`).textContent()).trim();
 await anna.waitForSelector(atMain('stackwallattach'));
 check(
   (await anna.locator(atMain('stackwallattach')).getAttribute('data-a')) === 'top' &&
-    (await anna.locator(atMain('stackwallattach')).textContent()).trim() === 'Attach Top' &&
-    (await anna.locator(atMain('stackwalldetach')).textContent()).trim() === 'Detach Top/Base',
+    (await atFace('stackwallattach')) === 'Attach Top' &&
+    (await atFace('stackwalldetach')) === 'Detach Top/Base',
   'her wall\'s tab has the Modify Wall panel: Attach Top and Detach Top/Base, each a split button',
+);
+// Each is a large split button, as the other program's are: its icon runs it and its words, two
+// lines of them, open its list, and both fit above the panel's name.
+check(
+  await anna.evaluate(() => {
+    const panel = [...document.querySelectorAll('#ribbon .rb-panel')].find((p) => p.querySelector('.rb-pl')?.textContent === 'Modify Wall');
+    const name = panel?.querySelector('.rb-pl')?.getBoundingClientRect();
+    const splits = [...(panel?.querySelectorAll('.rb-sb.rb-lg') ?? [])];
+    return splits.length === 2 && splits.every((one) => {
+      const main = one.querySelector('.rb-main');
+      const arrow = one.querySelector('.rb-arrow');
+      const words = arrow.querySelector('.rb-l');
+      const box = arrow.getBoundingClientRect();
+      return main.querySelector('svg') && !main.querySelector('.rb-l') && words && box.bottom <= name.top + 0.5 &&
+        words.scrollHeight <= words.clientHeight + 0.5;
+    });
+  }),
+  'each is a large split button whose words and arrow open its list, both fitting above the panel\'s name',
 );
 
 // Attach Top, then the floor.
@@ -101,7 +121,7 @@ await anna.waitForFunction(() => document.querySelector('#pv-side [data-read-onl
 await anna.waitForSelector(atMain('stackwallattach'));
 check(
   (await anna.locator(atMain('stackwallattach')).getAttribute('data-a')) === 'base' &&
-    (await anna.locator(atMain('stackwallattach')).textContent()).trim() === 'Attach Base',
+    (await atFace('stackwallattach')) === 'Attach Base',
   "Attach Base from the list attaches its base to the floor's top, and the button's face is now Attach Base",
 );
 await ben.waitForTimeout(1500);
