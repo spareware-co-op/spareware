@@ -38,14 +38,14 @@ check(
   "Anna picks the Concrete 200 wall: its Constraints read Level 1 to Up to level: Level 2, Unconnected Height greyed with the height it is built",
 );
 await typeIn('topoffset', '450');
-for (const page of [anna, ben]) await propIs(page, '@top.offset', `q0:${450 * 6400}`);
+for (const page of [anna, ben]) await propIs(page, '@top.offset', `length:q0:${450 * 6400}`);
 await anna.waitForFunction(([w, h]) => {
   const b = window.spare.elements.get(w)?.shape?.bounds;
   return b && b.max[2] - b.min[2] === h;
 }, [layeredId, heightBefore + 450]);
 pass('a Top Offset of 450: in both browsers its top is 450 above Level 2, and it is built 450 higher');
 await typeIn('offset', '250');
-for (const page of [anna, ben]) await propIs(page, '@level.offset', `q0:${250 * 6400}`);
+for (const page of [anna, ben]) await propIs(page, '@level.offset', `length:q0:${250 * 6400}`);
 await anna.waitForFunction(([w, h]) => {
   const b = window.spare.elements.get(w)?.shape?.bounds;
   return b && b.max[2] - b.min[2] === h;

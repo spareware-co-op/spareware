@@ -19,7 +19,7 @@ import { WORDS, edit } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { ARC, LAYERED, STEPS_PER_MM, lineOf } from '../../core/shapes.js';
 import { canEdit, manage, problem } from '../../core/problems.js';
-import { claimedByOther, queueDraw, snap, toModel } from '../../core/plan.js';
+import { claimedByOther, planReplaced, queueDraw, snap, toModel } from '../../core/plan.js';
 import { DRAG_PX, changeBy, kindNamed, many } from '../../core/selection.js';
 import { typedLength } from '../architecture/grid.js';
 
@@ -97,7 +97,8 @@ function flipArrows(piece, [a, b], s) {
 
 /** The handles of the selected wall, over everything else in the plan; none while more than one thing is chosen. */
 function gripsSvg(s) {
-  if (S.screen !== 'plan' || S.tool !== 'select' || !canEdit() || many()) return '';
+  // A section or an elevation opened in the pane is not the plan: a wall chosen there has its own arrows (wall-shape.js).
+  if (S.screen !== 'plan' || planReplaced() || S.tool !== 'select' || !canEdit() || many()) return '';
   const piece = straightWall(S.sel);
   if (!piece || claimedByOther(piece.el.id)) return '';
   const ends = endsOf(piece.el);
@@ -327,3 +328,5 @@ register.menus({ id: 'wall-grips', order: 100, items: menuRows });
 // A straight wall is dragged by its body here, square to its line, never by the plan's own drag of an
 // element's placement (register.elements, `drags`).
 register.elements({ id: 'wall-body', owns: (el) => el?.recipe?.op === LAYERED || el?.recipe?.op === STACKED, drags: () => false });
+
+export { ENDS, endsOf };

@@ -202,7 +202,7 @@ function drawPlanNow() {
   // Under the elements (register.layers): the server's picture of the open view, then grids and planes.
   for (const layer of entries('layers')) if (layer.under) shapes += layer.under(scale);
   // A layer that shows something in place of the plan (register.layers, `replaces`) leaves the elements out.
-  const replaced = entries('layers').some((layer) => layer.replaces?.());
+  const replaced = planReplaced();
   const ghost = (piece) => {
     if (!replaced && piece.shape && inThisPlan(piece.el)) shapes += outlineOf(piece, 'ln fn dsh stack-ghost');
   };
@@ -432,7 +432,12 @@ function placeWith(at, event) {
   else say(NOT_YET);
 }
 
+/** True while a layer shows something in place of the plan, such as a section opened (register.layers, `replaces`). */
+function planReplaced() {
+  return entries('layers').some((layer) => layer.replaces?.());
+}
+
 export {
-  claimedByOther, drawPlan, heldClaim, hint, plan, propertiesPalette, queueDraw, recipe, snap,
+  claimedByOther, drawPlan, heldClaim, hint, plan, planReplaced, propertiesPalette, queueDraw, recipe, snap,
   toModel,
 };
