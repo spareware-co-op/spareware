@@ -18,12 +18,13 @@ check((await wtType()).thickness === '225 mm', 'its type is 225 mm thick, lined 
 const wtPart = await anna.locator(`g.element[data-id="${wtWall}"] polygon.part`).first().boundingBox();
 await anna.keyboard.press('Escape');
 await anna.mouse.click(wtPart.x + 6, wtPart.y + wtPart.height / 2);
-await anna.waitForSelector('#pv-side [data-act="edittype"]');
+await anna.waitForSelector('#pv-side [data-act="stackedittype"]');
 pass('Anna chooses the wall, and its palette has Edit Type');
 
-const wtTitle = (title) => anna.waitForFunction((want) => document.querySelector('#dlg-h')?.textContent === want, title);
+// The box shown with that title: a closed box keeps its last title, so it must be open too.
+const wtTitle = (title) => anna.waitForFunction((want) => !document.querySelector('#dlg').hidden && document.querySelector('#dlg-h')?.textContent === want, title);
 const wtCells = (selector) => anna.$$eval(selector, (cells) => cells.map((cell) => cell.textContent.trim()));
-await anna.click('#pv-side [data-act="edittype"]');
+await anna.click('#pv-side [data-act="stackedittype"]');
 await wtTitle('Type Properties');
 check(
   JSON.stringify(await wtCells('.wall-tp-params tr th')) ===
@@ -31,11 +32,11 @@ check(
   'Type Properties lists the Construction group: Structure, Wrapping at Inserts, Wrapping at Ends and Width',
 );
 check(
-  (await wtCells('.wall-tp-params tr td')).includes('225.0') && (await anna.locator('[data-act="walltpapply"]').isDisabled()),
+  (await wtCells('.wall-tp-params tr td')).includes('225.0') && (await anna.locator('[data-act="stackwalltpapply"]').isDisabled()),
   'its Width reads 225.0, and Apply is greyed until something changes',
 );
 
-await anna.click('[data-act="walltpstructure"]');
+await anna.click('[data-act="stackwalltpstructure"]');
 await wtTitle('Edit Assembly');
 check(
   JSON.stringify(await wtCells('.wall-ea-layers tr:first-child th')) ===
@@ -67,25 +68,25 @@ check(
 // Insert above the concrete puts a structure layer of no thickness in the core; Up takes it out of
 // the core, where it wraps.
 await anna.click('.wall-ea-layers tr:nth-child(4) td.num');
-await anna.click('[data-act="walleainsert"]');
+await anna.click('[data-act="stackwalleainsert"]');
 check(
   JSON.stringify(await wtFunctions()) === JSON.stringify(['Finish 1', 'Core Boundary', 'Structure', 'Structure', 'Core Boundary', 'Finish 1']) &&
     !(await anna.locator('.wall-ea-layers tr:nth-child(4) input[data-key="wraps"]').isChecked()),
   'Insert puts a structure layer above the chosen row, in the core, not wrapping',
 );
-await anna.click('[data-act="walleaup"]');
+await anna.click('[data-act="stackwalleaup"]');
 check(
   JSON.stringify(await wtFunctions()) === JSON.stringify(['Finish 1', 'Structure', 'Core Boundary', 'Structure', 'Core Boundary', 'Finish 1']) &&
     (await anna.locator('.wall-ea-layers tr:nth-child(3) input[data-key="wraps"]').isChecked()),
   'Up moves it past the core boundary into the exterior shell, where its Wraps turns on by itself',
 );
-await anna.click('[data-act="walleaok"]');
+await anna.click('[data-act="stackwalleaok"]');
 await anna.waitForSelector('.wall-ea-error');
 check(
   (await anna.locator('.wall-ea-error p').textContent()) === "Error: Row   2: Zero Thickness Layer must have 'Membrane Layer' Function or be deleted",
   "OK with a layer of no thickness is refused in the other program's words, and the box stays",
 );
-await anna.click('[data-act="walleaclose"]');
+await anna.click('[data-act="stackwalleaclose"]');
 
 // The new layer made a 10 mm substrate keeps the priority it was inserted with, 1, as the other
 // program's 2027 box keeps it. Priorities are the layers' own: going out from the core they must not
@@ -100,24 +101,24 @@ check(
 );
 await wtPriority(3).fill('5');
 await wtPriority(3).press('Tab');
-await anna.click('[data-act="walleaok"]');
+await anna.click('[data-act="stackwalleaok"]');
 await anna.waitForSelector('.wall-ea-error');
 check(
   (await anna.locator('.wall-ea-error p').textContent()).startsWith('Error: Row   1:'),
   "with the new layer at 5, the finish outside it at 4 is out of order, and the refusal names the finish's row",
 );
-await anna.click('[data-act="walleaclose"]');
+await anna.click('[data-act="stackwalleaclose"]');
 await wtPriority(3).fill('1');
 await wtPriority(3).press('Tab');
 await wtPriority(2).fill('6');
 await wtPriority(2).press('Tab');
-await anna.click('[data-act="walleaok"]');
+await anna.click('[data-act="stackwalleaok"]');
 await anna.waitForSelector('.wall-ea-error');
 check(
   (await anna.locator('.wall-ea-error p').textContent()) === 'Error: Row   1: the priority must be a whole number from 1 to 5',
   'a priority of 6 is refused',
 );
-await anna.click('[data-act="walleaclose"]');
+await anna.click('[data-act="stackwalleaclose"]');
 await wtPriority(2).fill('4');
 await wtPriority(2).press('Tab');
 await anna.locator('select[data-chg="walleaends"]').selectOption('exterior');
@@ -125,16 +126,16 @@ check(
   (await anna.locator('[data-key="wallea-total"]').textContent()) === '235.0 (Default)',
   'with the new layer 10 mm thick, Total thickness reads 235.0 (Default)',
 );
-await anna.click('[data-act="walleaok"]');
+await anna.click('[data-act="stackwalleaok"]');
 await wtTitle('Type Properties');
 check(
   (await wtCells('.wall-tp-params tr td')).includes('235.0') &&
     (await anna.locator('select[data-chg="walltpends"]').inputValue()) === 'exterior' &&
-    !(await anna.locator('[data-act="walltpapply"]').isDisabled()),
+    !(await anna.locator('[data-act="stackwalltpapply"]').isDisabled()),
   "back in Type Properties the Width reads 235.0, Wrapping at Ends Exterior, and Apply is on; nothing is sent yet",
 );
 check((await wtType()).thickness === '225 mm', 'the server still has the type at 225 mm');
-await anna.click('[data-act="walltpok"]');
+await anna.click('[data-act="stackwalltpok"]');
 await until(wtType, (type) => type?.thickness === '235 mm', "OK sends it: the server's type is 235 mm");
 const wtSent = await wtType();
 check(
@@ -153,21 +154,21 @@ await ben.waitForFunction(
 pass("Ben's page draws the wall again in its four layers");
 
 // Cancel keeps nothing: a deleted layer in Edit Assembly, then Cancel in Type Properties.
-await anna.click('#pv-side [data-act="edittype"]');
+await anna.click('#pv-side [data-act="stackedittype"]');
 await wtTitle('Type Properties');
-await anna.click('[data-act="walltpstructure"]');
+await anna.click('[data-act="stackwalltpstructure"]');
 await wtTitle('Edit Assembly');
 await anna.click('.wall-ea-layers tr:nth-child(3) td.num');
-await anna.click('[data-act="walleadelete"]');
-await anna.click('[data-act="walleaok"]');
+await anna.click('[data-act="stackwalleadelete"]');
+await anna.click('[data-act="stackwalleaok"]');
 await wtTitle('Type Properties');
 check((await wtCells('.wall-tp-params tr td')).includes('225.0'), 'deleting the substrate shows a Width of 225.0');
-await anna.click('[data-act="walltpcancel"]');
+await anna.click('[data-act="stackwalltpcancel"]');
 await anna.waitForFunction(() => document.querySelector('#dlg').hidden);
-await anna.click('#pv-side [data-act="edittype"]');
+await anna.click('#pv-side [data-act="stackedittype"]');
 await wtTitle('Type Properties');
 check((await wtCells('.wall-tp-params tr td')).includes('235.0'), 'Cancel kept nothing: the type opens again at 235.0');
-await anna.click('[data-act="walltpcancel"]');
+await anna.click('[data-act="stackwalltpcancel"]');
 
 // One undo takes the whole edit back.
 await anna.keyboard.press('Escape');

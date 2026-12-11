@@ -166,7 +166,7 @@ function typePropertiesHtml() {
 <p class="small"><b>Type Parameters</b></p>
 <table class="props wall-tp-params"><tr><th>Parameter</th><th>Value</th></tr>
 <tr class="grp"><th colspan="2">Construction</th></tr>
-${row('Structure', '<button class="btn sm" data-act="walltpstructure">Edit...</button>')}
+${row('Structure', '<button class="btn sm" data-act="stackwalltpstructure">Edit...</button>')}
 ${row('Wrapping at Inserts', selectHtml('walltpinserts', AT_INSERTS, wrap.inserts, ' aria-label="Wrapping at Inserts"'))}
 ${row('Wrapping at Ends', selectHtml('walltpends', AT_ENDS, wrap.ends, ' aria-label="Wrapping at Ends"'))}
 ${row('Width', shown(widthOf(rows)), true)}
@@ -178,7 +178,7 @@ function editAssemblyHtml() {
   const { rows, chosen, wrap, error } = box.editing;
   const materials = box.view.materials.map((m) => [m.id, m.name]);
   const body = rows.map((row, at) => {
-    const pick = ` data-act="wallearow" data-a="${at}"`;
+    const pick = ` data-act="stackwallearow" data-a="${at}"`;
     const head = `<td class="num"${pick}>${at + 1}</td>`;
     const on = at === chosen ? ' class="on"' : '';
     if (row.core) {
@@ -204,13 +204,13 @@ function editAssemblyHtml() {
   const greyed = ['Modify', 'Merge Regions', 'Sweeps', 'Assign Layers', 'Split Region', 'Reveals']
     .map((words) => `<button class="btn sm" disabled>${words}</button>`).join(' ');
   return `<div class="wall-ea">
-${error ? `<div class="wall-ea-error" role="alertdialog" aria-label="Revit"><p>${esc(error)}</p><button class="btn sm" data-act="walleaclose">Close</button></div>` : ''}
+${error ? `<div class="wall-ea-error" role="alertdialog" aria-label="Revit"><p>${esc(error)}</p><button class="btn sm" data-act="stackwalleaclose">Close</button></div>` : ''}
 <table class="props"><tr><th>Family:</th><td>Basic Wall</td></tr><tr><th>Type:</th><td>${esc(type.name)}</td></tr>
 <tr><th>Total thickness:</th><td data-key="wallea-total">${shown(widthOf(rows))} (Default)</td></tr></table>
 <fieldset><legend>Layers</legend><p class="small center">EXTERIOR SIDE</p>
 <table class="props wall-ea-layers"><tr><th></th><th>Function</th><th>Priority</th><th>Material</th><th>Thickness</th><th>Wraps</th><th>Structural Material</th><th>Variable</th></tr>${body}</table>
 <p class="small center">INTERIOR SIDE</p>
-<div class="pad"><button class="btn sm" data-act="walleainsert"${dis(!chosenRow)}>Insert</button> <button class="btn sm" data-act="walleaduplicate"${dis(!chosenRow || chosenRow.core)}>Duplicate</button> <button class="btn sm" data-act="walleadelete"${dis(!chosenRow || chosenRow.core)}>Delete</button> <button class="btn sm" data-act="walleaup"${dis(swap(-1))}>Up</button> <button class="btn sm" data-act="walleadown"${dis(swap(1))}>Down</button></div></fieldset>
+<div class="pad"><button class="btn sm" data-act="stackwalleainsert"${dis(!chosenRow)}>Insert</button> <button class="btn sm" data-act="stackwalleaduplicate"${dis(!chosenRow || chosenRow.core)}>Duplicate</button> <button class="btn sm" data-act="stackwalleadelete"${dis(!chosenRow || chosenRow.core)}>Delete</button> <button class="btn sm" data-act="stackwalleaup"${dis(swap(-1))}>Up</button> <button class="btn sm" data-act="stackwalleadown"${dis(swap(1))}>Down</button></div></fieldset>
 <fieldset><legend>Default Wrapping</legend><label>At Inserts: ${selectHtml('walleainserts', AT_INSERTS, wrap.inserts, ' aria-label="At Inserts"')}</label> <label>At Ends: ${selectHtml('walleaends', AT_ENDS, wrap.ends, ' aria-label="At Ends"')}</label></fieldset>
 <fieldset><legend>Modify Vertical Structure (Section Preview only)</legend>${greyed}</fieldset></div>`;
 }
@@ -218,10 +218,10 @@ ${error ? `<div class="wall-ea-error" role="alertdialog" aria-label="Revit"><p>$
 function render() {
   if (!box) return;
   if (box.editing) {
-    openDlg('Edit Assembly', editAssemblyHtml(), '<button class="btn" data-act="walleacancel">Cancel</button><button class="btn pri" data-act="walleaok">OK</button>');
+    openDlg('Edit Assembly', editAssemblyHtml(), '<button class="btn" data-act="stackwalleacancel">Cancel</button><button class="btn pri" data-act="stackwalleaok">OK</button>');
   } else {
     openDlg('Type Properties', typePropertiesHtml(),
-      `<button class="btn" data-act="walltpcancel">Cancel</button><button class="btn" data-act="walltpapply"${box.changed ? '' : ' disabled'}>Apply</button><button class="btn pri" data-act="walltpok">OK</button>`);
+      `<button class="btn" data-act="stackwalltpcancel">Cancel</button><button class="btn" data-act="stackwalltpapply"${box.changed ? '' : ' disabled'}>Apply</button><button class="btn pri" data-act="stackwalltpok">OK</button>`);
   }
 }
 
@@ -232,19 +232,19 @@ function apply() {
   box.changed = false;
 }
 
-ACT.walltpstructure = () => {
+ACT.stackwalltpstructure = () => {
   box.editing = { rows: structuredClone(box.rows), wrap: { ...box.wrap }, chosen: null, error: null };
   render();
 };
 CHG.walltpinserts = (select) => { box.wrap.inserts = select.value; box.changed = true; render(); };
 CHG.walltpends = (select) => { box.wrap.ends = select.value; box.changed = true; render(); };
-ACT.walltpapply = () => { apply(); render(); };
-ACT.walltpok = () => { apply(); box = null; closeDlg(); };
-ACT.walltpcancel = () => { box = null; closeDlg(); };
+ACT.stackwalltpapply = () => { apply(); render(); };
+ACT.stackwalltpok = () => { apply(); box = null; closeDlg(); };
+ACT.stackwalltpcancel = () => { box = null; closeDlg(); };
 
 const editing = () => box?.editing;
 const redraw = () => render();
-ACT.wallearow = (cell) => { editing().chosen = Number(cell.dataset.a); redraw(); };
+ACT.stackwallearow = (cell) => { editing().chosen = Number(cell.dataset.a); redraw(); };
 CHG.walleafunction = (select) => {
   const row = editing().rows[Number(select.dataset.a)];
   // The priority is kept, but a membrane has none and a layer that was one takes its new function's.
@@ -272,7 +272,7 @@ CHG.walleaflag = (input) => {
   rows[Number(input.dataset.a)][key] = input.checked;
   redraw();
 };
-ACT.walleainsert = () => {
+ACT.stackwalleainsert = () => {
   const ea = editing();
   const at = ea.chosen;
   const beside = ea.rows[at]?.core ? ea.rows.find((row) => !row.core) : ea.rows[at];
@@ -281,14 +281,14 @@ ACT.walleainsert = () => {
   ea.rows.splice(at, 0, { function: 'structure', thickness: 0, material: beside?.material ?? box.view.materials[0]?.id, priority: 1, wraps: zone !== 'core', structural: false, variable: false });
   redraw();
 };
-ACT.walleaduplicate = () => {
+ACT.stackwalleaduplicate = () => {
   const ea = editing();
   // The copy goes above the original and is chosen; it does not give the structural material (read).
   const copy = { ...ea.rows[ea.chosen], structural: false, variable: false };
   ea.rows.splice(ea.chosen, 0, copy);
   redraw();
 };
-ACT.walleadelete = () => {
+ACT.stackwalleadelete = () => {
   const ea = editing();
   ea.rows.splice(ea.chosen, 1);
   ea.chosen = Math.min(ea.chosen, ea.rows.length - 1);
@@ -305,13 +305,13 @@ const move = (step) => {
   ea.chosen = to;
   redraw();
 };
-ACT.walleaup = () => move(-1);
-ACT.walleadown = () => move(1);
+ACT.stackwalleaup = () => move(-1);
+ACT.stackwalleadown = () => move(1);
 CHG.walleainserts = (select) => { editing().wrap.inserts = select.value; redraw(); };
 CHG.walleaends = (select) => { editing().wrap.ends = select.value; redraw(); };
-ACT.walleaclose = () => { editing().error = null; redraw(); };
-ACT.walleacancel = () => { box.editing = null; render(); };
-ACT.walleaok = () => {
+ACT.stackwalleaclose = () => { editing().error = null; redraw(); };
+ACT.stackwalleacancel = () => { box.editing = null; render(); };
+ACT.stackwalleaok = () => {
   const ea = editing();
   const error = refusal(ea.rows);
   if (error) {
