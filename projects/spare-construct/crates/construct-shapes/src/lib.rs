@@ -1,12 +1,16 @@
 //! Spare Construct: shapes in the browser. The same `construct_regen::geometry()` the server builds
 //! with, compiled to WebAssembly, so the two can't differ by construction, and the server's
 //! checkpoints catch it if they ever do. JSON in, JSON out. `app/pkg` holds the built output;
-//! `server/scripts/build-shapes.sh` makes it.
+//! `server/scripts/build-shapes.sh` makes it. Sketch mode's lines are checked here too
+//! ([`sketch_loops`]), as the floor commands check them.
 
 use construct_model::geometry::{Bounds, Built, Display, FaceName, Recipe};
 use serde::Serialize;
 use serde_json::{json, to_string};
 use wasm_bindgen::prelude::wasm_bindgen;
+
+mod sketch;
+pub use sketch::sketch_loops;
 
 /// What builds shapes here: the edition, as JSON.
 #[wasm_bindgen]

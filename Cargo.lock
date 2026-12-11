@@ -1022,6 +1022,8 @@ version = "0.0.0"
 dependencies = [
  "construct-model",
  "construct-regen",
+ "construct-slabs",
+ "kit-core",
  "serde",
  "serde_json",
  "wasm-bindgen",
