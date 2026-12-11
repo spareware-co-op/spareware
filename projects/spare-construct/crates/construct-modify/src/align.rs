@@ -33,26 +33,26 @@ pub const TOLERANCE: i64 = 64;
 pub type Line = [Steps; 2];
 
 /// `[x, y]` as numbers of any size.
-fn big([x, y]: Steps) -> [BigInt; 2] {
+pub(crate) fn big([x, y]: Steps) -> [BigInt; 2] {
     [BigInt::from(x), BigInt::from(y)]
 }
 
 /// `b - a`.
-fn minus(a: &[BigInt; 2], b: &[BigInt; 2]) -> [BigInt; 2] {
+pub(crate) fn minus(a: &[BigInt; 2], b: &[BigInt; 2]) -> [BigInt; 2] {
     let [ax, ay] = a;
     let [bx, by] = b;
     [bx - ax, by - ay]
 }
 
 /// The cross product `u x v`.
-fn cross(u: &[BigInt; 2], v: &[BigInt; 2]) -> BigInt {
+pub(crate) fn cross(u: &[BigInt; 2], v: &[BigInt; 2]) -> BigInt {
     let [ux, uy] = u;
     let [vx, vy] = v;
     ux * vy - uy * vx
 }
 
 /// `|u|^2`.
-fn square(u: &[BigInt; 2]) -> BigInt {
+pub(crate) fn square(u: &[BigInt; 2]) -> BigInt {
     let [ux, uy] = u;
     ux * ux + uy * uy
 }
@@ -68,7 +68,7 @@ fn direction([start, end]: Line) -> Result<[BigInt; 2], ModifyError> {
 
 /// The nearest whole number to `numerator / denominator`, a half away from zero; `denominator`
 /// above zero.
-fn nearest(numerator: &BigInt, denominator: &BigInt) -> BigInt {
+pub(crate) fn nearest(numerator: &BigInt, denominator: &BigInt) -> BigInt {
     let size = ((numerator.abs() << 1_u32) + denominator) / (denominator << 1_u32);
     if numerator.is_negative() { -size } else { size }
 }
@@ -76,7 +76,7 @@ fn nearest(numerator: &BigInt, denominator: &BigInt) -> BigInt {
 /// The nearest whole number to `numerator / root(length)`, a half away from zero; `length` above
 /// zero. `m` is the floor of the exact value's size (the integer square root of the floor of its
 /// square), and the size rounds up to `m + 1` when the square is at least `(m + 1/2)^2`.
-fn nearest_over_root(numerator: &BigInt, length: &BigInt) -> BigInt {
+pub(crate) fn nearest_over_root(numerator: &BigInt, length: &BigInt) -> BigInt {
     let top = numerator * numerator;
     let m = (&top / length).sqrt();
     let half_up = (&m * &m + &m) * 4 + 1;
@@ -89,7 +89,7 @@ fn nearest_over_root(numerator: &BigInt, length: &BigInt) -> BigInt {
 }
 
 /// Two numbers as a step, refused past what a coordinate holds.
-fn steps([x, y]: [BigInt; 2]) -> Result<Steps, ModifyError> {
+pub(crate) fn steps([x, y]: [BigInt; 2]) -> Result<Steps, ModifyError> {
     let one = |v: BigInt| i64::try_from(v).map_err(|_| ModifyError::TooLarge);
     Ok([one(x)?, one(y)?])
 }

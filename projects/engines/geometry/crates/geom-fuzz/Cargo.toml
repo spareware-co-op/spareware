@@ -70,7 +70,7 @@ geom-p21 = { path = "../geom-p21" }
 # Apache-2.0), and serde_json (MIT OR Apache-2.0), at the version geom-gen pins, to read back the
 # MCP tool descriptions geom-gen writes from them.
 engine-geometry = { path = "../../../crates/engine-geometry" }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 # The arenas target (G80) tests geom-topo's arenas and builder, and the batch target (G104)
 # geom-op's batch driver, both listed above with the make target; the curve and surface kinds,
 # nurbs and run crates they also need are listed above too.
