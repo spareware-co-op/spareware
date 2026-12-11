@@ -1,4 +1,4 @@
-// Tool: the ceiling tool, a ceiling in the plan and the properties palette, its grid pattern and its outline by a click in a room or a sketch.
+// Tool: the ceiling tool, a ceiling in the plan and the properties palette, its grid pattern and its outline by a click in a room or in sketch mode.
 
 import { late } from '../../core/late.js';
 import { register } from '../../core/registry.js';
@@ -7,17 +7,21 @@ import { around, nearestMm, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { parametersTable, paramsFor, refreshSide, typeCell } from '../../core/parameters.js';
-import { canEdit, capital, manage, newId, plural, problem } from '../../core/problems.js';
+import { canEdit, capital, manage, newId, problem } from '../../core/problems.js';
 import { heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { colourOf, materialName } from './wall.js';
 import { READ_ONLY, readOnlyTable, ringPath } from './floor.js';
+import { SK, editing, sendSketch, sketchPress as sketchModePress, sketching as sketchModeFor } from './sketch-mode.js';
 
 // --- The ceiling tool, and a ceiling in the plan and the properties palette ---
-// A ceiling is made by a click inside a room's walls (one `ceiling.create` edit with the point:
-// the server finds the loop of walls round it by the very search a room uses and writes it as the
-// ceiling's outline) or by a sketch of corners in the plan, closed as a floor's are (Enter makes
-// it, and a second loop is an opening). Its type, its height above the plan's level (its exposed
+// As the other program's 2027 (construct-standard 04, "Ceiling", read on 12 Dec 2026): the tool's
+// tab holds a Ceiling panel, Automatic Ceiling (chosen when the tool starts) and Sketch Ceiling.
+// Automatic, a click inside a room's walls is one `ceiling.create` edit with the point: the server
+// finds the loop of walls round it by the very search a room uses and writes it as the ceiling's
+// outline. Sketch Ceiling is sketch mode (sketch-mode.js), its tab "Create Ceiling Boundary" with
+// Line chosen first and a Tools panel whose Auto Ceiling goes back while nothing is drawn; Finish
+// sends the lines as `ceiling.create`'s `lines`, the server's refusal shown in sketch mode's box. Its type, its height above the plan's level (its exposed
 // face, the underside a person sees) and an optional grid of tiles (a width, a depth and an
 // angle) are chosen in the properties palette; construct-model's FORMAT.md, "Ceilings". The page
 // checks nothing and works out no geometry that is stored or counted: the ceiling types and their
@@ -29,11 +33,10 @@ import { READ_ONLY, readOnlyTable, ringPath } from './floor.js';
 // changes its height (`level.tie`) and its grid (`ceiling.grid`, `ceiling.grid.clear`).
 
 const CEILING_OP = 'ceiling';
-const CLOSE_PX = 10; // a click this near a loop's first corner on screen closes the loop
 const MOST_LINES = 400; // grid lines drawn at most, so a tiny tile never fills the plan
 const isCeiling = (record) => record?.kind === 'ceiling' && record?.recipe?.op === CEILING_OP;
 
-DTOOLS.architecture.push(['ceiling', 'Ceiling', 'layers', 'Click inside a room’s walls to place a ceiling, or choose to sketch its outline.']);
+DTOOLS.architecture.push(['ceiling', 'Ceiling', 'layers', 'Click inside a room’s walls to place a ceiling, or press Sketch Ceiling to draw its boundary.']);
 TOOLNAME.ceiling = 'ceiling';
 Object.assign(WORDS, {
   'ceiling.create': 'made a ceiling',
@@ -63,9 +66,6 @@ Object.assign(STEP_WORDS, {
 C.ceilingTypes = null; // { key, view } of the open model
 C.ceilingTool = { type: null, offset: '2700 mm', mode: 'room', grid: false, width: '600 mm', depth: '1200 mm', angle: '0' };
 C.madeCeilingDefaults = null; // the model the default ceiling types were asked for
-// The sketch, in the model's millimetres: closed loops (the outline first, then openings), the
-// loop being drawn, the point under the pointer, and the outline last sent while it may be turned back.
-const CEIL = { loops: [], current: [], at: null, sent: null };
 
 /** The open model's ceiling types and materials; null until they have come. */
 function ceilingTypes() {
@@ -100,26 +100,6 @@ function makeDefaultCeilings() {
   manage('ceiling.defaults', {}, 'ceiling-draw');
 }
 
-const sketching = () => S.tool === 'ceiling' && C.ceilingTool.mode === 'sketch';
-
-/** What the sketch holds, and the button that sends it. */
-function sketchHtml() {
-  const [outer, ...holes] = CEIL.loops;
-  let state = 'empty';
-  let text = 'Click the corners of the ceiling’s outline in the plan. Close it on its first corner or with Enter.';
-  if (CEIL.current.length) {
-    state = 'open';
-    const which = outer ? `Opening ${holes.length + 1}` : 'Outline';
-    text = `${which}: ${plural(CEIL.current.length, 'corner')}. Close it on its first corner or with Enter.`;
-  } else if (outer) {
-    state = 'closed';
-    const holeText = holes.length ? `, ${plural(holes.length, 'opening')}` : '';
-    text = `Outline: ${plural(outer.length, 'corner')}${holeText}. Click to start an opening, or press Enter to make the ceiling.`;
-  }
-  const ready = state === 'closed' ? '' : ' disabled';
-  return `<p class="pad small muted" data-ceiling-sketch="${state}">${esc(text)}</p><div class="pad"><button class="btn pri sm" data-act="stackceilingmake" data-key="ceiling-make"${ready}>Make ceiling</button></div>`;
-}
-
 function ceilingToolHtml() {
   let html = typeSel('layers', 'Ceiling', '<b>New ceiling</b>');
   const view = ceilingTypes();
@@ -133,10 +113,7 @@ function ceilingToolHtml() {
   const level = (modelLevels() || []).find((l) => l.id === here)?.name ?? here;
   const tool = C.ceilingTool;
   const types = view.types.map((t) => `<option value="${esc(t.id)}"${t.id === chosen.id ? ' selected' : ''}>${esc(t.name)}</option>`);
-  const modes = [['room', 'Click in a room'], ['sketch', 'Sketch the outline']]
-    .map(([id, name]) => `<option value="${id}"${id === tool.mode ? ' selected' : ''}>${name}</option>`);
   html += '<table class="props" data-ceiling-tool>';
-  html += prow('Place', `<select class="inp" data-chg="stackceilingmode" data-key="ceiling-mode" aria-label="How the ceiling is placed">${modes.join('')}</select>`);
   html += prow('Type', `<select class="inp" data-chg="stackceilingtype" data-key="ceiling-type" aria-label="Ceiling type">${types.join('')}</select>`);
   html += prow('Thickness', esc(chosen.thickness));
   html += prow('Level', esc(level));
@@ -153,16 +130,10 @@ function ceilingToolHtml() {
     html += prow(esc(capital(layer.function)), `${esc(layer.thickness)} · ${esc(materialName(view, layer.material))}`);
   }
   html += '</table>';
-  html += tool.mode === 'sketch' ? sketchHtml() : '<p class="pad small muted" data-ceiling-room>Click inside a loop of walls. The ceiling takes the room’s outline.</p>';
+  if (tool.mode === 'room') html += '<p class="pad small muted" data-ceiling-room>Click inside a loop of walls. The ceiling takes the room’s outline.</p>';
   return html + problem('ceiling-draw');
 }
 
-CHG.stackceilingmode = (select) => {
-  C.ceilingTool.mode = select.value;
-  clearSketch();
-  refreshSide();
-  queueDraw();
-};
 CHG.stackceilingtype = (select) => {
   C.ceilingTool.type = select.value;
   refreshSide();
@@ -179,7 +150,6 @@ CHG.stackceilingtool = (input) => {
   C.ceilingTool[input.dataset.a] = input.value;
   input.blur();
 };
-ACT.stackceilingmake = () => makeCeiling();
 
 /** The arguments every new ceiling shares: its type, its tie and its grid, as chosen in the palette. */
 async function newCeiling() {
@@ -202,7 +172,6 @@ async function newCeiling() {
 
 /** A click in a room: the point is the ceiling's whole outline, found by the server. */
 async function placeInRoom(at) {
-  if (C.ceilingTool.mode !== 'room') return;
   if (!canEdit()) {
     say('Open a model in your team’s WIP to add to it.');
     return;
@@ -214,104 +183,59 @@ async function placeInRoom(at) {
   manage('ceiling.create', args, 'ceiling-draw');
 }
 
-/** Sends the sketch as it is: what the server makes of it, or why it refuses, comes back through the log. */
-async function makeCeiling() {
-  if (!CEIL.loops.length || CEIL.current.length || !canEdit()) return;
+/**
+ * Sketch mode's Finish for the ceiling tool: the lines, as typed text, sent as one `ceiling.create`; `made`
+ * leaves sketch mode once the server has made it. A refusal is the server's words in sketch mode's box.
+ */
+async function finishCeiling(lines, made) {
+  if (!canEdit()) return;
   const args = await newCeiling();
   if (!args) return;
-  const corners = (loop) => loop.map(([x, y]) => ({ at: [`${x} mm`, `${y} mm`] }));
-  const [outer, ...holes] = CEIL.loops;
-  args.boundary = { outer: corners(outer), holes: holes.map(corners) };
-  const sent = { loops: CEIL.loops };
-  Object.assign(CEIL, { loops: [], current: [], at: null, sent });
-  manage('ceiling.create', args, 'ceiling-draw', () => {
-    if (CEIL.sent === sent) CEIL.sent = null;
-    queueDraw();
-  });
-  sketchChanged();
+  args.lines = lines;
+  sendSketch('ceiling.create', args, 'ceiling-draw', made);
 }
+editing({ kind: 'ceiling', label: 'Ceilings', noun: 'Ceiling', cmd: 'ceiling.boundary' });
+sketchModeFor({
+  tool: 'ceiling',
+  noun: 'Ceiling',
+  tab: 'Create Ceiling Boundary',
+  first: 'line',
+  when: () => C.ceilingTool.mode === 'sketch',
+  tools: () => [
+    {
+      label: 'Tools',
+      items: [
+        { label: 'Auto Ceiling', icon: 'room', act: 'stackceilingmode', a: 'room', disabled: SK.lines.length > 0, tip: 'Place the ceiling by a click in a room instead.' },
+      ],
+    },
+  ],
+  finish: finishCeiling,
+});
 
-function ceilingHint() {
-  if (C.ceilingTool.mode === 'room') return '<b>Ceiling:</b> click inside a loop of walls. Choose its type, height and grid in the properties palette. Esc to stop.';
-  if (CEIL.current.length) return '<b>Ceiling:</b> click the next corner, or its first corner or Enter to close the loop. Esc to stop.';
-  if (CEIL.loops.length) return '<b>Ceiling:</b> click to start an opening, or press Enter to make the ceiling. Esc to stop.';
-  return '<b>Ceiling:</b> click the corners of its outline. Choose its type in the properties palette.';
-}
-
-function sketchChanged() {
+/** Automatic Ceiling or Sketch Ceiling (the tool tab's Ceiling panel), or Auto Ceiling from sketch mode while nothing is drawn. */
+ACT.stackceilingmode = (button) => {
+  if (S.tool !== 'ceiling' || C.ceilingTool.mode === button.dataset.a) return;
+  C.ceilingTool.mode = button.dataset.a;
+  renderRibbon();
   $('#hint').innerHTML = hint();
   refreshSide();
   queueDraw();
-}
-
-function clearSketch() {
-  Object.assign(CEIL, { loops: [], current: [], at: null, sent: null });
-}
-
-/** Whether a click at `at` (the model's millimetres) is within reach of `point` on screen. */
-function nearOnScreen(point, at) {
-  const scale = $('#pv-canvas svg')?.getScreenCTM()?.a || 1;
-  return Math.hypot(point[0] - at.x, point[1] - at.y) * scale <= CLOSE_PX;
-}
-
-function closeLoop() {
-  if (!CEIL.current.length) return;
-  CEIL.loops.push(CEIL.current);
-  CEIL.current = [];
-  CEIL.at = null;
-  sketchChanged();
-}
-
-function sketchClick(event) {
-  const at = toModel(event);
-  const point = [snap(at.x), snap(at.y)];
-  CEIL.sent = null;
-  if (CEIL.current.length > 1 && nearOnScreen(CEIL.current[0], at)) {
-    closeLoop();
-    return;
-  }
-  const last = CEIL.current.at(-1);
-  if (!last || last[0] !== point[0] || last[1] !== point[1]) CEIL.current.push(point);
-  sketchChanged();
-}
-
-// In the plan, before the elements' own handlers: the sketch's corners.
-document.addEventListener(
-  'pointerdown',
-  (event) => {
-    if (!sketching() || event.button !== 0 || S.screen !== 'plan' || !event.target.closest?.('#pv-canvas svg')) return;
-    event.stopPropagation();
-    if (!canEdit()) say('Open a model in your team’s WIP to add to it.');
-    else sketchClick(event);
-  },
-  true,
-);
-window.addEventListener('pointermove', (event) => {
-  if (!sketching() || !CEIL.current.length || !$('#pv-canvas svg')) return;
-  const at = toModel(event);
-  CEIL.at = [snap(at.x), snap(at.y)];
-  queueDraw();
-});
-// Escape leaves the tool (the demo's own key) and drops the sketch; Enter closes the loop being
-// drawn, or makes the ceiling when none is open.
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
-    clearSketch();
-    return;
-  }
-  if (!sketching() || event.key !== 'Enter' || event.target.closest?.('input,textarea,button')) return;
-  event.preventDefault();
-  if (CEIL.current.length) closeLoop();
-  else makeCeiling();
-});
-const toolBeforeCeilings = ACT.tool;
-ACT.tool = (button) => {
-  clearSketch();
-  toolBeforeCeilings(button);
 };
 
-/** The ribbon: the ceiling tool after the floor tool, in the Build panel. */
+/** A press in the plan while the ceiling tool is in use (its `press`, register.tools): a click in a room, or sketch mode's. */
+function ceilingPress(event) {
+  if (C.ceilingTool.mode === 'sketch') sketchModePress(event);
+  else if (!C.readOnly && C.model) placeInRoom(toModel(event));
+  else say('Open a model in your team’s WIP to add to it.');
+}
+
+function ceilingHint() {
+  return C.ceilingTool.mode === 'room' ? 'Click in an area bounded by walls to create ceiling' : undefined;
+}
+
+/** The ribbon: the ceiling tool after the floor tool, in the Build panel; Automatic Ceiling again whenever the tool is not in use. */
 function ceilingRibbon(config) {
+  if (S.tool !== 'ceiling') C.ceilingTool.mode = 'room';
   const build = config.tabs?.find((tab) => tab.id === 'arch')?.panels.find((panel) => panel.label === 'Build');
   if (!build || build.items.some((item) => item.a === 'architecture:ceiling')) return;
   let after = build.items.findIndex((item) => item.a === 'architecture:floor');
@@ -319,18 +243,17 @@ function ceilingRibbon(config) {
   build.items.splice(after + 1, 0, DT_('architecture', 'ceiling'));
 }
 
-/** The sketch in the plan: closed loops, the loop being drawn up to the pointer, and an outline the server turned back. */
-function ceilingSketch() {
-  if (!sketching()) return '';
-  let svg = '';
-  if (CEIL.sent && C.problems.has('ceiling-draw')) {
-    svg += `<path class="floor-refused" data-ceiling-refused="${CEIL.sent.loops.length}" d="${CEIL.sent.loops.map(ringPath).join('')}"/>`;
-  }
-  for (const loop of CEIL.loops) svg += `<path class="ln ap floor-sketch" d="${ringPath(loop)}"/>`;
-  const open = CEIL.at && CEIL.current.length ? [...CEIL.current, CEIL.at] : CEIL.current;
-  if (open.length > 1) svg += `<polyline class="ln ap dd floor-sketch" points="${open.map((p) => p.join(',')).join(' ')}"/>`;
-  for (const [x, y] of CEIL.current) svg += `<circle class="apf floor-sketch" cx="${x}" cy="${y}" r="60"/>`;
-  return svg;
+/** The tool's own tab, automatic: its Ceiling panel, Automatic Ceiling or Sketch Ceiling. */
+function ceilingPlaceRibbon(config) {
+  if (S.tool !== 'ceiling' || C.ceilingTool.mode !== 'room') return;
+  const tab = config.contextual?.find((one) => one.id === 'tool');
+  tab?.panels.push({
+    label: 'Ceiling',
+    items: [
+      { label: 'Automatic Ceiling', icon: 'room', act: 'stackceilingmode', a: 'room', pressed: true, tip: 'Click inside a room’s walls: the ceiling takes the room’s outline.' },
+      { label: 'Sketch Ceiling', icon: 'boundary', act: 'stackceilingmode', a: 'sketch', tip: 'Draw the ceiling’s boundary in sketch mode.' },
+    ],
+  });
 }
 
 /** A ceiling's grid as its record holds it, in millimetres, or null. */
@@ -508,12 +431,12 @@ function ceilingPalette(piece) {
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
-register.tools({ id: 'ceiling', discipline: 'architecture', order: 25, place: (at) => placeInRoom(at) });
+register.tools({ id: 'ceiling', discipline: 'architecture', order: 25, press: ceilingPress });
 register.ribbons({ id: 'ceiling', order: 12, ribbon: (config) => ceilingRibbon(config) });
+register.ribbons({ id: 'ceiling-place', order: 1005, ribbon: (config) => ceilingPlaceRibbon(config) });
 register.hints({ id: 'ceiling', order: 35, hint: () => (S.tool === 'ceiling' ? ceilingHint() : undefined) });
 register.palettes({ id: 'ceiling', order: 12, palette: (piece) => ceilingPalette(piece) || undefined });
 register.elements({ id: 'ceiling', order: 22, owns: isCeiling, inPlan: (piece, data, scale) => ceilingInPlan(piece, data, scale) });
 register.drawOrders({ id: 'ceiling', order: 32, drawOrder: (el) => (el.kind === 'ceiling' ? 0.5 : undefined) });
-register.layers({ id: 'ceiling-sketch', order: 52, over: () => ceilingSketch() });
 
 export { isCeiling };

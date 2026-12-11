@@ -88,7 +88,7 @@ await anna.waitForFunction(() => ![...document.querySelectorAll('#pv-canvas [dat
 check(JSON.stringify(await pwLines(anna)) === JSON.stringify(pwLoop(-2200)), 'flipped back, the loop is as it was');
 
 const pwKnown = await ben.evaluate(() => [...window.spare.elements.values()].filter((p) => p.el.kind === 'floor').map((p) => p.el.id));
-await anna.click('#ribbon [data-act="sketchfinish"]');
+await anna.click('#ribbon [data-act="stacksketchfinish"]');
 await anna.waitForFunction(() => S.tool === 'select');
 const pwFloorOf = (known) =>
   [...window.spare.elements.values()].find((p) => p.el.kind === 'floor' && !known.includes(p.el.id) && p.fill?.recipe?.args?.loops)?.el.id;
@@ -118,8 +118,8 @@ check(
   JSON.stringify(await pwLines(anna)) === JSON.stringify([JSON.stringify([[7000, -2150], [10000, -2150]])]),
   'Offset 50 puts the next line picked 50 into the floor from the core face',
 );
-await anna.click('#ribbon [data-act="sketchcancel"]');
-await anna.click('#sketch-box [data-act="sketchdiscard"][data-a="yes"]');
+await anna.click('#ribbon [data-act="stacksketchcancel"]');
+await anna.click('#sketch-box [data-act="stacksketchdiscard"][data-a="yes"]');
 await anna.waitForFunction(() => S.tool === 'select');
 
 // Her undo: the floor, then each wall.

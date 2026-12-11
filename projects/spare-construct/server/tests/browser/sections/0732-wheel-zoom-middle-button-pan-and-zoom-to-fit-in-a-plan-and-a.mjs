@@ -637,7 +637,7 @@ check(nvSameBox(await nvBox(anna), nvFit), 'and ZP still goes back past the turn
 // draws no line (sketch mode hears presses on the document, before the plan does).
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
-await anna.click('#ribbon [data-act="sketchdraw"][data-a="line"]');
+await anna.click('#ribbon [data-act="stacksketchdraw"][data-a="line"]');
 await nvType('zr');
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
 const nvSketchBox = [
@@ -658,7 +658,7 @@ await nvZoomedToRegion(nvSketchRegion);
 check(
   (await nvShowsRegion(nvSketchRegion)) &&
     (await anna.locator('#pv-canvas [data-sketch-line]').count()) === 0 &&
-    (await anna.locator('#ribbon [data-act="sketchfinish"]').count()) === 1 &&
+    (await anna.locator('#ribbon [data-act="stacksketchfinish"]').count()) === 1 &&
     (await anna.evaluate(() => S.tool === 'floor' && window.spare.pending.length === 0)),
   'ZR while the floor tool sketches zooms to the box dragged, draws no line, and leaves the floor tool running',
 );

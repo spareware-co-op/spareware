@@ -1,5 +1,9 @@
 console.log('\n   Ceilings, shape-edited');
-// Covers: app/tools/architecture/ceiling.js app/tools/architecture/ceiling-shape.js app/tools/architecture/slab-shape.js crates/construct-slabs/ crates/construct-api/src/cloud/ceilings.rs crates/construct-api/src/cloud/ceilings/
+// Covers: app/tools/architecture/ceiling.js app/tools/architecture/sketch-mode.js crates/construct-api/src/cloud/sketch_lines.rs app/tools/architecture/ceiling-shape.js app/tools/architecture/slab-shape.js crates/construct-slabs/ crates/construct-api/src/cloud/ceilings.rs crates/construct-api/src/cloud/ceilings/
+// As the other program's 2027 (construct-standard 04, "Ceiling", read on 12 Dec 2026): the ceiling tool
+// starts with Automatic Ceiling chosen ("Click in an area bounded by walls to create ceiling"); Sketch
+// Ceiling opens sketch mode, its tab Create Ceiling Boundary with Line chosen and Auto Ceiling there
+// until a line is drawn; Cancel then asks to discard Ceiling, and No keeps the sketch.
 // Anna sketches a plain ceiling, 3 m by 1.8 m, of the first ceiling type, 2700 mm over its level, picks
 // it, and puts a point 100 mm up in the middle: a dome. Both plans draw the point with its height and the
 // creases the server's triangles make (four falls, so eight lines), and both browsers hold the body as it
@@ -42,13 +46,36 @@ console.log('\n   Ceilings, shape-edited');
   // What stands on Level 1 now, which Ben's page holds only once it shows that plan.
   const csKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
   await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:ceiling"]');
-  await anna.waitForSelector('#pv-side select[data-key="ceiling-mode"]');
-  await anna.locator('#pv-side select[data-key="ceiling-mode"]').selectOption('sketch');
-  await anna.waitForSelector('#pv-side [data-ceiling-sketch="empty"]');
+  await hintIs(anna, 'Click in an area bounded by walls to create ceiling');
+  check(
+    (await anna.locator('#ribbon [data-act="stackceilingmode"][data-a="room"][aria-pressed="true"]').count()) === 1 &&
+      (await anna.locator('#ribbon [data-act="stackceilingmode"][data-a="sketch"][aria-pressed="false"]').count()) === 1,
+    'the ceiling tool starts with Automatic Ceiling chosen and Sketch Ceiling beside it',
+  );
+  await anna.click('#ribbon [data-act="stackceilingmode"][data-a="sketch"]');
+  await anna.locator('#ribbon [role="tab"]', { hasText: 'Create Ceiling Boundary' }).waitFor();
+  await hintIs(anna, 'Click to enter line start point.');
+  check(
+    (await anna.locator('#ribbon [data-act="stacksketchdraw"][data-a="line"][aria-pressed="true"]').count()) === 1 &&
+      (await anna.locator('#ribbon [data-act="stackceilingmode"][data-a="room"]').count()) === 1,
+    'Sketch Ceiling opens sketch mode: Create Ceiling Boundary, Line chosen, Auto Ceiling there while nothing is drawn',
+  );
   const csCorners = [[7000, -2300], [10000, -2300], [10000, -500], [7000, -500]];
-  await floorClicks(anna, [...csCorners, csCorners[0]]);
-  await anna.waitForSelector('#pv-side [data-ceiling-sketch="closed"]');
-  await anna.keyboard.press('Enter');
+  await floorClicks(anna, csCorners.slice(0, 2));
+  await anna.waitForFunction(() => document.querySelectorAll('#pv-canvas [data-sketch-line]').length === 1);
+  check(
+    (await anna.locator('#ribbon [data-act="stackceilingmode"]').count()) === 0 &&
+      (await anna.locator('#ribbon button[aria-disabled="true"]', { hasText: 'Auto Ceiling' }).count()) === 1,
+    'Auto Ceiling is greyed once a line is drawn',
+  );
+  await anna.click('#ribbon [data-act="stacksketchcancel"]');
+  await anna.waitForFunction(() => /Are you sure you want to discard Ceiling\?/.test(document.querySelector('#sketch-box')?.textContent ?? ''));
+  await anna.click('#sketch-box [data-act="stacksketchdiscard"][data-a="no"]');
+  await sketchLoops(anna, []);
+  await floorClicks(anna, [...csCorners.slice(1), csCorners[0]]);
+  await anna.waitForFunction(() => document.querySelectorAll('#pv-canvas [data-sketch-line]').length === 4);
+  pass('Cancel with a line drawn asks to discard Ceiling, and No keeps the sketch to finish');
+  await finishSketch(anna);
   const csOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'ceiling' && !known.includes(p.el.id))?.el.id;
   await ben.waitForFunction(csOf, csKnown);
   const csId = await ben.evaluate(csOf, csKnown);
@@ -92,6 +119,8 @@ console.log('\n   Ceilings, shape-edited');
   const csPoint = (id, point) => `[data-ceiling-top="${id}"] [data-ceiling-top-point="${point}"]`;
 
   await csPick(anna, 7000, -1400);
+  await anna.locator('#ribbon [role="tab"]', { hasText: 'Ceilings' }).waitFor();
+  check((await anna.locator('#ribbon [data-act="stacksketchedit"]').count()) === 1, "a chosen ceiling's tab is Ceilings, with Mode: Edit Boundary");
   check((await anna.locator('#pv-side [data-ceiling-top-now]').textContent()) === 'Plain', "Anna's palette says the ceiling's top is plain");
   await anna.locator('#pv-side input[data-key="ceiling-top-height"]').fill('100 mm');
   await anna.locator('#pv-side input[data-key="ceiling-top-height"]').press('Enter');

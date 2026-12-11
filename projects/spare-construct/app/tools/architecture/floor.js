@@ -14,7 +14,7 @@ import { heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { colourOf, materialName } from './wall.js';
 import { boundingRows } from './room-bounding.js';
-import { refusedByServer, sketchPress as sketchModePress, sketching as sketchModeFor } from './sketch-mode.js';
+import { editing, sendSketch, sketchPress as sketchModePress, sketching as sketchModeFor } from './sketch-mode.js';
 
 // --- The floor tool, and a floor in the plan and the properties palette ---
 // The floor tool is sketch mode (./sketch-mode.js, as the other program's: tab "Modify | Create
@@ -142,7 +142,6 @@ function floorToolHtml() {
     html += prow(esc(capital(layer.function)), `${esc(layer.thickness)} · ${esc(materialName(view, layer.material))}`);
   }
   html += '</table>';
-  if (FLOOR_SENT.check) queueMicrotask(FLOOR_SENT.check); // a refusal of Finish goes to sketch mode's box
   return html + problem('floor-draw');
 }
 
@@ -216,20 +215,9 @@ async function finishFloor(lines, made) {
   const type = chosenFloorType(view);
   if (type) args.type = type.id;
   if (C.floorTool.offset.trim() !== '') args.offset = C.floorTool.offset;
-  FLOOR_SENT.at = (FLOOR_SENT.at ?? 0) + 1;
-  const sent = FLOOR_SENT.at;
-  manage('floor.create', args, 'floor-draw', () => {
-    made();
-    queueDraw();
-  });
-  // The refusal, if one comes, is put where it was asked; sketch mode's box shows it.
-  FLOOR_SENT.check = () => {
-    if (FLOOR_SENT.at !== sent || !C.problems.has('floor-draw')) return;
-    FLOOR_SENT.at = null;
-    refusedByServer(C.problems.get('floor-draw'));
-  };
+  sendSketch('floor.create', args, 'floor-draw', made);
 }
-const FLOOR_SENT = { at: null, check: null };
+editing({ kind: 'floor', label: 'Floors', noun: 'Floor', cmd: 'floor.boundary' });
 sketchModeFor({ tool: 'floor', noun: 'Floor', tab: 'Create Floor Boundary', finish: finishFloor });
 
 /** A press in the plan while the floor or the roof tool is in use (their `press`, register.tools): a corner of the sketch. */

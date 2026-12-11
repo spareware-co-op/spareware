@@ -1,13 +1,17 @@
 // Tool: sketch mode, shared by every sketched element (construct-standard 04-floors-ceilings-roofs, B, C
-// and F, read from the other program's 2027 on 12 Dec 2026); the floor is its first owner.
+// and F, read from the other program's 2027 on 12 Dec 2026); the floor and the ceiling are its owners.
 //
-// An owner registers itself with `sketching({ id, tool, noun, tab, finish })`: while its tool is in
-// use the plan is in sketch mode. The tool's tab is the owner's ("Modify | Create Floor Boundary"):
-// Mode (Cancel Edit Mode, Finish Edit Mode), Draw (Boundary Line, then the drawing gallery: Line,
-// Rectangle, Pick Walls) and the chosen drawing's options. The sketch is loose lines, each with an
+// An owner registers itself with `sketching({ tool, noun, tab, finish, when, first, tools })`: while
+// its tool is in use (and `when()` holds, where it has one: the ceiling's Sketch Ceiling) the plan is
+// in sketch mode. The tool's tab is the owner's ("Modify | Create Floor Boundary"): Mode (Cancel Edit
+// Mode, Finish Edit Mode), Draw (Boundary Line, then the drawing gallery: Line, Rectangle, Pick Walls),
+// the chosen drawing's options, and the owner's own panels after them (`tools()`: the ceiling's Tools,
+// Auto Ceiling). The sketch is loose lines, each with an
 // ID that names the element's side along it, in the model's grid steps; nothing is sent until
 // Finish.
-// - Pick Walls is chosen when the tool starts: a click on a wall gives one line on its interior side
+// - The drawing chosen first is the owner's `first`, Pick Walls where it names none (the floor's; the
+//   ceiling's is Line).
+// - Pick Walls: a click on a wall gives one line on its interior side
 //   (whichever side was clicked; the flip control at its middle puts it on the other), on the core's
 //   face with Extend Into Wall on and the finish face with it off, Offset into the element, away from
 //   the wall; each picked line is trimmed and extended to meet the picked lines of the walls it
@@ -25,22 +29,38 @@
 //   highlighted, with Show (zooms to them), Quit sketching and Continue (back to the sketch as it
 //   was). A refusal from the server is shown the same way.
 // - Cancel Edit Mode with lines drawn asks first ("Sketch Discarded": "Quitting cannot be undone. Are
-//   you sure you want to discard Floor?", Yes / No); Quit sketching asks the same.
+//   you sure you want to discard Floor?", the owner's noun, Yes / No); Quit sketching asks the same.
+// - Esc ends the chain (or the rectangle) being drawn; a second Esc leaves the drawing, and the
+//   sketch's lines can be picked: "Click to select, TAB for alternates, CTRL adds, SHIFT unselects.",
+//   a line under the pointer named "<Sketch> : Model Lines"; a click picks one (Ctrl adds, Shift
+//   takes away), Delete deletes what is picked. Esc never leaves sketch mode.
+// - Edit Boundary: a selected element of a kind registered by `editing({ kind, label, noun, cmd })`
+//   has it in a Mode panel on its tab ("Modify | Floors"), and a double-click on it does the same:
+//   sketch mode on its own lines (its outline's edges, each line its edge's ID), no drawing chosen,
+//   the tab "Modify | Floors > Edit Boundary"; Finish sends `cmd` with the lines; Cancel with nothing
+//   changed leaves with no question, the element still selected, and with a change asks "Sketch
+//   Edits Discarded": "Quitting cannot be undone. Are you sure you want to discard edits to Floor?".
+// - An owner sends its command by `sendSketch`: the server's refusal comes back to the box
+//   (register.failures), the sketch kept.
 // Not built yet (each on the sheet): Slope Arrow and Span Direction in the sketch, the polygons, the
 // circle, arcs, spline and ellipses (the kernel's outline takes straight lines only for now), Pick
 // Lines, Line's Offset and Radius, the error box's More Info and Expand >>, the rest of the model
-// greyed while sketching, and Edit Boundary on a placed element.
+// greyed while sketching, a picked line's ends dragged, and the flip control on a line of Edit
+// Boundary (the outline keeps no wall it was picked from).
 
 import { register } from '../../core/registry.js';
 import { C, say } from '../../core/state.js';
 import { STEPS_PER_MM, loadGeometry } from '../../core/shapes.js';
-import { canEdit, newId } from '../../core/problems.js';
+import { canEdit, manage, newId } from '../../core/problems.js';
 import { hint, queueDraw, snap, toModel } from '../../core/plan.js';
 import { nameInStatus, wordsOf } from '../../core/selection.js';
 import { showBox } from '../../core/nav2d.js';
 import { wallTypes, wallTypesNow } from './wall.js';
 
 const OWNERS = new Map(); // tool ID -> its owner
+const EDITS = new Map(); // element kind -> how its boundary is edited ({ kind, label, noun, cmd })
+const EDIT_TOOL = 'sketch-edit'; // the tool in use while a placed element's boundary is edited
+const MODEL_LINES = '<Sketch> : Model Lines'; // a sketch line under the pointer, as the status bar names it
 const CLOSE_PX = 10; // a click this near the chain's first point on screen closes the loop
 const DRAWINGS = [
   ['line', 'Line', 'detail'],
@@ -53,6 +73,7 @@ const PROMPT = {
   'line-end': 'Enter line end point.',
   rectangle: 'Enter the starting point of the rectangle.',
   'rectangle-end': 'Enter the diagonal point of the rectangle.',
+  select: 'Click to select, TAB for alternates, CTRL adds, SHIFT unselects.',
 };
 
 // The sketch: its owner while sketching, its lines ({ id, from, to } in grid steps; a picked one
@@ -70,19 +91,35 @@ const SK = {
   at: null,
   hover: null,
   box: null, // { words, lines } the error box; { ask: true } the discard question
+  chained: 0, // lines drawn in the chain now being drawn
   sending: false, // Finish has sent the owner's command and its answer has not come
+  sent: null, // { cmd, element } of that command, so its refusal is known
+  chosen: new Set(), // the lines picked while no drawing is chosen
+  edited: false, // a line was drawn, deleted or flipped since sketch mode began
 };
 
-/** An owner of sketch mode: `tool` its tool's ID, `noun` ("Floor"), `tab` its tab's name, `finish(lines, refused)` sends its command. */
+/**
+ * An owner of sketch mode: `tool` its tool's ID, `noun` ("Floor"), `tab` its tab's name, `finish(lines, made)`
+ * sends its command; optionally `when()` (sketch mode only while it holds), `first` (the drawing chosen first)
+ * and `tools()` (its own panels on the tab, after the drawing's options).
+ */
 function sketching(owner) {
   OWNERS.set(owner.tool, owner);
 }
 
-const active = () => (SK.owner && S.tool === SK.owner.tool ? SK.owner : null);
+/** The owner of the tool in use, while its sketch mode applies; null otherwise. */
+function ownerNow() {
+  const owner = OWNERS.get(S.tool);
+  return owner && (!owner.when || owner.when()) ? owner : null;
+}
 
-/** Starts sketch mode for `owner`, empty, Pick Walls chosen. */
+const active = () => (SK.owner && ownerNow() === SK.owner ? SK.owner : null);
+
+/** Starts sketch mode for `owner`: its lines (none for a new element), its first drawing chosen (none when it says null). */
 function begin(owner) {
-  Object.assign(SK, { owner, lines: [], draw: 'pick-walls', from: null, first: null, at: null, hover: null, box: null, sending: false });
+  const lines = (owner.lines ?? []).map((line) => ({ ...line, from: [...line.from], to: [...line.to] }));
+  const draw = owner.first === undefined ? 'pick-walls' : owner.first;
+  Object.assign(SK, { owner, lines, draw, from: null, first: null, at: null, hover: null, box: null, sending: false, sent: null, chosen: new Set(), edited: false });
   closeBox();
 }
 
@@ -90,6 +127,7 @@ function begin(owner) {
 function leave() {
   SK.owner = null;
   SK.lines = [];
+  OWNERS.delete(EDIT_TOOL);
   closeBox();
   nameInStatus(null);
   ACT.seltool?.();
@@ -124,6 +162,7 @@ async function maths() {
 function addLine(from, to) {
   if (same(from, to)) return;
   SK.lines.push({ id: newId('sk'), from, to });
+  SK.edited = true;
 }
 
 function nearOnScreen(point, event) {
@@ -136,9 +175,10 @@ function nearOnScreen(point, event) {
 function linePress(event) {
   const at = SK.first && SK.from && nearOnScreen(SK.first, event) ? SK.first : snapped(event);
   if (!SK.from) {
-    Object.assign(SK, { from: at, first: at });
+    Object.assign(SK, { from: at, first: at, chained: 0 });
   } else {
     addLine(SK.from, at);
+    SK.chained += 1;
     const closed = same(at, SK.first);
     SK.from = SK.chain && !closed ? at : null;
     if (!SK.from) SK.first = null;
@@ -217,6 +257,7 @@ async function pickWallPress(event) {
   if (!ends || !active()) return;
   const line = { id: newId('sk'), from: ends[0], to: ends[1], wall: piece.el.id, exterior: false };
   SK.lines.push(line);
+  SK.edited = true;
   await meetJoined(line);
   changed();
 }
@@ -229,6 +270,7 @@ async function flip(id) {
   const ends = await pickedLine(piece, !line.exterior);
   if (!ends) return;
   Object.assign(line, { from: ends[0], to: ends[1], exterior: !line.exterior });
+  SK.edited = true;
   await meetJoined(line);
   changed();
 }
@@ -248,7 +290,31 @@ function sketchPress(event) {
   }
   if (SK.draw === 'line') linePress(event);
   else if (SK.draw === 'rectangle') rectanglePress(event);
-  else pickWallPress(event);
+  else if (SK.draw === 'pick-walls') pickWallPress(event);
+  else choosePress(event);
+}
+
+/** No drawing chosen: a click on a line picks it (Ctrl adds it, Shift takes it away); a click on nothing lets go. */
+function choosePress(event) {
+  const id = event.target?.closest?.('[data-sketch-hit]')?.dataset.sketchHit;
+  if (!id) {
+    if (!event.ctrlKey && !event.shiftKey) SK.chosen.clear();
+  } else if (event.shiftKey) {
+    SK.chosen.delete(id);
+  } else {
+    if (!event.ctrlKey) SK.chosen.clear();
+    SK.chosen.add(id);
+  }
+  changed();
+}
+
+/** Delete: the picked lines go. */
+function deleteChosen() {
+  if (!SK.chosen.size) return;
+  SK.lines = SK.lines.filter((line) => !SK.chosen.has(line.id));
+  SK.chosen.clear();
+  SK.edited = true;
+  changed();
 }
 
 function changed() {
@@ -275,33 +341,46 @@ async function finish() {
   });
 }
 
-/** The owner's command was turned back: its words in the box, the sketch kept. */
-function refusedByServer(words) {
-  SK.sending = false;
+/** An owner's Finish: `cmd` sent with `args` (its refusal shown under `where` and in the box), `made` once the server has made it. */
+function sendSketch(cmd, args, where, made) {
+  SK.sent = { cmd, element: args.element };
+  manage(cmd, args, where, () => {
+    SK.sent = null;
+    made();
+    queueDraw();
+  });
+}
+
+/** A refusal the core tells of (register.failures): the owner's command was turned back, so its words go in the box, the sketch kept. */
+function refused({ words, edit }) {
+  if (!SK.sent || edit?.cmd !== SK.sent.cmd || edit?.args?.element !== SK.sent.element) return;
+  Object.assign(SK, { sent: null, sending: false });
   if (active()) openBox({ words, lines: [] });
 }
 
 function cancel() {
   if (!active() || SK.box) return;
-  if (SK.lines.length) openBox({ ask: true });
+  const asks = SK.owner.element ? SK.edited : SK.lines.length > 0;
+  if (asks) openBox({ ask: true });
   else leave();
 }
 
 function boxHtml() {
   if (SK.box.ask) {
     const noun = SK.owner?.noun ?? 'Floor';
-    return `<div class="sketch-box" role="alertdialog" aria-label="Sketch Discarded" data-sketch-box="ask">` +
-      `<div class="sketch-box-h">Sketch Discarded</div>` +
-      `<p>Quitting cannot be undone. Are you sure you want to discard ${esc(noun)}?</p>` +
-      `<div class="sketch-box-f"><button class="btn pri sm" data-act="sketchdiscard" data-a="yes">Yes</button>` +
-      `<button class="btn sm" data-act="sketchdiscard" data-a="no">No</button></div></div>`;
+    const [title, what] = SK.owner?.element ? ['Sketch Edits Discarded', `edits to ${noun}`] : ['Sketch Discarded', noun];
+    return `<div class="sketch-box" role="alertdialog" aria-label="${title}" data-sketch-box="ask">` +
+      `<div class="sketch-box-h">${title}</div>` +
+      `<p>Quitting cannot be undone. Are you sure you want to discard ${esc(what)}?</p>` +
+      `<div class="sketch-box-f"><button class="btn pri sm" data-act="stacksketchdiscard" data-a="yes">Yes</button>` +
+      `<button class="btn sm" data-act="stacksketchdiscard" data-a="no">No</button></div></div>`;
   }
   return `<div class="sketch-box" role="alertdialog" aria-label="Error - cannot be ignored" data-sketch-box="error">` +
     `<div class="sketch-box-h">Error - cannot be ignored</div>` +
     `<p class="sketch-box-words" data-sketch-words>${esc(SK.box.words)}</p>` +
-    `<div class="sketch-box-f"><button class="btn sm" data-act="sketchshow"${SK.box.lines.length ? '' : ' disabled'}>Show</button></div>` +
-    `<div class="sketch-box-f"><button class="btn sm" data-act="sketchquit">Quit sketching</button>` +
-    `<button class="btn pri sm" data-act="sketchcontinue">Continue</button></div></div>`;
+    `<div class="sketch-box-f"><button class="btn sm" data-act="stacksketchshow"${SK.box.lines.length ? '' : ' disabled'}>Show</button></div>` +
+    `<div class="sketch-box-f"><button class="btn sm" data-act="stacksketchquit">Quit sketching</button>` +
+    `<button class="btn pri sm" data-act="stacksketchcontinue">Continue</button></div></div>`;
 }
 
 function openBox(box) {
@@ -328,22 +407,22 @@ function closeBox(forget = true) {
   if (forget) SK.box = null;
 }
 
-ACT.sketchfinish = () => finish();
-ACT.sketchcancel = () => cancel();
-ACT.sketchcontinue = () => {
+ACT.stacksketchfinish = () => finish();
+ACT.stacksketchcancel = () => cancel();
+ACT.stacksketchcontinue = () => {
   closeBox();
   queueDraw();
 };
-ACT.sketchquit = () => {
+ACT.stacksketchquit = () => {
   closeBox();
   openBox({ ask: true });
 };
-ACT.sketchdiscard = (button) => {
+ACT.stacksketchdiscard = (button) => {
   closeBox();
   if (button.dataset.a === 'yes') leave();
   else queueDraw();
 };
-ACT.sketchshow = () => {
+ACT.stacksketchshow = () => {
   const shown = SK.lines.filter((line) => SK.box?.lines?.includes(line.id));
   if (!shown.length) return;
   const xs = shown.flatMap((line) => [line.from[0], line.to[0]]).map((v) => v / STEPS_PER_MM);
@@ -351,7 +430,7 @@ ACT.sketchshow = () => {
   const pad = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1000) * 0.25;
   showBox([Math.min(...xs) - pad, Math.min(...ys) - pad], [Math.max(...xs) + pad, Math.max(...ys) + pad]);
 };
-ACT.sketchdraw = (button) => {
+ACT.stacksketchdraw = (button) => {
   if (!active() || SK.box) return;
   Object.assign(SK, { draw: button.dataset.a, from: null, first: null });
   renderRibbon();
@@ -367,21 +446,37 @@ CHG.sketchoffset = (input) => {
   SK.offset = input.value;
 };
 
-// Esc ends the chain or the rectangle being drawn and stays in sketch mode; the box takes Enter
-// (Continue) and Esc (Continue) while it is up.
+// Esc ends the chain or the rectangle being drawn, then leaves the drawing (the lines can be
+// picked), then lets go of what is picked; it never leaves sketch mode. Delete deletes the picked
+// lines and nothing else (not the element whose boundary is edited). The box takes Enter and Esc
+// while it is up.
 window.addEventListener(
   'keydown',
   (event) => {
     if (!active() || event.target.closest?.('input,textarea,select')) return;
-    if (event.key !== 'Escape' && !(event.key === 'Enter' && SK.box)) return;
+    const ours = event.key === 'Escape' || event.key === 'Delete' || (event.key === 'Enter' && SK.box);
+    if (!ours) return;
     event.stopPropagation();
     event.preventDefault();
     if (SK.box) {
-      if (SK.box.ask) ACT.sketchdiscard({ dataset: { a: event.key === 'Enter' ? 'yes' : 'no' } });
-      else ACT.sketchcontinue();
+      if (event.key === 'Delete') return;
+      if (SK.box.ask) ACT.stacksketchdiscard({ dataset: { a: event.key === 'Enter' ? 'yes' : 'no' } });
+      else ACT.stacksketchcontinue();
       return;
     }
-    Object.assign(SK, { from: null, first: null });
+    if (event.key === 'Delete') {
+      deleteChosen();
+      return;
+    }
+    if (SK.from) {
+      Object.assign(SK, { from: null, first: null });
+    } else if (SK.draw) {
+      Object.assign(SK, { draw: null, hover: null });
+      nameInStatus(null);
+      renderRibbon();
+    } else {
+      SK.chosen.clear();
+    }
     changed();
   },
   true,
@@ -400,6 +495,15 @@ window.addEventListener('pointermove', (event) => {
     }
     if (id !== SK.hover) {
       SK.hover = id;
+      queueDraw();
+    }
+    return;
+  }
+  if (!SK.draw) {
+    const over = event.target.closest?.('[data-sketch-hit]')?.dataset.sketchHit ?? null;
+    if (over !== SK.hover) {
+      SK.hover = over;
+      nameInStatus(over ? MODEL_LINES : null);
       queueDraw();
     }
     return;
@@ -437,11 +541,15 @@ function sketchSvg(scale) {
   const fault = new Set(SK.box?.lines ?? []);
   let svg = '';
   // The wall under the pointer, lit: a copy of its outline as the plan draws it.
-  const body = SK.hover && $(`#pv-canvas g.element[data-id="${CSS.escape(SK.hover)}"] .body`);
+  const body = SK.draw === 'pick-walls' && SK.hover && $(`#pv-canvas g.element[data-id="${CSS.escape(SK.hover)}"] .body`);
   if (body) svg += body.outerHTML.replace(/\s(class|style)="[^"]*"/g, '').replace(/^<(\w+)/, `<$1 class="sketch-hover" data-sketch-hover="${esc(SK.hover)}"`);
   for (const line of SK.lines) {
-    const cls = fault.has(line.id) ? 'sketch-line sketch-fault' : 'sketch-line';
+    let cls = fault.has(line.id) ? 'sketch-line sketch-fault' : 'sketch-line';
+    if (SK.chosen.has(line.id)) cls += ' sketch-chosen';
+    else if (!SK.draw && SK.hover === line.id) cls += ' sketch-lit';
     svg += `<path class="${cls}" data-sketch-line="${esc(line.id)}" d="${path(line)}"/>`;
+    // No drawing chosen, a line is picked by a wider band along it.
+    if (!SK.draw) svg += `<path class="sketch-hit" data-sketch-hit="${esc(line.id)}" d="${path(line)}"/>`;
     if (line.wall && !SK.box) svg += flipper(line, scale);
   }
   if (SK.from && SK.at && !same(SK.from, SK.at)) {
@@ -457,18 +565,19 @@ function sketchSvg(scale) {
 
 function sketchHint() {
   if (!active()) return undefined;
+  if (!SK.draw) return PROMPT.select;
   if (SK.draw === 'pick-walls') return PROMPT['pick-walls'];
   if (SK.draw === 'rectangle') return SK.from ? PROMPT['rectangle-end'] : PROMPT.rectangle;
   if (!SK.from) return PROMPT.line;
-  const chained = SK.lines.length >= 2 && SK.first && !same(SK.from, SK.first);
+  const chained = SK.chained >= 2 && SK.first && !same(SK.from, SK.first);
   return chained ? `${PROMPT['line-end']} (SZ) to close loop.` : PROMPT['line-end'];
 }
 
 /** The owner's tab in place of the tool's own: Mode, Draw and the chosen drawing's options. */
 function sketchRibbon(config) {
-  const owner = OWNERS.get(S.tool);
+  const owner = ownerNow();
   if (!owner || S.screen !== 'plan') {
-    if (SK.owner && S.tool !== SK.owner.tool) {
+    if (SK.owner && SK.owner !== owner) {
       SK.owner = null;
       SK.lines = [];
       closeBox();
@@ -476,7 +585,7 @@ function sketchRibbon(config) {
     return;
   }
   if (SK.owner !== owner) begin(owner);
-  config.contextual = (config.contextual ?? []).filter((one) => one.id !== 'tool');
+  config.contextual = (config.contextual ?? []).filter((one) => one.id !== 'tool' && one.id !== 'sel');
   const options = [];
   if (SK.draw === 'pick-walls') {
     options.push(
@@ -495,25 +604,84 @@ function sketchRibbon(config) {
       {
         label: 'Mode',
         items: [
-          { label: 'Cancel Edit Mode', icon: 'x', act: 'sketchcancel', tip: 'Leave sketch mode with nothing made.' },
-          { label: 'Finish Edit Mode', icon: 'check', act: 'sketchfinish', tip: `Make the ${owner.noun.toLowerCase()} from the sketch.` },
+          { label: 'Cancel Edit Mode', icon: 'x', act: 'stacksketchcancel', tip: 'Leave sketch mode with nothing made.' },
+          { label: 'Finish Edit Mode', icon: 'check', act: 'stacksketchfinish', tip: `Make the ${owner.noun.toLowerCase()} from the sketch.` },
         ],
       },
       {
         label: 'Draw',
         items: [
-          { label: 'Boundary Line', icon: 'boundary', act: 'sketchdraw', a: SK.draw, pressed: true, tip: 'The lines drawn are the boundary.' },
-          ...DRAWINGS.map(([id, label, icon]) => ({ label, icon, act: 'sketchdraw', a: id, pressed: SK.draw === id })),
+          { label: 'Boundary Line', icon: 'boundary', act: 'stacksketchdraw', a: SK.draw, pressed: true, tip: 'The lines drawn are the boundary.' },
+          ...DRAWINGS.map(([id, label, icon]) => ({ label, icon, act: 'stacksketchdraw', a: id, pressed: SK.draw === id })),
         ],
       },
       ...(options.length ? [{ label: SK.draw === 'pick-walls' ? 'Set Offset' : 'Options', items: options }] : []),
+      ...(owner.tools?.() ?? []),
     ],
   });
 }
 
+// --- Edit Boundary ---
+
+/** A kind of element whose boundary is edited in sketch mode: `kind` (el.kind), `label` its tab's ("Floors"), `noun` ("Floor"), `cmd` its boundary command. */
+function editing(how) {
+  EDITS.set(how.kind, how);
+}
+
+/** The lines of the placed element `piece`'s outline: each edge of each loop, named by its edge's ID, in grid steps. */
+function outlineLines(piece) {
+  const loops = piece.fill?.recipe?.args?.loops ?? [];
+  return loops.flatMap((ring) =>
+    ring.map((corner, at) => ({ id: corner.id ?? newId('sk'), from: [...corner.at], to: [...ring[(at + 1) % ring.length].at] })),
+  );
+}
+
+/** Edit Boundary on the element `id`: sketch mode on its own lines, no drawing chosen. */
+function editBoundary(id) {
+  const piece = C.elements.get(id);
+  const how = EDITS.get(piece?.el.kind);
+  if (!how || !piece.fill?.recipe?.args?.loops) return;
+  if (!canEdit()) {
+    say('Open a model in your team’s WIP to change it.');
+    return;
+  }
+  OWNERS.set(EDIT_TOOL, {
+    tool: EDIT_TOOL,
+    noun: how.noun,
+    tab: `${how.label} > Edit Boundary`,
+    first: null,
+    element: id,
+    lines: outlineLines(piece),
+    finish: (lines, made) => sendSketch(how.cmd, { element: id, lines }, `${how.kind}:${id}`, made),
+  });
+  S.tool = EDIT_TOOL;
+  S.pend = null;
+  refresh();
+}
+ACT.stacksketchedit = () => editBoundary(S.sel);
+
+/** A selected element whose boundary is edited here: its tab named for its kind ("Modify | Floors"), with Mode: Edit Boundary. */
+function editRibbon(config) {
+  const how = EDITS.get(C.elements.get(S.sel)?.el.kind);
+  const tab = how && S.tool === 'select' && config.contextual?.find((one) => one.id === 'sel' && one.key === `sel:${S.sel}`);
+  if (!tab) return;
+  tab.label = how.label;
+  tab.panels.push({ label: 'Mode', items: [{ label: 'Edit Boundary', icon: 'boundary', act: 'stacksketchedit', tip: `Edit the ${how.noun.toLowerCase()}’s boundary in sketch mode.` }] });
+}
+
+// A double-click on such an element in a plan is Edit Boundary, as the other program's default.
+document.addEventListener('dblclick', (event) => {
+  if (S.screen !== 'plan' || S.tool !== 'select' || !event.target.closest?.('#pv-canvas svg')) return;
+  const id = event.target.closest('g.element[data-id]')?.dataset.id;
+  if (id && EDITS.has(C.elements.get(id)?.el.kind)) editBoundary(id);
+});
+
 register.ribbons({ id: 'sketch-mode', order: 1010, ribbon: (config) => sketchRibbon(config) });
+register.ribbons({ id: 'sketch-edit', order: 1008, ribbon: (config) => editRibbon(config) });
 register.hints({ id: 'sketch-mode', order: 5, hint: () => sketchHint() });
 register.layers({ id: 'sketch-mode', order: 55, over: (scale) => sketchSvg(scale) });
-register.models({ id: 'sketch-mode', order: 30, forget: () => Object.assign(SK, { owner: null, lines: [], box: null }) });
+register.models({ id: 'sketch-mode', order: 30, forget: () => Object.assign(SK, { owner: null, lines: [], box: null, sent: null }) });
+register.failures({ id: 'sketch-mode', order: 10, failure: (failure) => refused(failure) });
+register.tools({ id: EDIT_TOOL, discipline: 'sketch', order: 999, press: (event) => sketchPress(event) });
 
-export { SK, refusedByServer, sketchPress, sketching, typed };
+export { SK, editing, sendSketch, sketchPress, sketching, typed };

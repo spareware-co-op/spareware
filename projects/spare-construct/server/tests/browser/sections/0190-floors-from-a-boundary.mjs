@@ -50,20 +50,20 @@ const floorClicks = async (page, corners) => {
 const hintIs = (page, words) => page.waitForFunction((w) => document.querySelector('#hint')?.textContent === w, words);
 const sketchLineCount = (page) => page.locator('#pv-canvas [data-sketch-line]').count();
 const sketchLoops = async (page, loops) => {
-  await page.click('#ribbon [data-act="sketchdraw"][data-a="line"]');
+  await page.click('#ribbon [data-act="stacksketchdraw"][data-a="line"]');
   await hintIs(page, 'Click to enter line start point.');
   for (const loop of loops) await floorClicks(page, [...loop, loop[0]]);
 };
 const finishSketch = async (page) => {
-  await page.click('#ribbon [data-act="sketchfinish"]');
+  await page.click('#ribbon [data-act="stacksketchfinish"]');
   await page.waitForFunction(() => S.tool === 'select');
 };
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Create Floor Boundary' }).waitFor();
 await hintIs(anna, 'Pick walls to create lines.');
 check(
-  (await anna.locator('#ribbon [data-act="sketchdraw"][data-a="pick-walls"][aria-pressed="true"]').count()) === 1 &&
-    (await anna.locator('#ribbon [data-act="sketchfinish"]').count()) === 1 &&
-    (await anna.locator('#ribbon [data-act="sketchcancel"]').count()) === 1,
+  (await anna.locator('#ribbon [data-act="stacksketchdraw"][data-a="pick-walls"][aria-pressed="true"]').count()) === 1 &&
+    (await anna.locator('#ribbon [data-act="stacksketchfinish"]').count()) === 1 &&
+    (await anna.locator('#ribbon [data-act="stacksketchcancel"]').count()) === 1,
   'the floor tool opens sketch mode: its tab Create Floor Boundary, Pick Walls chosen, Finish and Cancel Edit Mode',
 );
 const floorEdge = [[7000, -2300], [10000, -2300], [10000, -1300], [8500, -1300], [8500, -500], [7000, -500]];
@@ -94,7 +94,7 @@ await shot(ben, 'ben-floor');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 await sketchLoops(anna, [[[11000, -2300], [12500, -800], [12500, -2300], [11000, -800]]]);
-await anna.click('#ribbon [data-act="sketchfinish"]');
+await anna.click('#ribbon [data-act="stacksketchfinish"]');
 await anna.waitForSelector('#sketch-box [data-sketch-box="error"]');
 check(
   (await anna.locator('#sketch-box [data-sketch-words]').textContent()) ===
@@ -105,20 +105,20 @@ check(
   "lines that cross stop Finish in the other program's box and words, the two that cross highlighted, nothing sent",
 );
 await shot(anna, 'anna-floor-refused');
-await anna.click('#sketch-box [data-act="sketchcontinue"]');
+await anna.click('#sketch-box [data-act="stacksketchcontinue"]');
 await anna.waitForSelector('#sketch-box', { state: 'detached' });
 check((await sketchLineCount(anna)) === 4 && (await anna.locator('#pv-canvas .sketch-fault').count()) === 0, 'Continue goes back to the sketch as it was');
-await anna.click('#ribbon [data-act="sketchcancel"]');
+await anna.click('#ribbon [data-act="stacksketchcancel"]');
 await anna.waitForSelector('#sketch-box [data-sketch-box="ask"]');
 check(
   /Quitting cannot be undone\. Are you sure you want to discard Floor\?/.test(await anna.locator('#sketch-box').textContent()),
   'Cancel Edit Mode with lines drawn asks first, in the other program\'s words',
 );
-await anna.click('#sketch-box [data-act="sketchdiscard"][data-a="no"]');
+await anna.click('#sketch-box [data-act="stacksketchdiscard"][data-a="no"]');
 await anna.waitForSelector('#sketch-box', { state: 'detached' });
 check((await anna.evaluate(() => S.tool)) === 'floor' && (await sketchLineCount(anna)) === 4, 'No keeps the sketch');
-await anna.click('#ribbon [data-act="sketchcancel"]');
-await anna.click('#sketch-box [data-act="sketchdiscard"][data-a="yes"]');
+await anna.click('#ribbon [data-act="stacksketchcancel"]');
+await anna.click('#sketch-box [data-act="stacksketchdiscard"][data-a="yes"]');
 await anna.waitForFunction(() => S.tool === 'select' && !document.querySelector('#pv-canvas [data-sketch-line]'));
 pass('Yes leaves sketch mode with nothing made');
 
