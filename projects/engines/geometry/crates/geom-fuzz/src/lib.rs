@@ -187,7 +187,7 @@
 //!   head by head and writes it again, the versions `geom-op`'s tests pin.
 //! - `engine-geometry` (Apache-2.0, ours), the facade whose operation schemas the [`contract`]
 //!   target holds to the contract, with `geom-gen` writing their tool descriptions, and
-//!   `serde_json` 1.0.154 (MIT OR Apache-2.0), the version `geom-gen` pins, which reads them back.
+//!   `serde_json` 1.0.157 (MIT OR Apache-2.0), the version `geom-gen` pins, which reads them back.
 //!
 //! Licences of every outside package this crate brings into a build, through `bolero`,
 //! `num-bigint` and `serde_json`, on every target (`cargo tree --target all`), each record checked by
