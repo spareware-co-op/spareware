@@ -155,6 +155,8 @@ impl Tool for FloorTool {
         construct_schedules::FLOOR_VOLUME,
         construct_schedules::FLOOR_MASS,
     ];
+    // Floors whose solids share some volume (piece A249, `floor_overlap`).
+    const RULES: &'static [construct_warnings::Rule] = &[construct_warnings::FLOOR_OVERLAP];
 
     async fn apply<T: Txn>(
         txn: &mut T,

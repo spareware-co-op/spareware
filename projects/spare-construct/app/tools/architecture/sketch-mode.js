@@ -604,12 +604,16 @@ function flipper(line, scale) {
   const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
   const [ux, uy] = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
   const [nx, ny] = [-uy, ux];
-  const s = 6 / (scale || 1);
+  // Sized as the plan's other marks: 100 at 1:100 (scale 1), larger as the view's scale is.
+  const s = 100 * (scale || 1);
   const tip = (dir) => {
     const [tx, ty] = [mx + nx * dir * 3 * s, my + ny * dir * 3 * s];
     return `M${tx},${ty}L${tx - nx * dir * s + ux * s},${ty - ny * dir * s + uy * s}L${tx - nx * dir * s - ux * s},${ty - ny * dir * s - uy * s}Z`;
   };
-  return `<path class="sketch-flip" data-sketch-flip="${esc(line.id)}" d="${tip(1)}${tip(-1)}"/>`;
+  // A double arrow, as the other program's: the two heads joined by a shaft across the line.
+  const corner = (along, out) => `${mx + nx * out + ux * along},${my + ny * out + uy * along}`;
+  const shaft = `M${corner(s / 4, 2 * s)}L${corner(-s / 4, 2 * s)}L${corner(-s / 4, -2 * s)}L${corner(s / 4, -2 * s)}Z`;
+  return `<path class="sketch-flip" data-sketch-flip="${esc(line.id)}" d="${tip(1)}${tip(-1)}${shaft}"/>`;
 }
 
 function sketchSvg(scale) {

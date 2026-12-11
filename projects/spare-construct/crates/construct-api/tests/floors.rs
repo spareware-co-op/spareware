@@ -1526,3 +1526,167 @@ async fn a_sketchs_slope_arrow_slopes_the_floor_it_makes_or_edits() {
     );
     assert_eq!(stack.rows("piece").await, before);
 }
+
+/// Floors whose solids share some volume are each pair a `floor.overlap` warning, in the other
+/// program's words, whatever their levels (piece A249; construct-standard 04, K, its cases read
+/// 12 Dec 2026): overlapping in plan at one height, 1 mm of shared thickness, and on another
+/// level at the same height are; heights apart, a top touching an underside, and sharing only an
+/// edge are not; a floor sloped down into the one below becomes one, and so does one whose middle
+/// is lowered into it by shape editing; a floor whose type has a variable screed keeps its
+/// underside flat where its top is raised, so it is one while that underside is in the other.
+#[tokio::test]
+async fn floors_whose_solids_share_volume_are_a_warning() {
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let rect = |x0: i64, y0: i64, x1: i64, y1: i64| json!({ "outer": [at("r0", x0, y0), at("r1", x1, y0), at("r2", x1, y1), at("r3", x0, y1)] });
+    let floor = |id: &str, level: &str, offset: &str, boundary: Value| json!({ "element": id, "type": CONCRETE, "level": level, "offset": offset, "boundary": boundary });
+    // Concrete 200: a floor at offset 0 runs from 0 down to -200 below its level.
+    let pairs = [
+        ("F-a", "L-1", "0", 0, true),
+        ("F-b", "L-1", "3000 mm", 20_000, false),
+        ("F-c", "L-1", "-200 mm", 40_000, false),
+        ("F-d", "L-1", "-199 mm", 60_000, true),
+        ("F-e", "L-g", "3 m", 80_000, true),
+    ];
+    for (id, level, offset, x, _) in pairs {
+        let first = floor(&format!("{id}1"), "L-1", "0", rect(x, 0, x + 4000, 3000));
+        stack.edit("floor.create", first).await.unwrap();
+        let second = floor(
+            &format!("{id}2"),
+            level,
+            offset,
+            rect(x + 2000, 1000, x + 6000, 4000),
+        );
+        stack.edit("floor.create", second).await.unwrap();
+    }
+    // Side by side, sharing the edge at x 104000.
+    stack
+        .edit(
+            "floor.create",
+            floor("F-f1", "L-1", "0", rect(100_000, 0, 104_000, 3000)),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "floor.create",
+            floor("F-f2", "L-1", "0", rect(104_000, 0, 106_000, 3000)),
+        )
+        .await
+        .unwrap();
+    // Over one another 1 m apart, then the upper sloped down 1 m along x.
+    stack
+        .edit(
+            "floor.create",
+            floor("F-g1", "L-1", "0", rect(120_000, 0, 124_000, 3000)),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "floor.create",
+            floor("F-g2", "L-1", "1000 mm", rect(120_000, 0, 124_000, 3000)),
+        )
+        .await
+        .unwrap();
+
+    let warnings = |stack: &Stack| {
+        let store = stack.store.clone();
+        async move {
+            let mut snapshot = store.snapshot().await.unwrap();
+            construct_api::cloud::warnings::read_warnings(&mut snapshot, &i("p"), &i(DOCUMENT))
+                .await
+                .unwrap()
+                .warnings
+                .into_iter()
+                .filter(|w| w.kind == "floor.overlap")
+                .map(|w| (w.identity, w.severity, w.words))
+                .collect::<Vec<_>>()
+        }
+    };
+    let expected = |ids: &[&str]| {
+        ids.iter()
+            .map(|id| {
+                (
+                    format!("floor.overlap|{id}1|{id}2"),
+                    "warning",
+                    "Highlighted floors overlap.".to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let warned: Vec<&str> = pairs.iter().filter(|p| p.4).map(|p| p.0).collect();
+    assert_eq!(warnings(&stack).await, expected(&warned));
+
+    let slope = json!({ "element": "F-g2", "slope": { "tail": ["120000", "0"], "head": ["124000", "0"],
+                                                       "at_tail": "0", "at_head": "-1000 mm" } });
+    stack.edit("floor.slope", slope).await.unwrap();
+    let mut now = warned.clone();
+    now.push("F-g");
+    assert_eq!(warnings(&stack).await, expected(&now));
+
+    // Shape-edited, every layer following the top: the upper's middle lowered 1 m into the lower.
+    stack
+        .edit(
+            "floor.create",
+            floor("F-h1", "L-1", "0", rect(140_000, 0, 144_000, 3000)),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "floor.create",
+            floor("F-h2", "L-1", "1000 mm", rect(140_000, 0, 144_000, 3000)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(warnings(&stack).await, expected(&now));
+    let lowered =
+        json!({ "element": "F-h2", "point": "m", "at": ["142000", "1500"], "height": "-1000 mm" });
+    stack.edit("floor.shape.point", lowered).await.unwrap();
+    now.push("F-h");
+    assert_eq!(warnings(&stack).await, expected(&now));
+
+    // Its screed variable, a floor 350 above raised 300 in its middle: its underside stays 150 +
+    // 50 below its tied height, 3150, under the lower one's top at 3300 (offset 300).
+    let screed = "floor-concrete-150-screed-50";
+    let floors = default_floors().unwrap();
+    let ty = floors.iter().find(|floor| floor.id == screed).unwrap();
+    let layers: Vec<Value> = ty
+        .layers
+        .layers()
+        .iter()
+        .enumerate()
+        .map(|(at, layer)| {
+            let mut sent = json!({ "function": layer.function, "thickness": layer.thickness.to_string(),
+                                   "material": layer.material.as_str() });
+            if at == 0 {
+                sent["variable"] = json!(true);
+            }
+            sent
+        })
+        .collect();
+    stack
+        .edit(
+            "floor.type.layers",
+            json!({ "type": screed, "layers": layers }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "floor.create",
+            floor("F-i1", "L-1", "300 mm", rect(160_000, 0, 164_000, 3000)),
+        )
+        .await
+        .unwrap();
+    let upper = json!({ "element": "F-i2", "type": screed, "level": "L-1", "offset": "350 mm",
+                        "boundary": rect(160_000, 0, 164_000, 3000) });
+    stack.edit("floor.create", upper).await.unwrap();
+    let raised =
+        json!({ "element": "F-i2", "point": "m", "at": ["162000", "1500"], "height": "300 mm" });
+    stack.edit("floor.shape.point", raised).await.unwrap();
+    now.push("F-i");
+    assert_eq!(warnings(&stack).await, expected(&now));
+}

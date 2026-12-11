@@ -80,6 +80,7 @@ pub mod dimensions;
 pub mod directory;
 pub mod elements;
 pub mod families;
+pub mod floor_overlap;
 pub mod floors;
 pub mod grids;
 pub mod hosting;

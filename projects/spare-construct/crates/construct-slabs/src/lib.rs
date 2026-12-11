@@ -68,6 +68,7 @@ pub mod floor_type;
 pub mod layers;
 pub mod lines;
 pub mod measure;
+pub mod overlap;
 pub mod shape;
 pub mod square;
 pub mod stored;
@@ -107,6 +108,7 @@ pub use measure::{
     ShapeQuantities, THICKNESS, TOP_AREA, VOLUME, area, layer_read_only, perimeter, quantities,
     read_only, shape_layer_quantities, shape_quantities, shape_read_only,
 };
+pub use overlap::areas_overlap;
 pub use shape::{EdgePiece, EdgeProfile, Rise, Shape, SlabEdge, SlopeArrow, TopArea};
 pub use square::Depths;
 pub use stored::{FORMAT_VERSION, OWNER, VARIABLE_VERSION};
