@@ -287,7 +287,7 @@ impl Unique {
 }
 
 /// `copy` hosted on `host` instead of on `was`: its face reference names the host's copy.
-fn hosted_on(copy: &mut Element, was: &Id, host: &Id) {
+pub(crate) fn hosted_on(copy: &mut Element, was: &Id, host: &Id) {
     for reference in &mut copy.references {
         if reference.kind == hosting::FACE_KIND
             && reference.doc.is_none()
