@@ -119,11 +119,7 @@ fn a_start_dragged_keeps_what_the_wall_hosts_where_it_was() {
 #[test]
 fn ends_are_points_of_the_model_whatever_a_walls_frame() {
     let mut placed = wall("W-1", [0, 0], [4000, 0]);
-    placed.placement = Placement {
-        x: 1000,
-        y: 500,
-        z: 0,
-    };
+    placed.placement = Placement::from_mm(1000, 500, 0);
     let model = document(vec![placed, wall("W-2", [5000, 500], [5000, 3000])]);
     let plan = moved_ends(&model, &i("W-1"), [None, Some(at(6000, 500))]).unwrap();
     assert_eq!(point_of(written(&plan, "W-1"), "start"), at(0, 0));

@@ -401,11 +401,7 @@ fn the_joining_is_split_with_the_wall() {
 #[test]
 fn a_cut_is_a_point_of_the_model_whatever_a_walls_frame() {
     let mut placed = wall("W-1", [0, 0], [4000, 0]);
-    placed.placement = Placement {
-        x: 1000,
-        y: 500,
-        z: 0,
-    };
+    placed.placement = Placement::from_mm(1000, 500, 0);
     let model = document(vec![placed]);
     let plan = split(&model, &i("W-1"), &Cut::At(at(3000, 500)), &i("W-9")).unwrap();
     assert_eq!(ends(&plan, "W-1"), [at(0, 0), at(2000, 0)]);
