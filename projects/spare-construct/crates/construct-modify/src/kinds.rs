@@ -223,7 +223,7 @@ pub(crate) fn what(record: &Element) -> Result<What, ModifyError> {
 }
 
 /// The record's frame: its placement, in grid steps.
-fn origin(record: &Element) -> Result<Steps, ModifyError> {
+pub(crate) fn origin(record: &Element) -> Result<Steps, ModifyError> {
     let steps = |mm: i64| {
         Length::checked_from_mm(mm)
             .map(Length::steps)
@@ -297,7 +297,7 @@ pub fn moved(record: &Element, motion: &Motion, sense: &dyn Sense) -> Result<Ele
 }
 
 /// A point as a layered wall's recipe holds it: `[x, y]`, two stored lengths.
-fn stored_point(value: Option<&Json>) -> Option<Steps> {
+pub(crate) fn stored_point(value: Option<&Json>) -> Option<Steps> {
     let [x, y] = value?.as_array()?.as_slice() else {
         return None;
     };
@@ -309,7 +309,7 @@ fn stored_point(value: Option<&Json>) -> Option<Steps> {
 }
 
 /// A point written as a layered wall's recipe holds it.
-fn write_point([x, y]: Steps) -> Json {
+pub(crate) fn write_point([x, y]: Steps) -> Json {
     Json::from(vec![
         Value::Length(Length::from_steps(x)).stored(),
         Value::Length(Length::from_steps(y)).stored(),
