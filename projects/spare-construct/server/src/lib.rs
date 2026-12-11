@@ -12,6 +12,7 @@ pub mod http;
 mod ifc_export;
 pub mod local_accounts;
 pub mod plan;
+pub mod profiles;
 pub mod recent;
 pub mod replay;
 pub mod report;

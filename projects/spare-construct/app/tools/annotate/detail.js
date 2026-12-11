@@ -73,9 +73,12 @@ function itemOf(id) {
 
 // The modify tools (tools/modify) work on a view's detail items too: they ask which ids are items,
 // and for a name and kind to show. A listed item has the shape of an element's `el` for that.
+// A straight detail line gives its two stored points too, for Align and Offset (tools/modify/lines.js).
 C.detailOf = (id) => {
   const found = itemOf(id);
-  return found ? { id, name: `${found.kind.label} ${id}`, kind: `detail ${found.kind.type}` } : undefined;
+  if (!found) return undefined;
+  const straight = found.kind.type === 'line' && found.item.kind !== 'arc' && found.item.points?.length === 2;
+  return { id, name: `${found.kind.label} ${id}`, kind: `detail ${found.kind.type}`, ...(straight ? { points: found.item.points } : {}) };
 };
 
 /**

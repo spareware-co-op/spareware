@@ -50,6 +50,19 @@ const KINDS = {
     req: { id: 's', owns: 'f' },
     opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's', everyPlan: 's', near: 'f' },
   },
+  // A kind of element's boundary handles (plan job 25.5, tools/modify/boundary-grips.js): the first
+  // answer of `outline(el)` for the selected element, `{ loops }` (its loops as they stand, the outer
+  // first, each a list of corners `{ id, at: [x, y] }` in the model's grid steps, `id` the edge from
+  // that corner where the kind names its edges) or `{ why }` when it has none; `send(el, loops)` the
+  // command and its arguments, `[cmd, args]`, that give it `loops`.
+  grips: { req: { id: 's', outline: 'f', send: 'f' }, opt: { order: 'n' } },
+  // A tool's own picks in the plan on a selected element (a floor's slope arrow or edges, a slab's
+  // shape points): `busy(el)` is true while the tool waits for a click on `el`, and the selection's
+  // handles stand aside so the click reaches the tool (tools/modify/boundary-grips.js).
+  picking: { req: { id: 's', busy: 'f' }, opt: { order: 'n' } },
+  // Rows of a selected element's handles (what they do, the server's refusal of a drag):
+  // `rows(piece)`, every answer, under whichever palette shows the element, its kind's own included.
+  handleRows: { req: { id: 's', rows: 'f' }, opt: { order: 'n' } },
   // A kind of mark the plan draws that can be chosen with others (core/selection.js): the selector
   // of one mark (`pick`, such as `g.datum.own`), the data attribute holding its ID (`key`, such as
   // `datum` for `data-datum`), its kind in words when the mark does not say (`kind`), and the records
@@ -85,6 +98,17 @@ const KINDS = {
   // for every frame drawn, after the feeders have fed the store and the camera's near and far planes are
   // set, with `frame.camera` and `frame.store` (core/view3d/store.js).
   steps3d: { req: { id: 's', step: 'f' }, opt: { order: 'n' } },
+  // A 2D view (core/nav2d.js): the wheel zooms it about the point under the cursor, a middle-button
+  // drag pans it (with Ctrl, zooms it), a double middle click zooms it to fit, a pinch zooms it, the
+  // zoom shortcuts work in it, and each view tab keeps its own zoom and place and its own way back.
+  // `shows()` true while it is the view on screen; `host()` the element that holds its drawing and is
+  // never replaced (the wheel and the mouse buttons are heard there); `svg()` its drawing now; `fit()`
+  // the box [x, y, w, h] zoom to fit shows; `box()` the viewBox it draws from S.zoom and S.zc over that box.
+  views2d: { req: { id: 's', shows: 'f', host: 'f', svg: 'f', fit: 'f', box: 'f' }, opt: { order: 'n' } },
+  // A command with a keyboard shortcut (core/shortcuts.js): `label` its name, `keys` its letters (one to
+  // three each, typed with no Enter; a command may have several), `run()` what it does, and `when()`
+  // true while it can run (none: always). The first entry with the letters typed runs.
+  shortcuts: { req: { id: 's', label: 's', keys: 'a', run: 'f' }, opt: { order: 'n', when: 'f' } },
   // A dialog of the Manage tab, by the name it is opened with.
   // `title` is the dialog's heading and `load(base, get)` (awaited) reads its data from the model's URL `base`
   // with `get` (the page's api call) into `m.data`: a tool that has both needs nothing in core/dialogs.js.

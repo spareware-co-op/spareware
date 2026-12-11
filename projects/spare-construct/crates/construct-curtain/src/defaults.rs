@@ -73,18 +73,18 @@ fn glazing(thickness: i32) -> Result<Panel, CurtainError> {
 /// # Errors
 /// None for this fixed data; the type is a `Result` because each value is checked.
 pub fn default_curtains() -> Result<Vec<DefaultCurtain>, CurtainError> {
-    let every = Mullions {
-        interior_vertical: Some(mullion(50, 150)?),
-        interior_horizontal: Some(mullion(50, 150)?),
-        border_vertical: Some(mullion(50, 150)?),
-        border_horizontal: Some(mullion(50, 150)?),
-    };
-    let storefront = Mullions {
-        interior_vertical: Some(mullion(50, 100)?),
-        interior_horizontal: None,
-        border_vertical: Some(mullion(50, 100)?),
-        border_horizontal: Some(mullion(50, 100)?),
-    };
+    let every = Mullions::paired(
+        Some(mullion(50, 150)?),
+        Some(mullion(50, 150)?),
+        Some(mullion(50, 150)?),
+        Some(mullion(50, 150)?),
+    );
+    let storefront = Mullions::paired(
+        Some(mullion(50, 100)?),
+        None,
+        Some(mullion(50, 100)?),
+        Some(mullion(50, 100)?),
+    );
     Ok(vec![
         DefaultCurtain {
             id: id("curtain-1500x1000")?,
@@ -137,12 +137,12 @@ pub fn default_curtains() -> Result<Vec<DefaultCurtain>, CurtainError> {
 /// None for this fixed data; the type is a `Result` because each value is checked.
 pub fn default_glazing() -> Result<Vec<DefaultCurtain>, CurtainError> {
     let bar = mullion_of(50, 100, "aluminium-6061")?;
-    let every = Mullions {
-        interior_vertical: Some(bar.clone()),
-        interior_horizontal: Some(bar.clone()),
-        border_vertical: Some(bar.clone()),
-        border_horizontal: Some(bar),
-    };
+    let every = Mullions::paired(
+        Some(bar.clone()),
+        Some(bar.clone()),
+        Some(bar.clone()),
+        Some(bar),
+    );
     Ok(vec![DefaultCurtain {
         id: id("glazing-1200")?,
         name: "Sloped glazing 1200",

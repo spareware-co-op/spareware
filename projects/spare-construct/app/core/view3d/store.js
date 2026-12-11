@@ -46,6 +46,12 @@
 // asks for it before each frame (steps/cells.js). It changes nothing but which items the library
 // looks at: the picture is the same.
 //
+// Choosing (piece A155, core/view3d/pick.js). `idAt(mesh, instance)` says whose slot an instance is, for a
+// ray's hit; `slots(id)` and `triangles(id, visit)` say where an element is, for a box; `tint(colours)`
+// draws chosen and lit elements in a colour of their own (the instance's colour is the colour wanted
+// over the paint's, so the element shows in that colour however it is painted), kept as slots are made
+// again; `tinted()` says which are.
+//
 // Depends on: mesh.js (the triangles), blocks.js (the cell blocks). Nothing of the page. The three.js
 // module, the paints and the part-to-paint rule are handed in (as view3d.js hands them), and the
 // elements are handed in by a feeder. Nothing here is rebuilt while the 3D view is hidden: the
@@ -96,6 +102,10 @@ export function createStore(THREE, paints, partPaint = () => null) {
   const scratch = new THREE.Box3();
   const shift = new THREE.Vector3();
   let origin = null; // { x, y, z } in model mm, or null while nothing is held
+  const owners = new Map(); // a batch's mesh -> Map(instance -> element id): whose each slot is
+  const tints = new Map(); // element id -> the colour it is drawn in over its paints (chosen, or lit)
+  const WHITE = new THREE.Color(1, 1, 1);
+  const over = new THREE.Color();
   let last = blank();
 
   // --- What a piece is made of ---
@@ -248,6 +258,7 @@ export function createStore(THREE, paints, partPaint = () => null) {
 
   function disposeBatch(batch) {
     if (batch.mesh) {
+      owners.delete(batch.mesh);
       blocks.forget(batch.mesh);
       group.remove(batch.mesh);
       batch.mesh.dispose();
@@ -304,12 +315,29 @@ export function createStore(THREE, paints, partPaint = () => null) {
   }
 
   function release(slot) {
+    owners.get(slot.batch.mesh)?.delete(slot.instance);
     blocks.leave(slot.batch.mesh, slot.instance);
     slot.batch.mesh.deleteInstance(slot.instance);
     slot.batch.live -= 1;
     slot.shape.users -= 1;
     if (slot.shape.users === 0) unused.add(slot.shape);
     last.instancesRemoved += 1;
+  }
+
+  /**
+   * Draws a slot in `colour` over its paint, or in its paint (null). The instance's colour multiplies
+   * the paint's, so it is the colour wanted over the paint's, channel by channel: a slot shows in the
+   * same colour whatever it is painted. A new instance is drawn in its paint (the library sets it white).
+   */
+  function tintSlot(slot, colour) {
+    if (!colour) {
+      slot.batch.mesh.setColorAt(slot.instance, WHITE);
+      return;
+    }
+    const paint = slot.paint.color ?? WHITE;
+    const part = (want, have) => want / Math.max(have, 0.02);
+    over.setRGB(part(colour.r, paint.r), part(colour.g, paint.g), part(colour.b, paint.b));
+    slot.batch.mesh.setColorAt(slot.instance, over);
   }
 
   function forget(id) {
@@ -515,7 +543,11 @@ export function createStore(THREE, paints, partPaint = () => null) {
         shape.users += 1;
         last.instancesAdded += 1;
         write(batch, instance, shape, aim(far, at.x, at.y, at.z));
-        return { batch, shape, key: slot.key, paint: slot.paint, parts: slot.parts, instance };
+        if (!owners.has(batch.mesh)) owners.set(batch.mesh, new Map());
+        owners.get(batch.mesh).set(instance, id);
+        const made = { batch, shape, key: slot.key, paint: slot.paint, parts: slot.parts, instance };
+        if (tints.has(id)) tintSlot(made, tints.get(id));
+        return made;
       });
       // Where the element lies in the model, for the model's middle.
       const { min, max } = extentOf(piece.shape, item.display);
@@ -593,6 +625,57 @@ export function createStore(THREE, paints, partPaint = () => null) {
     },
 
     has: (id) => held.has(id),
+
+    /** Every element held, by ID. */
+    ids: () => [...held.keys()],
+
+    /** The element a slot is drawn for: the element ID of `instance` in the batched mesh `mesh`, or undefined. */
+    idAt: (mesh, instance) => owners.get(mesh)?.get(instance),
+
+    /** What element `id` was put as (`{ id, kind, placement }`), or undefined when it is not held. */
+    elementOf: (id) => held.get(id)?.piece.el,
+
+    /**
+     * Calls `visit(a, b, c)` for each triangle element `id` is drawn with, its corners where they are in
+     * the scene (three.js's coordinates, y up), as vectors used again for the next triangle, until
+     * `visit` answers true.
+     */
+    triangles(id, visit) {
+      const corners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+      const place = new THREE.Matrix4();
+      for (const slot of held.get(id)?.groups ?? []) {
+        const { mesh } = slot.batch;
+        mesh.updateMatrixWorld(true);
+        mesh.getMatrixAt(slot.instance, place).premultiply(mesh.matrixWorld);
+        const range = mesh.getGeometryRangeAt(slot.shape.id);
+        const position = mesh.geometry.getAttribute('position');
+        const index = mesh.geometry.index;
+        for (let i = range.indexStart; i + 2 < range.indexStart + range.indexCount; i += 3) {
+          for (let k = 0; k < 3; k += 1) corners[k].fromBufferAttribute(position, index.getX(i + k)).applyMatrix4(place);
+          if (visit(corners[0], corners[1], corners[2]) === true) return;
+        }
+      }
+    },
+
+    /**
+     * Draws each element of `colours` (element ID to a three.js colour) in that colour over its paints,
+     * and every other element in its paints, until it is asked again; an element put later is drawn so too.
+     */
+    tint(colours) {
+      for (const [id, colour] of tints) {
+        if (colours.get(id)?.equals(colour)) continue;
+        for (const slot of held.get(id)?.groups ?? []) tintSlot(slot, null);
+        tints.delete(id);
+      }
+      for (const [id, colour] of colours) {
+        if (tints.get(id)?.equals(colour)) continue;
+        tints.set(id, colour.clone());
+        for (const slot of held.get(id)?.groups ?? []) tintSlot(slot, colour);
+      }
+    },
+
+    /** The elements drawn in a colour of their own (`tint`), each with its colour as a hex number. */
+    tinted: () => new Map([...tints].map(([id, colour]) => [id, colour.getHex()])),
 
     /**
      * Where element `id` is held, one entry per slot (its parts painted alike are one): the batch's

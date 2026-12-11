@@ -123,7 +123,10 @@ export function stateRefusal(meta, want) {
   } else if (meta.code !== want.code) {
     return `it was saved from other code (${meta.code}; this run is ${want.code})`;
   }
-  if (meta.testHash !== want.testHash) return 'the test up to and including that section has changed since it was saved';
+  // A targeted plan (select.mjs, TARGETED_STACK) starts a stretch on main's state though a section
+  // before it changed since: it chose every section the change reaches, so the section before the
+  // start is unchanged, and the prelude unchanged (a change to it runs every section, from the seed).
+  if (meta.testHash !== want.testHash && !(want.carried && want.targeted)) return 'the test up to and including that section has changed since it was saved';
   return null;
 }
 
@@ -211,6 +214,7 @@ export async function runSections(here = path.dirname(fileURLToPath(import.meta.
       testHash: stamp(before.end),
       code,
       carried: Boolean(process.env.SECTION_STATES_CARRIED),
+      targeted: Boolean(process.env.SECTION_STATES_TARGETED),
       planBase: process.env.PLAN_BASE,
       statesCommit: process.env.STATES_COMMIT,
     });
