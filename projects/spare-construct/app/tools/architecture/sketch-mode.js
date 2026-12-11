@@ -537,6 +537,8 @@ function flipper(line, scale) {
 }
 
 function sketchSvg(scale) {
+  // The rest of the model is greyed while sketching, as the other program's (walls can still be picked).
+  $('#pv-canvas')?.classList.toggle('sketching', Boolean(active()));
   if (!active()) return '';
   const fault = new Set(SK.box?.lines ?? []);
   let svg = '';
@@ -611,7 +613,8 @@ function sketchRibbon(config) {
       {
         label: 'Draw',
         items: [
-          { label: 'Boundary Line', icon: 'boundary', act: 'stacksketchdraw', a: SK.draw, pressed: true, tip: 'The lines drawn are the boundary.' },
+          // On while a drawing is chosen, off with none (Edit Boundary's start), as the other program's.
+          { label: 'Boundary Line', icon: 'boundary', act: 'stacksketchdraw', a: SK.draw ?? 'line', pressed: Boolean(SK.draw), tip: 'The lines drawn are the boundary.' },
           ...DRAWINGS.map(([id, label, icon]) => ({ label, icon, act: 'stacksketchdraw', a: id, pressed: SK.draw === id })),
         ],
       },

@@ -44,8 +44,9 @@ await ebTab(anna, 'Floors > Edit Boundary');
 await hintIs(anna, 'Click to select, TAB for alternates, CTRL adds, SHIFT unselects.');
 check(
   JSON.stringify(await ebLines(anna)) === JSON.stringify(['eb-bottom', 'eb-left', 'eb-right', 'eb-top']) &&
-    (await anna.locator('#ribbon [data-act="stacksketchdraw"][aria-pressed="true"]').count()) === 1,
-  "Edit Boundary is sketch mode on the floor's own four lines, no drawing chosen",
+    (await anna.locator('#ribbon [data-act="stacksketchdraw"][aria-pressed="true"]').count()) === 0 &&
+    (await anna.locator('#pv-canvas.sketching').count()) === 1,
+  "Edit Boundary is sketch mode on the floor's own four lines, no drawing chosen (Boundary Line off), the model greyed",
 );
 await anna.click('#ribbon [data-act="stacksketchcancel"]');
 await anna.waitForFunction((id) => S.tool === 'select' && S.sel === id, ebFloor);
