@@ -130,6 +130,7 @@
 //! as the builder of an edition names them, without building it.
 
 pub mod arc;
+#[cfg(feature = "server")]
 pub mod attach;
 #[cfg(feature = "server")]
 pub mod catalog;
