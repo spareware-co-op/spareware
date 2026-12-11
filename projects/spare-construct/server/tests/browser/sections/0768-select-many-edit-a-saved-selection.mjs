@@ -53,7 +53,7 @@ const seLoaded = async (want, what) => {
   await anna.click('#stack-manage [data-selection-name="Edit me"]');
   await anna.click('#dlg .dlg-f [data-act="stackselectionloadok"]');
   await smWaitChosen(anna, want, what);
-  await anna.click('#pv-side [data-act="deselect"]');
+  await anna.keyboard.press('Escape'); // lets go of one or many, as in the real program
   await smWaitChosen(anna, [], 'and let go of');
 };
 
@@ -67,7 +67,7 @@ await anna.waitForSelector('#stack-manage [data-selection-save-name]', { timeout
 await anna.fill('#stack-manage [data-selection-save-name]', 'Edit me');
 await anna.click('#dlg .dlg-f [data-act="stackselectionsaveok"]');
 await anna.waitForSelector('#dlg', { state: 'hidden', timeout: 5000 });
-await anna.click('#pv-side [data-act="deselect"]');
+await anna.keyboard.press('Escape'); // lets go of one or many, as in the real program
 await smWaitChosen(anna, [], 'saved as Edit me, and let go of');
 
 // Edit... is greyed until one is picked; it opens the mode's tab, Add on.
@@ -149,7 +149,7 @@ check((await seTab().count()) === 1, 'still in the mode');
 await seTab().first().click(); // the chosen wall's own tab may be in front
 await seButton('stackselectionsetcancel').click();
 await seBackInEditFilters();
-await anna.click('#pv-side [data-act="deselect"]');
+await anna.keyboard.press('Escape'); // lets go of one or many, as in the real program
 await smWaitChosen(anna, [], 'let go of');
 await seLoaded(['W-sb', 'W-sc'], 'and the saved selection is unchanged');
 check((await ben.locator('#ribbon [role="tab"]', { hasText: 'Edit Selection Set' }).count()) === 0, "Ben's page never had the mode's tab");

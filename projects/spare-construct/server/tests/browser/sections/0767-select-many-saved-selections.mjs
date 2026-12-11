@@ -61,8 +61,8 @@ await ssLoaded(ben, 1);
 pass("and on Ben's page too: a saved selection is the model's");
 
 // Retrieve Filters: none picked at first; OK chooses the two walls again.
-await anna.click('#pv-side [data-act="deselect"]');
-await smWaitChosen(anna, [], 'Deselect all lets go of them');
+await anna.keyboard.press('Escape'); // lets go of one or many, as in the real program
+await smWaitChosen(anna, [], 'Esc lets go of them');
 await ssManage();
 await anna.click('#ribbon [data-act="stackselectionload"]');
 await anna.waitForSelector('#stack-manage [data-selection-name]', { timeout: 10000 });
@@ -115,7 +115,7 @@ await anna.waitForSelector('#stack-manage [data-selection-name]', { timeout: 100
 await anna.click('#stack-manage [data-selection-name="Two walls"]');
 await anna.click('#dlg .dlg-f [data-act="stackselectionloadok"]');
 await smWaitChosen(anna, ['W-sb', 'W-sc'], 'with it picked, OK adds its one wall now to what is chosen');
-await anna.click('#pv-side [data-act="deselect"]');
+await anna.keyboard.press('Escape'); // lets go of one or many, as in the real program
 await smWaitChosen(anna, [], 'nothing chosen');
 
 // Edit Filters: Rename and Delete greyed until one is picked; each applies at once, back in Edit Filters.
