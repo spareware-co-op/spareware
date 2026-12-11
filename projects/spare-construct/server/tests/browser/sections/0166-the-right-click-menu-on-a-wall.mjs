@@ -8,8 +8,9 @@ console.log('\n   The right-click menu on a wall');
 // presses J: joins are not allowed at that end, in both browsers; the corner wall still joins the
 // first, stopping on its face, and the first no longer joins it there. The same dot's menu now
 // offers Allow Join: she clicks it, and the end joins again. Two undos leave the wall as it was.
-// Select Joined Elements chooses the corner wall alone, and Cancel lets go of it. Ben touches none
-// of it.
+// The ribbon drawn again while the menu is open, as an edit arriving draws it, leaves the menu open
+// and working: Select Joined Elements then chooses the corner wall alone, and Cancel lets go of it.
+// Ben touches none of it.
 const menuShown = '.rb-menu[role="menu"]';
 const rowsShown = (page) =>
   page
@@ -82,6 +83,10 @@ pass('two undos leave the wall as it was, in both browsers');
 await anna.waitForFunction(([w, c]) => (window.spare.elements.get(w)?.fill?.recipe?.args?.joins?.with ?? []).includes(c), [layeredId, cornerId]);
 await rightClickEnd(anna, 0);
 check((await rowsShown(anna))[1] === 'Disallow Join', 'at its other end the menu offers Disallow Join there');
+// An edit arriving, from anyone, draws the ribbon again while the menu is open (the two undos just now
+// did, late): the menu stays open and its rows still run, as the other program's stays open.
+await anna.evaluate(() => renderRibbon());
+check((await anna.locator(menuShown).count()) === 1, 'the ribbon drawn again while the menu is open, as an edit arriving draws it, leaves the menu open');
 await anna.click(`${menuShown} [role="menuitem"]:has-text("Select Joined Elements")`);
 await anna.waitForFunction(
   (c) => (S.sel ? (window.spare.selection.includes(S.sel) ? [...window.spare.selection] : [S.sel]) : []).sort().join() === c,

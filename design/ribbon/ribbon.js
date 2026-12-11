@@ -284,7 +284,10 @@ class Ribbon {
 
   render() {
     const fa = document.activeElement, fk = fa && (this.host.contains(fa) || (this.o.quick && this.o.quick.contains(fa))) ? fa.dataset.rk : null;
-    this.closePop(true);
+    // A popup hanging from a ribbon button goes with the buttons drawn again. A menu opened at a point
+    // (a right-click's) hangs from nothing here and keeps its own rows, so it stays open, working, while
+    // the ribbon is drawn again: an edit arriving from anyone draws it.
+    if (!this.pop || this.pop.trigger) this.closePop(true);
     this.hideTip();
     this.items = [];
     const tabs = this.allTabs(), cur = tabs.find(t => t.id === this.active) || tabs[0];
@@ -328,10 +331,10 @@ class Ribbon {
   }
 
   /* One button. size: lg (icon over label), sm (icon beside label), q (quick access: icon only), m (menu row). */
-  btn(it, size) {
+  btn(it, size, list) {
     if (it.sep) return size === 'm' ? '<div class="rb-msep" role="separator"></div>' : '<span class="rb-vsep" aria-hidden="true"></span>';
     if (it.head) return `<div class="rb-mh">${esc(it.head)}</div>`;
-    const k = this.items.push(it) - 1;
+    const k = (list || this.items).push(it) - 1;
     const rk = keyOf(it);
     const dis = it.disabled ? ' aria-disabled="true"' : '';
     const act = (it.disabled ? '' : it.act ? ` data-act="${esc(it.act)}"${it.a != null ? ` data-a="${esc(it.a)}"` : ''}` : it.run ? ` data-rb-run="${k}"` : '') + (it.data && !it.disabled ? dataAttrs(it.data) : '');
@@ -380,8 +383,10 @@ class Ribbon {
     if (t.dataset.rbMin) { this.setMin(!this.min); return; }
     if (t.dataset.rbFile) { this.toggleFile(t); return; }
     if (t.dataset.rbPanel != null) { this.toggleFlyout(t); return; }
-    if (t.dataset.rbMenu != null) { this.toggleMenu(t, this.items[+t.dataset.rbMenu].menu); return; }
-    if (t.dataset.rbRun != null) { const it = this.items[+t.dataset.rbRun]; this.done(); if (it && it.run) it.run(t, e); return; }
+    // A menu opened at a point keeps its own rows; every other button is one of the last render's.
+    const own = t.closest('.rb-menu'), items = (own && own.rbItems) || this.items;
+    if (t.dataset.rbMenu != null) { this.toggleMenu(t, items[+t.dataset.rbMenu].menu); return; }
+    if (t.dataset.rbRun != null) { const it = items[+t.dataset.rbRun]; this.done(); if (it && it.run) it.run(t, e); return; }
     if (this.host.contains(t) || (this.pop && this.pop.el.contains(t))) this.done();   // the page's own click handler runs it
   }
   done() { this.closePop(); this.hideTip(); if (this.peek) this.setPeek(false); }
@@ -487,7 +492,8 @@ class Ribbon {
     el.className = 'rb-menu';
     el.setAttribute('role', 'menu');
     el.setAttribute('aria-label', label || 'Menu');
-    el.innerHTML = (items || []).map(it => this.btn(it, 'm')).join('');
+    el.rbItems = [];
+    el.innerHTML = (items || []).map(it => this.btn(it, 'm', el.rbItems)).join('');
     el.style.left = '0px';
     el.style.top = '0px';
     document.body.appendChild(el);
