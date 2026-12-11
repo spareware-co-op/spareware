@@ -37,6 +37,37 @@ export function edition() {
 }
 
 /**
+ * The line a picked wall gives, in the wall's frame (its placement taken off), in grid steps.
+ * `recipe` is the wall's filled recipe (a `wall.layered`), `core` its type's two core boundaries
+ * as `[exterior, interior]` (layer indices, as the wall types view gives them), `exterior` true
+ * once the line is flipped to the exterior side, `extend` Extend Into Wall, `offset` the tool's
+ * Offset in grid steps. The answer is `{"line": [[x, y], [x, y]]}` from the wall's start end to
+ * its end end, or `{"failed": "<why>"}`.
+ * @param {string} recipe
+ * @param {string} core
+ * @param {boolean} exterior
+ * @param {boolean} extend
+ * @param {bigint} offset
+ * @returns {string}
+ */
+export function picked_wall_line(recipe, core, exterior, extend, offset) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const ptr0 = passStringToWasm0(recipe, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(core, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.picked_wall_line(ptr0, len0, ptr1, len1, exterior, extend, offset);
+        deferred3_0 = ret[0];
+        deferred3_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
  * Where an element hosted on a wall at an angle sits and the recipe its builder is handed, as
  * construct-regen's `seating::seat_json` works it out for the server's regenerator: `wall` is the
  * wall's filled recipe, `recipe` the element's, `key` its ID, `role` the side it is on
@@ -73,6 +104,31 @@ export function seat(wall, recipe, key, role, along, up) {
         return getStringFromWasm0(ret[0], ret[1]);
     } finally {
         wasm.__wbindgen_free(deferred7_0, deferred7_1, 1);
+    }
+}
+
+/**
+ * Where the lines through `one` and `other` cross, each `[[x, y], [x, y]]` in grid steps, to the
+ * nearest step (construct-slabs' `lines::crossing`): `{"at": [x, y]}`, or `{"at": null}` for
+ * lines that are parallel or cannot be read.
+ * @param {string} one
+ * @param {string} other
+ * @returns {string}
+ */
+export function sketch_crossing(one, other) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const ptr0 = passStringToWasm0(one, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(other, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.sketch_crossing(ptr0, len0, ptr1, len1);
+        deferred3_0 = ret[0];
+        deferred3_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
     }
 }
 
