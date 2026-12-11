@@ -37,8 +37,18 @@ if (process.env.STACK_GEOMETRY === 'kernel') {
 }
 // What there is to undo is read again after each edit (app/core/undo.js), so it is waited for.
 await anna.waitForFunction(() => window.spare.steps?.undo?.cmd === 'wall.draw', null, { timeout: 15000 });
+const shDrawn = await anna.evaluate(() => window.spare.steps.undo.seq);
 pass("Anna's last step is the wall she drew here");
 await anna.evaluate(() => window.spare.edit('edit.undo', {}));
 for (const page of [anna, ben]) await page.waitForFunction((id) => !window.spare.elements.has(id) && window.spare.pending.length === 0, shWall, { timeout: 15000 });
-await anna.waitForFunction(() => window.spare.steps?.redo?.cmd === 'wall.draw' && window.spare.steps?.undo?.cmd !== 'wall.draw', null, { timeout: 15000 });
+// A redo names the undo it would reverse (crates/construct-api/src/cloud/undo.rs, `State`): hers,
+// after the draw; her next undo is a step before the draw, or none.
+await anna.waitForFunction(
+  (drawn) => {
+    const { undo, redo } = window.spare.steps ?? {};
+    return redo?.cmd === 'edit.undo' && redo.seq > drawn && (!undo || undo.seq < drawn);
+  },
+  shDrawn,
+  { timeout: 15000 },
+);
 pass("Anna's undo took her wall back, in both pages, and her next undo is her step before it");
