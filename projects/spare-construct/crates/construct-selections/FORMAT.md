@@ -11,7 +11,7 @@ the writer would not give: one saved selection has one byte string.
 | `level` | `0` |
 | `placement` | `{"x":0,"y":0,"z":0}`: it has no shape |
 | `recipe` | Spare Construct's own operation `selection-set`, version 1, no arguments |
-| `props` | one key, `@members`: the members' IDs, sorted, each once, at least one, joined by `;` |
+| `props` | one key, `@members`: the members' IDs, sorted, each once, joined by `;`; nothing when none is left (a new one has at least one) |
 | `references` | none |
 
 It has no `@category`: the real program gives a selection filter none. A member deleted later

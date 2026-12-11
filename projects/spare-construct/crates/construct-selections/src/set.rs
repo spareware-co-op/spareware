@@ -41,17 +41,10 @@ pub(crate) fn clean_name(name: &str) -> Result<String, SelectionError> {
     Ok(name.to_owned())
 }
 
-/// Members as kept: sorted, each once, at least one.
-fn clean_members(members: impl IntoIterator<Item = Id>) -> Result<BTreeSet<Id>, SelectionError> {
-    let members: BTreeSet<Id> = members.into_iter().collect();
-    if members.is_empty() {
-        return Err(SelectionError::NoMembers);
-    }
-    Ok(members)
-}
-
 impl SelectionSet {
-    /// A saved selection of these elements under this name.
+    /// A saved selection of these elements under this name: the real program's Save, greyed while
+    /// nothing is chosen, so a new one holds at least one element. Its members can later all go
+    /// (by [`SelectionSet::set_members`], as the real program's Edit Selection Set mode can).
     ///
     /// # Errors
     /// [`SelectionError::EmptyName`] for a name of nothing but spaces;
@@ -61,10 +54,23 @@ impl SelectionSet {
         name: &str,
         members: impl IntoIterator<Item = Id>,
     ) -> Result<Self, SelectionError> {
+        let set = Self::kept(id, name, members)?;
+        if set.members.is_empty() {
+            return Err(SelectionError::NoMembers);
+        }
+        Ok(set)
+    }
+
+    /// One as kept: the name trimmed, the members sorted and each once, perhaps none.
+    fn kept(
+        id: Id,
+        name: &str,
+        members: impl IntoIterator<Item = Id>,
+    ) -> Result<Self, SelectionError> {
         Ok(Self {
             id,
             name: clean_name(name)?,
-            members: clean_members(members)?,
+            members: members.into_iter().collect(),
         })
     }
 
@@ -95,16 +101,11 @@ impl SelectionSet {
         Ok(())
     }
 
-    /// Makes these elements its members, in place of the ones it held.
-    ///
-    /// # Errors
-    /// [`SelectionError::NoMembers`]; nothing changes.
-    pub fn set_members(
-        &mut self,
-        members: impl IntoIterator<Item = Id>,
-    ) -> Result<(), SelectionError> {
-        self.members = clean_members(members)?;
-        Ok(())
+    /// Makes these elements its members, in place of the ones it held; none is allowed, and the
+    /// saved selection stays (read in the real program on 11 Dec: Remove from Selection on both
+    /// members of a saved selection and Finish kept it, with no members, listed by Load).
+    pub fn set_members(&mut self, members: impl IntoIterator<Item = Id>) {
+        self.members = members.into_iter().collect();
     }
 
     /// Its element record in `document`: kind [`SET_KIND`], its name, no level, no placement, no
@@ -141,14 +142,19 @@ impl SelectionSet {
             return Err(malformed("is not of kind selection-set, with its recipe"));
         }
         let Some(listed) = record.props.get(MEMBERS_KEY) else {
-            return Err(malformed("lists no members"));
+            return Err(malformed("has no list of members"));
         };
-        let members = listed
-            .split(SEPARATOR)
-            .map(Id::parse)
-            .collect::<Result<Vec<Id>, _>>()
-            .map_err(|_| malformed("lists a member that is not an ID"))?;
-        let set = Self::new(record.id.clone(), &record.name, members)
+        // No members is written as nothing; otherwise each member is an ID.
+        let members = if listed.is_empty() {
+            Vec::new()
+        } else {
+            listed
+                .split(SEPARATOR)
+                .map(Id::parse)
+                .collect::<Result<Vec<Id>, _>>()
+                .map_err(|_| malformed("lists a member that is not an ID"))?
+        };
+        let set = Self::kept(record.id.clone(), &record.name, members)
             .map_err(|e| malformed(&format!("can't be read: {e}")))?;
         if set.to_record(&record.document) != *record {
             return Err(malformed("is not as a saved selection's record is written"));

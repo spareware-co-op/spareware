@@ -309,11 +309,6 @@ async fn refusals_are_the_commands_result_in_construct_selections_words() {
         ),
         (
             "selection.set",
-            json!({ "selection": "S-1", "members": [] }),
-            "A saved selection needs at least one element.",
-        ),
-        (
-            "selection.set",
             json!({ "selection": "S-1", "members": ["G-Z"] }),
             "There is no element G-Z in this model.",
         ),
@@ -379,6 +374,16 @@ async fn a_saved_selection_is_renamed_replaced_and_deleted() {
     assert_eq!(replaced.id(), &i("S-1"));
     assert_eq!(replaced.name(), "Both");
     assert_eq!(replaced.members().iter().collect::<Vec<_>>(), [&i("G-B")]);
+    // Its members can all go, and it stays, as in the real program's Edit Selection Set mode.
+    stack
+        .edit(
+            "selection.set",
+            json!({ "selection": "S-1", "members": [] }),
+        )
+        .await
+        .unwrap();
+    assert!(stack.set("S-1").await.members().is_empty());
+    assert_eq!(stack.set("S-1").await.name(), "Both");
     stack
         .edit("selection.delete", json!({ "selection": "S-1" }))
         .await

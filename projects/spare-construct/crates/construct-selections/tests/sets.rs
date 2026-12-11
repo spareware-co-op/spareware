@@ -78,8 +78,9 @@ fn members_change_and_sets_go() {
         ["W-3"]
     );
     assert_eq!(
-        sets.set_members(&id("S-1"), []),
-        Err(SelectionError::NoMembers)
+        sets.set_members(&id("S-1"), [])
+            .map(|set| set.members().len()),
+        Ok(0)
     );
     assert_eq!(
         sets.set_members(&id("S-9"), [id("W-1")]),

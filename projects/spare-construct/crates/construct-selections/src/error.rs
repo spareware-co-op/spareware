@@ -8,7 +8,7 @@ use std::fmt;
 pub enum SelectionError {
     /// A saved selection needs a name with something in it besides spaces.
     EmptyName,
-    /// A saved selection holds at least one element.
+    /// A new saved selection holds at least one element.
     NoMembers,
     /// The document already has a saved selection of this name (names are compared exactly).
     NameTaken(String),

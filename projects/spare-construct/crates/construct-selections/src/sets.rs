@@ -103,10 +103,11 @@ impl SelectionSets {
         Ok(set)
     }
 
-    /// Makes these elements one's members, in place of the ones it held.
+    /// Makes these elements one's members, in place of the ones it held; none is allowed
+    /// ([`SelectionSet::set_members`]).
     ///
     /// # Errors
-    /// [`SelectionError::UnknownSet`] or [`SelectionError::NoMembers`]; nothing changes.
+    /// [`SelectionError::UnknownSet`]; nothing changes.
     pub fn set_members(
         &mut self,
         id: &Id,
@@ -116,7 +117,7 @@ impl SelectionSets {
             .sets
             .get_mut(id)
             .ok_or_else(|| SelectionError::UnknownSet(id.clone()))?;
-        set.set_members(members)?;
+        set.set_members(members);
         Ok(set)
     }
 

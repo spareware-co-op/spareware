@@ -135,8 +135,9 @@ ACT.stackselectionloadok = async () => {
   if (!set || !model) return;
   const here = [];
   for (const id of set.members) if (await holds(model, id)) here.push(id);
-  if (C.model?.id !== model) return;
-  changeBy('add', new Map(here.map((id) => [id, kindNamed(id)])), here.at(-1));
+  // One with no members left (or none still in the model) changes nothing, as the real one (11 Dec).
+  if (C.model?.id !== model || !here.length) return;
+  changeBy('add',new Map(here.map((id) => [id, kindNamed(id)])), here.at(-1));
 };
 
 // --- Edit Filters, with Rename and Delete ---

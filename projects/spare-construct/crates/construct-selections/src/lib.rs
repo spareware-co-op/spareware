@@ -8,7 +8,7 @@
 //! FORMAT.md beside this crate.
 //!
 //! - [`SelectionSet`]: its permanent ID, its name (trimmed, never empty) and its members, the
-//!   elements' IDs, at least one, kept sorted and once each; written as an element record of kind
+//!   elements' IDs, kept sorted and once each (a new one has at least one; all can go later); written as an element record of kind
 //!   [`SET_KIND`], with no shape and no category (the real program gives a selection filter none),
 //!   and read back strictly.
 //! - [`SelectionSets`]: a document's saved selections by ID, their names unique (compared exactly).

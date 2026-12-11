@@ -62,9 +62,10 @@ fn members_are_sorted_and_kept_once() {
     assert_eq!(members, ["W-1", "W-2"]);
 }
 
-/// A name is kept trimmed; one of nothing but spaces, and no members, are refused.
+/// A name is kept trimmed and one of nothing but spaces refused; a new one needs a member, and
+/// its members can later all go.
 #[test]
-fn names_are_trimmed_and_members_needed() {
+fn names_are_trimmed_and_a_new_one_needs_a_member() {
     let set = SelectionSet::new(id("S-1"), "  Two walls  ", [id("W-1")]).unwrap();
     assert_eq!(set.name(), "Two walls");
     assert_eq!(
@@ -77,12 +78,23 @@ fn names_are_trimmed_and_members_needed() {
     );
     let mut set = two_walls();
     assert_eq!(set.rename(" "), Err(SelectionError::EmptyName));
-    assert_eq!(set.set_members([]), Err(SelectionError::NoMembers));
     assert_eq!(set, two_walls(), "a refusal changes nothing");
     set.rename(" Walls ").unwrap();
-    set.set_members([id("W-3")]).unwrap();
+    set.set_members([id("W-3")]);
     assert_eq!(set.name(), "Walls");
     assert_eq!(set.members().len(), 1);
+    set.set_members([]);
+    assert!(set.members().is_empty());
+}
+
+/// One with no members left is written with an empty list, and read back.
+#[test]
+fn one_with_no_members_is_kept() {
+    let mut set = two_walls();
+    set.set_members([]);
+    let record = set.to_record(&id("DOC-1"));
+    assert_eq!(record.props.get(MEMBERS_KEY).map(String::as_str), Some(""));
+    assert_eq!(SelectionSet::from_record(&record), Ok(set));
 }
 
 /// Anything the writer would not give is refused, never repaired.
@@ -94,10 +106,11 @@ fn records_not_as_written_are_refused() {
 
     let mut no_members = row();
     no_members.props.remove(MEMBERS_KEY);
-    assert!(refused(&no_members).contains("lists no members"));
+    assert!(refused(&no_members).contains("has no list of members"));
 
     for (members, why) in [
-        ("", "is not an ID"),
+        (";", "is not an ID"),
+        ("W-1;", "is not an ID"),
         ("W-1;;W-2", "is not an ID"),
         ("W 1", "is not an ID"),
         ("W-2;W-1", "is not as a saved selection's record is written"),

@@ -10,7 +10,7 @@
 //! | --- | --- | --- |
 //! | `selection.save` | `selection` (a new ID), `name`, `members` (element IDs) | A new saved selection; a name another has is refused |
 //! | `selection.rename` | `selection`, `name` | Renames it |
-//! | `selection.set` | `selection`, `members` | Makes these its members, in place of its own: the real program's "replace it with this selection", and the Edit Selection Set mode's Finish |
+//! | `selection.set` | `selection`, `members` | Makes these its members, in place of its own: the real program's "replace it with this selection", and the Edit Selection Set mode's Finish; none is allowed, and it stays |
 //! | `selection.delete` | `selection` | Deletes it |
 //!
 //! A member is an element of the document now: not a type, the parameter table or a saved
