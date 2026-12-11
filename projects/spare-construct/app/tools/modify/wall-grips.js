@@ -6,7 +6,9 @@
 // location line, one `wall.flip` edit. Each is one undo step. While an end is dragged it keeps to the
 // plan's snap, or lands exactly on the end of another wall near the pointer, so the two join; the
 // wall's new line is drawn dashed until the server answers. Nothing is worked out here beyond where
-// the pointer is: a refusal is the server's reason, in the wall's properties.
+// the pointer is: a refusal is the server's reason, in the wall's properties. Right-click an end dot of a
+// selected layered wall and the menu offers Disallow Join or Allow Join there, as the other program's
+// (piece A239), with the wall's own rows: Change wall's orientation and Select Joined Elements.
 
 import { late } from '../../core/late.js';
 import { register } from '../../core/registry.js';
@@ -16,7 +18,7 @@ import { STEP_WORDS } from '../../core/undo.js';
 import { ARC, LAYERED, STEPS_PER_MM, lineOf } from '../../core/shapes.js';
 import { canEdit, manage, problem } from '../../core/problems.js';
 import { claimedByOther, queueDraw, snap, toModel } from '../../core/plan.js';
-import { many } from '../../core/selection.js';
+import { changeBy, kindNamed, many } from '../../core/selection.js';
 import { typedLength } from '../architecture/grid.js';
 
 const STACKED = 'wall.stacked';
@@ -184,13 +186,49 @@ document.addEventListener('keydown', (event) => {
   flip(piece.el.id);
 });
 
+/**
+ * Its rows of the right-click menu (core/menu.js), in the other program's words (construct-standard
+ * 02-walls, read 12 Dec from its 2027 string table and 6 Dec in it), while one layered wall is chosen:
+ * on one of its end dots, Disallow Join where joins are allowed there and Allow Join where they are
+ * not (J underlined), one `wall.join.end` edit; Change wall's orientation, as its flip arrows; and
+ * Select Joined Elements, the walls it is joined with as its properties list them (greyed with none).
+ */
+function menuRows(event) {
+  if (S.screen !== 'plan' || S.tool !== 'select' || many()) return undefined;
+  const piece = straightWall(S.sel);
+  if (piece?.el.recipe.op !== LAYERED) return undefined;
+  const id = piece.el.id;
+  const rows = [];
+  const editable = canEdit() && !claimedByOther(id);
+  const dot = event.target.closest?.('g.wall-grips [data-wall-end]');
+  if (dot && editable && dot.closest('g.wall-grips').dataset.grips === id) {
+    const at = ENDS[Number(dot.dataset.wallEnd)];
+    const allowed = !(piece.el.recipe.args?.joining?.disallow ?? []).includes(at);
+    rows.push({
+      label: allowed ? 'Disallow Join' : 'Allow Join',
+      key: 'J',
+      run: () => manage('wall.join.end', { element: id, at, allow: !allowed }, `grips:${id}`),
+    });
+  }
+  if (editable) rows.push({ label: "Change wall's orientation", run: () => flip(id) });
+  const joined = piece.fill?.recipe?.args?.joins?.with ?? [];
+  rows.push({
+    label: 'Select Joined Elements',
+    run: () => changeBy('replace', new Map(joined.map((other) => [other, kindNamed(other)])), joined[0]),
+    disabled: !joined.length,
+  });
+  return rows;
+}
+
 /** What a selected straight wall's properties say of its handles, and the server's reason for a refusal. */
 function gripsRow(piece) {
   if (!straightWall(piece.el.id) || piece.el.id !== S.sel || !canEdit() || many()) return undefined;
   const flips = piece.el.recipe.op === LAYERED ? ' Click its flip arrows, or press Space, to flip it.' : '';
-  return `<p class="pad small faint" data-grips-help>Drag an end dot to move that end: the walls that end there go with it.${flips}</p>${problem(`grips:${piece.el.id}`)}`;
+  const joins = piece.el.recipe.op === LAYERED ? ' Right-click an end dot to allow or disallow joins there.' : '';
+  return `<p class="pad small faint" data-grips-help>Drag an end dot to move that end: the walls that end there go with it.${flips}${joins}</p>${problem(`grips:${piece.el.id}`)}`;
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.layers({ id: 'wall-grips', order: 90, over: (scale) => gripsSvg(scale) });
 register.properties({ id: 'wall-grips', order: 70, properties: (piece) => gripsRow(piece) });
+register.menus({ id: 'wall-grips', order: 100, items: menuRows });

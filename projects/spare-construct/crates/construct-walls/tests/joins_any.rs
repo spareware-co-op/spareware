@@ -544,8 +544,11 @@ fn joins_at_any_angle_round_each_corner_once() {
     convex(&[&jc, &jd]);
 }
 
-/// A wall with joins not allowed at an end is not joined there, and says why; the walls it meets
-/// there are not shaped for it.
+/// A wall with joins not allowed at an end is not joined there, and says why: it stays square
+/// at its own end. A wall whose end meets it there, its own end allowing joins, stops on its near
+/// face as the other program's does (construct-standard 02-walls, read in its 2027 on 12 Dec
+/// 2026): every layer square on that face's line, across its whole width, past the first wall's
+/// end, the first wall left as it is. At an angle (3-4-5) the same, along the face's line.
 #[test]
 fn a_disallowed_end_is_left_square() {
     let mut walls = vec![
@@ -554,14 +557,73 @@ fn a_disallowed_end_is_left_square() {
     ];
     walls[0].joining.allowed = [true, false];
     let (ja, jb) = (joined(&walls, "A"), joined(&walls, "B"));
-    assert!(ja.with.is_empty() && jb.with.is_empty());
+    assert!(ja.with.is_empty(), "{:?}", ja.with);
+    assert!(ja.layers.is_empty() && ja.outline.is_empty(), "A is left as it is");
     assert!(
         ja.unjoined.iter().any(|w| w.contains("not allowed")),
         "{:?}",
         ja.unjoined
     );
+    assert_eq!(jb.with, ["A"]);
+    // B's three layers, x -70..-50, -50..50 and 50..70 (or the other way round), each from A's
+    // face at y 70 to B's end at y 3000.
+    let mut pieces: Vec<Vec<[i64; 2]>> = pieces_mm(&jb).into_iter().flatten().collect();
+    assert_eq!(pieces.len(), 3, "{pieces:?}");
+    for piece in &mut pieces {
+        piece.sort_unstable();
+    }
+    pieces.sort_unstable();
+    assert_eq!(
+        pieces,
+        [
+            vec![[-70, 70], [-70, 3000], [-50, 70], [-50, 3000]],
+            vec![[-50, 70], [-50, 3000], [50, 70], [50, 3000]],
+            vec![[50, 70], [50, 3000], [70, 70], [70, 3000]],
+        ]
+    );
+    let mut outline = mm(&jb.outline);
+    outline.sort_unstable();
+    assert_eq!(outline, [[-70, 70], [-70, 3000], [70, 70], [70, 3000]]);
+    // At an angle: C from (0, 0) to (3000, 4000) stops along A's face line y 70, its faces
+    // crossing it at x -35 and 140.
+    let mut angled = vec![
+        wall("A", [-3000, 0], [0, 0], &THREE),
+        wall("C", [0, 0], [3000, 4000], &THREE),
+    ];
+    angled[0].joining.allowed = [true, false];
+    let jc = joined(&angled, "C");
+    assert_eq!(jc.with, ["A"]);
+    let near: Vec<[i64; 2]> = steps_of(&jc.outline)
+        .into_iter()
+        .filter(|&[_, y]| y == 70 * 6400)
+        .collect();
+    let mut xs: Vec<i64> = near.iter().map(|&[x, _]| x).collect();
+    xs.sort_unstable();
+    assert_eq!(xs, [-35 * 6400, 140 * 6400], "{:?}", steps_of(&jc.outline));
+    for layer in &jc.layers {
+        for piece in layer {
+            assert!(steps_of(piece).iter().all(|&[_, y]| y >= 70 * 6400), "{piece:?}");
+        }
+    }
+    // Both ends disallowed: neither is joined, and B says why.
+    walls[1].joining.allowed = [false, true];
+    let jb = joined(&walls, "B");
+    assert!(jb.with.is_empty() && jb.layers.is_empty());
     assert!(
-        jb.unjoined.iter().any(|w| w.contains("does not allow")),
+        jb.unjoined.iter().any(|w| w.contains("not allowed")),
+        "{:?}",
+        jb.unjoined
+    );
+    // Walls in line are not stopped one on the other.
+    let mut line = vec![
+        wall("A", [-3000, 0], [0, 0], &THREE),
+        wall("B", [0, 0], [3000, 0], &THREE),
+    ];
+    line[0].joining.allowed = [true, false];
+    let jb = joined(&line, "B");
+    assert!(jb.with.is_empty() && jb.layers.is_empty());
+    assert!(
+        jb.unjoined.iter().any(|w| w.contains("in line")),
         "{:?}",
         jb.unjoined
     );

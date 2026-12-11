@@ -401,6 +401,9 @@ enum Joint {
     },
     /// At its end `end`, it abuts wall `through`.
     Abuts { end: End, through: usize },
+    /// At its end `end`, it stops on the near face of wall `at`, whose end there does not allow
+    /// joins: every layer square on that face's line, `at` left as it is.
+    Stops { end: End, at: usize },
     /// Wall `other`'s end `other_end` abuts it.
     Through { other: usize, other_end: End },
     /// Wall `through` crosses it and runs through: it is cut in two.
@@ -550,6 +553,39 @@ impl<'a> Model<'a> {
             return Err("they run in line: walls in line are not joined".to_owned());
         }
         Ok(())
+    }
+
+    /// How wall `d`'s end `ed` stops on wall `c`, whose end there does not allow joins, or why it
+    /// does not: as the other program does (construct-standard 02-walls, read in its 2027 on
+    /// 12 Dec 2026), each of `d`'s layers stops on `c`'s face on `d`'s side, cutting none of `c`'s
+    /// layers, and that face's line runs on past `c`'s end, so `d` is cut square on it across its
+    /// whole width.
+    fn stops(&self, d: usize, ed: End, c: usize) -> Result<Tee, Why> {
+        let wd = self.wall(d).ok_or_else(beyond)?;
+        if self.at(d, wd.at(ed)) != [c] {
+            return Err(
+                "more than two walls meet there, and such points are not joined".to_owned(),
+            );
+        }
+        self.crossing(d, c)?;
+        let tee = Tee {
+            natural: self.natural(d, ed, c).ok_or_else(beyond)?,
+            depths: vec![0; wd.ranks.len()],
+        };
+        if !self.room(d).ok_or_else(beyond)? {
+            return Err(format!(
+                "{} is too short for joints at both its ends",
+                wd.id
+            ));
+        }
+        Ok(tee)
+    }
+
+    /// Whether wall `c`'s layer 0 is on the side wall `d`'s end `ed` comes in from.
+    fn natural(&self, d: usize, ed: End, c: usize) -> Option<bool> {
+        let (wd, wc) = (self.wall(d)?, self.wall(c)?);
+        let rho = side(wd.into(ed)?, right(wc.d)?);
+        Some(signed(*wc.faces.first()?, rho)? >= signed(*wc.faces.last()?, rho)?)
     }
 
     /// Whether wall `i`'s end `ei` and wall `j`'s end `ej` make a corner, and if not, why.
@@ -869,6 +905,9 @@ fn end_joints(model: &Model<'_>, i: usize, found: &mut Vec<Joint>, why: &mut Vec
             None
         };
         let made = match corner_end {
+            Some(other_end) if !other.allows(other_end) => {
+                model.stops(i, end, j).map(|_| Joint::Stops { end, at: j })
+            }
             Some(other_end) => model.corner(i, end, j, other_end).map(|()| Joint::Corner {
                 end,
                 other: j,
@@ -1048,6 +1087,11 @@ fn shaped(model: &Model<'_>, i: usize, found: &[Joint]) -> Option<(Vec<Vec<Outli
                 let edges = abut_edges(model, i, through, &tee)?;
                 set_end(&mut start, &mut finish, &mut joined_ends, end, edges);
             }
+            Joint::Stops { end, at } => {
+                let tee = model.stops(i, end, at).ok()?;
+                let edges = abut_edges(model, i, at, &tee)?;
+                set_end(&mut start, &mut finish, &mut joined_ends, end, edges);
+            }
             Joint::Through { other, other_end } => {
                 let tee = model.tee(other, other_end, i).ok()?;
                 notches.push(notch(model, other, i, &tee)?);
@@ -1150,6 +1194,7 @@ pub fn join(walls: &[PlanWall], me: usize) -> Joined {
             | Joint::Through { other, .. }
             | Joint::Crossed { other } => other,
             Joint::Abuts { through, .. } | Joint::Cut { through } => through,
+            Joint::Stops { at, .. } => at,
         })
         .collect();
     with.sort_unstable();

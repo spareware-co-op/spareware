@@ -11,6 +11,7 @@ import { liveRibbon } from './ribbon.js';
 import { clearProblems, watchHeldControls } from './problems.js';
 import { drawPlan, plan } from './plan.js';
 import { takeOverNavigation } from './nav2d.js';
+import { listenForMenus } from './menu.js';
 import { listenForShortcuts } from './shortcuts.js';
 import { deleteChosen, followSelect } from './selection.js';
 import { threeD } from './viewport3d.js';
@@ -88,6 +89,8 @@ function takeOverTheFrame() {
   // each tab its own place; and the two-letter shortcuts every command registers (register.shortcuts).
   takeOverNavigation();
   listenForShortcuts();
+  // The right-click menu in a view, each tool's rows its own (register.menus).
+  listenForMenus();
   // The demo's Ctrl+Z and Ctrl+Y, and its command palette, call these.
   ACT.undo = () => ACT.stackundo();
   ACT.redo = () => ACT.stackredo();

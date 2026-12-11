@@ -112,6 +112,11 @@ const KINDS = {
   // three each, typed with no Enter; a command may have several), `run()` what it does, and `when()`
   // true while it can run (none: always). The first entry with the letters typed runs.
   shortcuts: { req: { id: 's', label: 's', keys: 'a', run: 'f' }, opt: { order: 'n', when: 'f' } },
+  // Entries of the right-click menu in a view (core/menu.js): `items(event)` gives this entry's rows
+  // for the right-click `event` (what is under the pointer is `event.target`), each `{ label, run }`
+  // with `key` its underlined letter and `disabled` true to show it greyed, or undefined for none.
+  // Each entry's rows are a group of the menu, a line between groups, in `order`.
+  menus: { req: { id: 's', items: 'f' }, opt: { order: 'n' } },
   // A dialog of the Manage tab, by the name it is opened with.
   // `title` is the dialog's heading and `load(base, get)` (awaited) reads its data from the model's URL `base`
   // with `get` (the page's api call) into `m.data`: a tool that has both needs nothing in core/dialogs.js.

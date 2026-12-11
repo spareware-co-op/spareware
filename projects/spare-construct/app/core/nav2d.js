@@ -722,6 +722,23 @@ for (const shortcut of [
   register.shortcuts({ ...shortcut, when: in2d });
 }
 
+// The zoom rows of the right-click menu (core/menu.js), in the other program's words and order
+// (construct-standard 01-the-page.md 9.3, read 6 Dec), on the 2D view shown. Its Next Pan/Zoom has
+// no counterpart here yet.
+register.menus({
+  id: 'nav2d-zoom',
+  order: 800,
+  items: () =>
+    in2d()
+      ? [
+          { label: 'Zoom In Region', run: onShown(beginRegion) },
+          { label: 'Zoom Out (2x)', run: onShown(zoomOutByTwo) },
+          { label: 'Zoom To Fit', run: onShown((view) => moveTo(view, FIT)) },
+          { label: 'Previous Pan/Zoom', run: onShown(goBack) },
+        ]
+      : undefined,
+});
+
 export {
   DRAG_PER_100_PX, FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, NOTCH, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf,
   movedFrom, panBy, placeForBox, placeOnArrival, pointIn, refit, regionHolds, samePlace, takeOverNavigation, wheelIntent, zoomAbout, zoomWords,

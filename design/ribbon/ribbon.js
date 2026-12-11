@@ -221,6 +221,11 @@ const store = {
 const keyOf = it => it.id || it.domId || [it.act || 'run', it.a == null ? '' : it.a, it.label].join('|');
 /* Extra data attributes a page's own handlers read, for example {cmd: 'bold'} becomes data-cmd="bold". */
 const dataAttrs = d => Object.entries(d).map(([k, v]) => ` data-${k.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}="${esc(v)}"`).join('');
+/* A menu row's words with its letter underlined: the first of that letter, any case. */
+const keyed = (words, key) => {
+  const i = String(words).toLowerCase().indexOf(String(key).toLowerCase());
+  return i < 0 ? esc(words) : `${esc(words.slice(0, i))}<u>${esc(words.slice(i, i + 1))}</u>${esc(words.slice(i + 1))}`;
+};
 const focusables = el => Array.from(el.querySelectorAll('button:not([disabled]),[tabindex="0"]')).filter(b => b.offsetParent !== null);
 
 /* ---------- the ribbon ---------- */
@@ -341,7 +346,8 @@ class Ribbon {
     }
     if (size === 'm') {
       const role = it.pressed != null ? `menuitemcheckbox" aria-checked="${!!it.pressed}` : 'menuitem';
-      return `<button type="button" class="rb-mi" role="${role}" data-rk="${esc(rk)}"${act}${dis}${it.tip ? ` title="${esc(it.tip)}"` : ''}>${it.pressed != null ? `<span class="rb-mck">${it.pressed ? icon('check') : ''}</span>` : ''}${ic}<span class="rb-l">${esc(it.label)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ''}</button>`;
+      const key = it.key ? ` data-rb-key="${esc(String(it.key).toLowerCase())}"` : '';
+      return `<button type="button" class="rb-mi" role="${role}" data-rk="${esc(rk)}"${key}${act}${dis}${it.tip ? ` title="${esc(it.tip)}"` : ''}>${it.pressed != null ? `<span class="rb-mck">${it.pressed ? icon('check') : ''}</span>` : ''}${ic}<span class="rb-l">${it.key ? keyed(it.label, it.key) : esc(it.label)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ''}</button>`;
     }
     const cls = size === 'q' ? 'rb-q' : 'rb-' + size;
     if (it.menu && it.split && size === 'lg') {
@@ -453,6 +459,11 @@ class Ribbon {
     if (e.key === 'Tab') { this.closePop(true); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const j = i < 0 ? 0 : (i + (e.key === 'ArrowDown' ? 1 : -1) + L.length) % L.length; if (L[j]) L[j].focus(); }
     if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); const f = e.key === 'Home' ? L[0] : L[L.length - 1]; if (f) f.focus(); }
+    // A row's letter (`key`, underlined in its words) runs it, as a menu's letters do on the desktop.
+    if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && this.pop) {
+      const row = Array.from(this.pop.el.querySelectorAll('[data-rb-key]')).find(b => b.dataset.rbKey === e.key.toLowerCase() && b.getAttribute('aria-disabled') !== 'true');
+      if (row) { e.preventDefault(); e.stopPropagation(); row.click(); }
+    }
   }
   toggleMenu(trigger, items) {
     if (this.pop && this.pop.trigger === trigger) { this.closePop(); return; }
@@ -468,6 +479,23 @@ class Ribbon {
     this.place(el, trigger, opts && opts.right);
     this.openPop(el, trigger);
     const c = el.querySelector('[aria-checked="true"]'); if (c) c.focus();
+  }
+  /* A menu at a point of the screen, as a right-click menu: the same rows, keys and look as the
+     ribbon's other menus, one open at a time, kept inside the window. Rows of `run` run there. */
+  openMenuAt(x, y, items, label) {
+    const el = document.createElement('div');
+    el.className = 'rb-menu';
+    el.setAttribute('role', 'menu');
+    el.setAttribute('aria-label', label || 'Menu');
+    el.innerHTML = (items || []).map(it => this.btn(it, 'm')).join('');
+    el.style.left = '0px';
+    el.style.top = '0px';
+    document.body.appendChild(el);
+    const w = el.offsetWidth, h = el.offsetHeight;
+    el.style.left = Math.round(Math.max(8, Math.min(x, innerWidth - w - 8))) + 'px';
+    el.style.top = Math.round(Math.max(8, y + h > innerHeight - 8 ? y - h : y)) + 'px';
+    this.openPop(el, null);
+    return el;
   }
   toggleFlyout(trigger) {
     if (this.pop && this.pop.trigger === trigger) { this.closePop(); return; }
