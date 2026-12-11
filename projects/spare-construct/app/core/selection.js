@@ -39,6 +39,7 @@ import { C, api, modelUrl, openKey, say } from './state.js';
 import { entries, firstAnswer, register } from './registry.js';
 import { canEdit, manage, problem } from './problems.js';
 import { drawPlan, toModel } from './plan.js';
+import { openManage, renderManage } from './dialogs.js';
 
 /** The command that deletes a selection. */
 const DELETE = 'modify.delete';
@@ -176,6 +177,7 @@ function choose(ids, primary) {
   } finally {
     keeping = false;
   }
+  statusBar(); // the count of what is chosen, at its right (register.statusParts, below)
 }
 
 /** What `select` does to the selection (core/frame.js): one thing chosen, or none, unless this file chose. */
@@ -710,7 +712,7 @@ function ribbon(config) {
       label: 'Multi-Select',
       panels: [
         { label: 'Multi-select', items: [{ label: 'Delete', icon: 'del', act: 'stackdeletemany', kbd: 'Delete' }] },
-        { label: 'Selection', items: [{ label: 'Deselect', icon: 'x', act: 'deselect' }] },
+        { label: 'Selection', items: [{ label: 'Filter', icon: 'filter', act: 'stackselectionfilterdialog', tip: 'Keep only the categories ticked of what is chosen.' }, { label: 'Deselect', icon: 'x', act: 'deselect' }] },
       ],
     });
   }
@@ -724,6 +726,110 @@ function ribbon(config) {
     ],
   });
 }
+
+// --- The right-click menu, the count on the status bar and the Filter dialog ---
+// (01-the-page.md section 4: line 5, Select All Instances on the right-click menu and SA; line 6, the
+// count at the right of the status bar and the Filter dialog; line 7, Select Previous on the menu.)
+
+const inAView = () => Boolean(C.model) && ['plan', '3d'].includes(S.screen);
+
+/** The right-click menu's selection entries; Visible in View reads the plan's drawing, so not in 3D yet. */
+function menuItems() {
+  if (!inAView()) return undefined;
+  const typed = selected().some(typeOf);
+  return [
+    { label: 'Select Previous', act: 'stackselectprevious', disabled: !previous.size },
+    {
+      label: 'Select All Instances',
+      disabled: !typed,
+      items: [
+        { label: 'Visible in View', act: 'stackselectinview', disabled: !typed || S.screen !== 'plan' },
+        { label: 'In Entire Project', act: 'stackselectinmodel', disabled: !typed },
+      ],
+    },
+  ];
+}
+
+/** The count of what is chosen (":0" with nothing); a press opens the Filter dialog while something is. */
+function countHtml() {
+  if (!inAView()) return '';
+  const n = selected().length;
+  const off = n ? '' : ' disabled';
+  return `<button type="button" class="st-filter" data-act="stackselectionfilterdialog" data-selection-total="${n}" title="Filter" aria-label="Filter: ${n} chosen"${off}><span aria-hidden="true">&#x29E9;</span>:${n}</button>`;
+}
+
+/** The category a chosen thing is named by: the first part of what the status bar calls it (category : type). */
+const categoryOf = (words) => words.split(' : ')[0] || 'Element';
+
+ACT.stackselectionfilterdialog = () => {
+  if (selected().length) openManage('selection-filter');
+};
+
+/** The Filter dialog: each category of what is chosen with its count and a tick, all ticked at first. */
+function filterHtml(m) {
+  m.form.off ??= new Set();
+  const off = m.form.off;
+  const rows = m.data.counts
+    .map(([category, n]) => {
+      const tick = off.has(category) ? '' : ' checked';
+      return `<tr data-filter-category="${esc(category)}"><td><label><input type="checkbox" data-chg="stackfiltertick" data-category="${esc(category)}"${tick}> ${esc(category)}</label></td><td class="num">${n}</td></tr>`;
+    })
+    .join('');
+  const total = m.data.counts.reduce((sum, [category, n]) => sum + (off.has(category) ? 0 : n), 0);
+  const all = off.size === 0 ? ' disabled' : '';
+  const none = off.size === m.data.counts.length ? ' disabled' : '';
+  return (
+    `<table class="props" data-filter-dialog><thead><tr><th>Category</th><th>Count</th></tr></thead><tbody>${rows}</tbody></table>` +
+    `<div class="pad"><button class="btn sm" data-act="stackfiltercheckall"${all}>Check All</button> <button class="btn sm" data-act="stackfilterchecknone"${none}>Check None</button></div>` +
+    `<p class="small" data-filter-total="${total}">Total Selected Items: ${total}</p>` +
+    `<div class="pad"><button class="btn" data-act="stackfilterok">OK</button> <button class="btn" data-act="dgclose">Cancel</button></div>`
+  );
+}
+
+const filterOpen = () => (C.manage?.which === 'selection-filter' && C.manage.data ? C.manage : null);
+CHG.stackfiltertick = (input) => {
+  const m = filterOpen();
+  if (!m) return;
+  if (input.checked) m.form.off.delete(input.dataset.category);
+  else m.form.off.add(input.dataset.category);
+  renderManage();
+};
+ACT.stackfiltercheckall = () => {
+  const m = filterOpen();
+  if (!m) return;
+  m.form.off.clear();
+  renderManage();
+};
+ACT.stackfilterchecknone = () => {
+  const m = filterOpen();
+  if (!m) return;
+  m.form.off = new Set(m.data.counts.map(([category]) => category));
+  renderManage();
+};
+// OK keeps chosen only what is of a category ticked (none ticked: nothing stays chosen).
+ACT.stackfilterok = () => {
+  const m = filterOpen();
+  if (!m) return;
+  const kept = m.data.named.filter(([, category]) => !m.form.off.has(category)).map(([id]) => id);
+  ACT.dgclose();
+  changeBy('replace', new Map(kept.map((id) => [id, kindNamed(id)])), S.sel);
+};
+
+register.menus({ id: 'selection', order: 20, items: menuItems });
+register.shortcuts({ id: 'select-all-instances', label: 'Select all instances in entire project', keys: ['SA'], run: () => instances('model'), when: inAView });
+register.statusParts({ id: 'selection-count', order: 100, html: countHtml });
+register.dialogs({
+  id: 'selection-filter',
+  title: 'Filter',
+  // Each chosen thing's category, as the status bar names it, counted by category in name order.
+  load: async () => {
+    const named = await Promise.all(selected().map(async (id) => [id, categoryOf(await wordsFor(id))]));
+    const counts = new Map();
+    for (const [, category] of named) counts.set(category, (counts.get(category) ?? 0) + 1);
+    return { named, counts: [...counts].sort(([a], [b]) => a.localeCompare(b)) };
+  },
+  html: filterHtml,
+});
 
 // What this file plugs into the core with (core/registry.js).
 register.layers({ id: 'selection-box', order: 990, over: () => boxSvg() });

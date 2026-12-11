@@ -124,6 +124,14 @@ const KINDS = {
   // A part of Your account, under who is signed in (core/frame.js): `html()` is asked each time it
   // opens, in order, and gives the part's markup, or '' when it has nothing for this person.
   accountParts: { req: { id: 's', html: 'f' }, opt: { order: 'n' } },
+  // A group of the right-click menu over a view (core/context-menu.js): `items()` is asked, in order,
+  // each time the menu opens, and gives the group's entries, or undefined when it has none now. An
+  // entry is { label, act } (a command of ACT, by name) or { label, run }, with `disabled` true to grey
+  // it, or { label, items } for a submenu of such entries. A line parts each group from the next.
+  menus: { req: { id: 's', items: 'f' }, opt: { order: 'n' } },
+  // A part at the right of the status bar (core/frame.js): `html()` is asked, in order, each time the
+  // status bar is drawn, and gives the part's markup, or '' when it has nothing to show.
+  statusParts: { req: { id: 's', html: 'f' }, opt: { order: 'n' } },
 };
 
 const TYPE_OK = {
