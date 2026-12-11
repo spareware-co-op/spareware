@@ -20,8 +20,8 @@
 //! | `floor.type.duplicate` | `type`, `new`, `name` | A copy of the floor type, layers and all, as `type.duplicate` |
 //! | `floor.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a floor is of it |
 //! | `floor.defaults` | none (`{}`) | Each of construct-slabs' default floor types the document lacks (by ID, or by name among its floor types), as `floor.type.create` makes one; nothing when it lacks none |
-//! | `floor.create` | `element`, `name` (default the ID), `type`, `level`, `offset` (default `0`), `boundary` or `lines` | A new floor |
-//! | `floor.boundary` | `element`, `boundary` or `lines` | The floor: its boundary |
+//! | `floor.create` | `element`, `name` (default the ID), `type`, `level`, `offset` (default `0`), `boundary` or `lines`, `slope` (optional, as `floor.slope`'s) | A new floor |
+//! | `floor.boundary` | `element`, `boundary`, or `lines` and `slope` (optional) | The floor: its boundary; sent as a sketch's `lines`, its slope too (the sketch's slope arrow, or none) |
 //! | `floor.dimension` | `element`, `constraint` (its number in the sketch), `value` (typed length) | The floor: a sketched outline's dimension changed and the outline solved again |
 //! | `floor.slope` | `element`, `slope`: `{"tail":[x, y],"head":[x, y],"at_tail":len}` and `"at_head":len` or `"gradient":{"rise":n,"run":n}` | The floor: its slope arrow, set or changed |
 //! | `floor.slope.clear` | `element` | The floor: its slope taken away |
@@ -728,7 +728,18 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> 
         Ok(boundary) => boundary,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let record = floor_record(&id, run.document, &name, &type_id, &tie, &boundary);
+    let mut record = floor_record(&id, run.document, &name, &type_id, &tie, &boundary);
+    // A sketch's slope arrow (piece A247): the new floor is made sloped, in the one step.
+    if let Some(sent) = args.slope {
+        let arrow = match slope_arrow(sent) {
+            Ok(arrow) => arrow,
+            Err(refusal) => return Ok(Err(format!("{name}'s slope: {refusal}"))),
+        };
+        record = match with_slope(record, Some(arrow)) {
+            Ok(record) => record,
+            Err(e) => return Ok(Err(why(e))),
+        };
+    }
     if let Err(refusal) = run.buildable(&record).await? {
         return Ok(Err(refusal));
     }
@@ -784,14 +795,32 @@ async fn set_boundary<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         return Ok(Err(format!("{} is not a floor.", before.name)));
     }
     let name = before.name.clone();
+    let sketched = args.lines.is_some();
+    if args.slope.is_some() && !sketched {
+        return Ok(Err(
+            "A slope comes with a sketch's lines (`lines`), or by floor.slope.".to_owned(),
+        ));
+    }
     let boundary = match outline(args.boundary, args.lines.as_deref(), &name) {
         Ok(boundary) => boundary,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let record = match with_boundary(before, &boundary) {
+    let mut record = match with_boundary(before, &boundary) {
         Ok(record) => record,
         Err(e) => return Ok(Err(why(e))),
     };
+    // A sketch is the whole of what Edit Boundary shows (piece A247): its slope arrow, or none,
+    // is the floor's slope.
+    if sketched {
+        let arrow = match args.slope.map(slope_arrow).transpose() {
+            Ok(arrow) => arrow,
+            Err(refusal) => return Ok(Err(format!("{name}'s slope: {refusal}"))),
+        };
+        record = match with_slope(record, arrow) {
+            Ok(record) => record,
+            Err(e) => return Ok(Err(why(e))),
+        };
+    }
     if let Err(refusal) = run.buildable(&record).await? {
         return Ok(Err(refusal));
     }

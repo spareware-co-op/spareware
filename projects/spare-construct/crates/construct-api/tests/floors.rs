@@ -1437,3 +1437,92 @@ async fn a_sketched_outline_is_made_from_a_sketch_and_changed_by_its_dimension()
     assert!(refused.starts_with("F-2's boundary: "), "{refused}");
     assert!(stack.record("F-2").await.is_none());
 }
+
+/// A slope arrow drawn in sketch mode (piece A247; construct-standard 04, F): sent with the
+/// sketch's lines, `floor.create` makes the floor sloped in its one step, and `floor.boundary`
+/// takes the sketch's arrow as the floor's slope, or clears it when the sketch has none; a slope
+/// with loops rather than lines is refused; nothing refused is written.
+#[tokio::test]
+async fn a_sketchs_slope_arrow_slopes_the_floor_it_makes_or_edits() {
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let square = json!([
+        sketch_line("s-1", (0, 0), (4000, 0)),
+        sketch_line("s-2", (4000, 0), (4000, 3000)),
+        sketch_line("s-3", (4000, 3000), (0, 3000)),
+        sketch_line("s-4", (0, 3000), (0, 0)),
+    ]);
+    let fall =
+        json!({ "tail": ["0", "0"], "head": ["4000", "0"], "at_tail": "0", "at_head": "-40 mm" });
+    let args = json!({ "element": "F-1", "type": CONCRETE, "level": "L-1", "lines": square,
+                       "slope": fall });
+    stack.edit("floor.create", args).await.unwrap();
+    let sloped = stack.record("F-1").await.unwrap();
+    assert!(sloped.recipe.args.contains_key("slope"));
+    assert_eq!(
+        stack.bounds("F-1").await,
+        Ok(([0, 0, -241], [4000, 3000, 0]))
+    );
+
+    // Edit Boundary with the arrow kept: still sloped; without it: flat.
+    let kept = json!({ "element": "F-1", "lines": square, "slope": fall });
+    stack.edit("floor.boundary", kept).await.unwrap();
+    assert!(
+        stack
+            .record("F-1")
+            .await
+            .unwrap()
+            .recipe
+            .args
+            .contains_key("slope")
+    );
+    stack
+        .edit(
+            "floor.boundary",
+            json!({ "element": "F-1", "lines": square }),
+        )
+        .await
+        .unwrap();
+    assert!(
+        !stack
+            .record("F-1")
+            .await
+            .unwrap()
+            .recipe
+            .args
+            .contains_key("slope")
+    );
+    assert_eq!(
+        stack.bounds("F-1").await,
+        Ok(([0, 0, -200], [4000, 3000, 0]))
+    );
+
+    let before = stack.rows("piece").await;
+    let refused = stack
+        .edit(
+            "floor.boundary",
+            json!({ "element": "F-1", "boundary": rectangle(4000, 3000), "slope": fall }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "A slope comes with a sketch's lines (`lines`), or by floor.slope."
+    );
+    let both = json!({ "tail": ["0", "0"], "head": ["4000", "0"], "at_tail": "0",
+                       "at_head": "-40 mm", "gradient": { "rise": -1, "run": 100 } });
+    let refused = stack
+        .edit(
+            "floor.create",
+            json!({ "element": "F-2", "type": CONCRETE, "level": "L-1", "lines": square,
+                    "slope": both }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "F-2's slope: A slope is its height at the head or a rise over a run, not both."
+    );
+    assert_eq!(stack.rows("piece").await, before);
+}
