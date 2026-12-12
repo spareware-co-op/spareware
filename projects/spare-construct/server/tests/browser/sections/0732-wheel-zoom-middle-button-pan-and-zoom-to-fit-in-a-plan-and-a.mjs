@@ -420,15 +420,25 @@ const nvNear = (a, b) => Math.abs(a / b - 1) < 2e-7;
 // is being filled again. Earlier sections leave elements whose loads and asks again can still be
 // coming, and each that lands can change the plan's fit box, and with it the scale ZR zooms from
 // (a box measured before it and zoomed after it does not match).
-const nvSettled = (page) =>
-  page.waitForFunction(
-    () =>
-      window.spare.pending.length === 0 &&
-      [...window.spare.applying.values()].every((seqs) => seqs.size === 0) &&
-      ![...window.spare.elements.values()].some((piece) => piece.filling),
+// A page loaded afresh (a run started from a saved state) is still taking the model's pieces in,
+// so the plan's fit box also has to have held still a second.
+const nvSettled = async (page) => {
+  await page.waitForFunction(
+    () => {
+      const box = JSON.stringify(VB[S.view] ?? null);
+      const now = performance.now();
+      if (window.nvFitSeen?.box !== box) window.nvFitSeen = { box, since: now };
+      return (
+        now - window.nvFitSeen.since >= 1000 &&
+        window.spare.pending.length === 0 &&
+        [...window.spare.applying.values()].every((seqs) => seqs.size === 0) &&
+        ![...window.spare.elements.values()].some((piece) => piece.filling)
+      );
+    },
     null,
-    { timeout: 30000 },
+    { timeout: 30000, polling: 100 },
   );
+};
 // ZR to the box between two screen points: how near the plan will be, and the model point at its
 // middle, measured on a settled plan.
 const nvRegionOf = async ([first, second]) => {
@@ -441,7 +451,8 @@ const nvRegionOf = async ([first, second]) => {
   const mag = await nvMag();
   const wanted = Math.min(now.width / Math.abs(second[0] - first[0]), now.height / Math.abs(second[1] - first[1]));
   const zoom = Math.min(100, Math.max(0.25, now.zoom * wanted));
-  return { mag: (mag * zoom) / now.zoom, middle: [(a.x + b.x) / 2, (a.y + b.y) / 2] };
+  const fit = await anna.evaluate(() => ({ view: S.view, box: VB[S.view] }));
+  return { mag: (mag * zoom) / now.zoom, middle: [(a.x + b.x) / 2, (a.y + b.y) / 2], fit };
 };
 // Waits until the plan is shown as near as `region` says.
 const nvZoomedToRegion = async (region) => {
@@ -451,7 +462,8 @@ const nvZoomedToRegion = async (region) => {
     if (nvNear(mag, region.mag)) return mag;
     await ben.waitForTimeout(100);
   }
-  throw new Error(`FAILED: the plan is zoomed to the box (${region.mag} px a mm; it shows ${mag} px a mm)`);
+  const fit = await anna.evaluate(() => ({ view: S.view, box: VB[S.view], zoom: S.zoom, zc: S.zc, pieces: window.spare.elements.size }));
+  throw new Error(`FAILED: the plan is zoomed to the box (${region.mag} px a mm; it shows ${mag} px a mm; the fit when measured ${JSON.stringify(region.fit)}, now ${JSON.stringify(fit)})`);
 };
 // Whether the plan shows a region: how near, and its viewBox's middle at the region's.
 const nvShowsRegion = async (region) => {
