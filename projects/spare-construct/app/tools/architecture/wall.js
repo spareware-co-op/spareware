@@ -283,11 +283,15 @@ CHG.stackwalltop = (select) => {
 CHG.stackwallheight = (input) => {
   C.wallTool.height = input.value;
 };
+// A typed offset is taken and the field let go of, so the palette can redraw (it does not while a
+// field of it is being typed in), as a parameter's field does.
 CHG.stackwalloffset = (input) => {
   C.wallTool.offset = input.value;
+  input.blur();
 };
 CHG.stackwalltopoffset = (input) => {
   C.wallTool.topOffset = input.value;
+  input.blur();
 };
 CHG.stackwallline = (select) => {
   C.wallTool.line = select.value;
