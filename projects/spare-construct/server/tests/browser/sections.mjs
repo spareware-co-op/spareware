@@ -232,7 +232,13 @@ export async function runSections(here = path.dirname(fileURLToPath(import.meta.
     if (!process.env.SECTIONS_RESTORED) fail('the runner did not restore the state first (SECTIONS_RESTORED)');
   } else if (saving) {
     fs.mkdirSync(saveTo, { recursive: true });
-    for (const old of fs.readdirSync(saveTo)) if (/^s(\d\d|-[0-9a-f]{12})$/.test(old)) fs.rmSync(path.join(saveTo, old), { recursive: true });
+    // A whole run from the seed makes every state anew, so it clears the old ones first. A targeted
+    // run (SECTION_STATES_TARGETED) runs its stretches one after another on one folder of states, and
+    // a stretch from the seed must leave the states the later stretches start on: it overwrites only
+    // those it saves itself (main's run 47810105465: its first stretch, from the seed, emptied the
+    // folder, and the second found no state after "Formulas, on the page").
+    if (!process.env.SECTION_STATES_TARGETED)
+      for (const old of fs.readdirSync(saveTo)) if (/^s(\d\d|-[0-9a-f]{12})$/.test(old)) fs.rmSync(path.join(saveTo, old), { recursive: true });
   }
   if (saving && !process.env.STACK_SAVE) fail('STACK_SAVE is not set');
 
