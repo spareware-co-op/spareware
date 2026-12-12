@@ -344,8 +344,10 @@ function dimensionsSvg() {
   let svg = '';
   const faces = host.refs.filter((r) => r.key === 'exterior' || r.key === 'interior').map((r) => r.at);
   if (kind === 'wall') {
-    // The length, on the side away from the first neighbour, off the wall's face.
-    const side = shown[0]?.side === 1 ? -1 : 1;
+    // The length, on the wall's interior side, off that face: its flip arrows are off the exterior.
+    const exteriorAt = refAt(host.refs, 'exterior')?.at ?? 0;
+    const interiorAt = refAt(host.refs, 'interior')?.at ?? 0;
+    const side = interiorAt >= exteriorAt ? 1 : -1;
     const face = side > 0 ? Math.max(...faces) : Math.min(...faces);
     const off = face + side * LENGTH_OFFSET_PX * px;
     const centre = centreOf(host.refs);
@@ -357,9 +359,11 @@ function dimensionsSvg() {
     const keep = point(off + side * 4 * mm * STEPS_PER_MM, host.span / 2 + 34 * px);
     svg += `<g class="tempdim" data-tempdim="length"><line class="dim-w" x1="${w0[0]}" y1="${w0[1]}" x2="${l0[0]}" y2="${l0[1]}"/><line class="dim-w" x1="${w1[0]}" y1="${w1[1]}" x2="${l1[0]}" y2="${l1[1]}"/><line class="dim-line" x1="${l0[0]}" y1="${l0[1]}" x2="${l1[0]}" y2="${l1[1]}"/><text class="dimt" x="${lm[0]}" y="${lm[1]}" font-size="${font}" text-anchor="middle" transform="rotate(${turn} ${lm[0]} ${lm[1]})">${text(host.span / STEPS_PER_MM)}</text>${keepSvg('length', keep, mm)}</g>`;
     shown.forEach((s, k) => {
-      const [p, q] = [point(s.mine.at, host.span / 2), point(s.theirs.at, host.span / 2)];
-      const t = point((s.mine.at + s.theirs.at) / 2, host.span / 2 + 6 * px);
-      const keepAt = point((s.mine.at + s.theirs.at) / 2, host.span / 2 + 22 * px);
+      // A distance runs square to the wall a little along from its middle, clear of the flip arrows.
+      const along = host.span / 2 + 48 * px;
+      const [p, q] = [point(s.mine.at, along), point(s.theirs.at, along)];
+      const t = point((s.mine.at + s.theirs.at) / 2, along + 6 * px);
+      const keepAt = point((s.mine.at + s.theirs.at) / 2, along + 22 * px);
       const across = upright(frame.along);
       const keepable = s.mine.feature && s.theirs.feature;
       svg += `<g class="tempdim" data-tempdim="${k}" data-side="${s.side}" data-to="${s.other}" data-mine="${s.mine.key}" data-theirs="${s.theirs.key}"><line class="dim-line" x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}"/>${handleSvg(k, 'mine', p, mm)}${handleSvg(k, 'theirs', q, mm)}<text class="dimt ${found.placing ? 'tempdim-shown' : 'tempdim-value'}" data-tempdim="${k}" x="${t[0]}" y="${t[1]}" font-size="${font}" text-anchor="middle" transform="rotate(${across} ${t[0]} ${t[1]})">${text(s.value)}</text>${keepable ? keepSvg(k, keepAt, mm) : ''}</g>`;

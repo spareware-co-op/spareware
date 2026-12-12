@@ -228,6 +228,9 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
    are; a distance's value is pressed to type a new one, a witness handle to step or drag it, the
    small mark to keep the distance as a dimension. */
 .dw .listening .dim-line, .dw .tempdim .dim-line { stroke: var(--app-strong); }
+/* Only a value, a witness handle and the keep mark take a press: the lines and the rest pass it to
+   what is under them (a wall's flip arrows sit off the middle of its face). */
+.dw .listening, .dw .tempdim { pointer-events: none; }
 .dw .listening-arc { fill: none; }
 .dw .tempdim-value { pointer-events: auto; cursor: text; fill: var(--app-strong); }
 .dw .tempdim-witness { pointer-events: auto; cursor: pointer; fill: var(--paper, #fff); stroke: var(--app-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; }
