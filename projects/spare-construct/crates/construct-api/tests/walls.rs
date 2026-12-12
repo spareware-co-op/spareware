@@ -1150,6 +1150,69 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
         .await
         .unwrap_err();
     assert!(refused.contains("not an end"), "{refused}");
+    // The ends of every wall at one joint, in one edit and one undo (the Wall Joins tool's Disallow
+    // join, piece A215), each wall's record claimed; refused in words where the joint is not named
+    // once.
+    let joint = json!({
+        "joint": [{ "element": "W-1", "at": "end" }, { "element": "W-2", "at": "start" }],
+        "allow": false
+    });
+    undone_and_redone(&stack, "wall.join.end", joint).await;
+    assert_eq!(
+        joining(&stack.record("W-1").await.unwrap()).unwrap()["disallow"],
+        json!(["end"])
+    );
+    assert_eq!(
+        joining(&stack.record("W-2").await.unwrap()).unwrap()["disallow"],
+        json!(["start", "end"])
+    );
+    let again = json!({
+        "joint": [{ "element": "W-1", "at": "end" }, { "element": "W-2", "at": "start" }],
+        "allow": true
+    });
+    stack.edit("wall.join.end", again).await.unwrap();
+    assert_eq!(
+        joining(&stack.record("W-2").await.unwrap()).unwrap()["disallow"],
+        json!(["end"])
+    );
+    let refused = stack
+        .edit_as(
+            "ben",
+            "wall.join.end",
+            json!({ "joint": [{ "element": "W-1", "at": "end" }], "allow": false }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused, "anna is working on this.");
+    for (args, words) in [
+        (
+            json!({ "joint": [], "allow": false }),
+            "names no wall's end",
+        ),
+        (
+            json!({ "joint": [{ "element": "W-1", "at": "end" }, { "element": "W-1", "at": "start" }], "allow": false }),
+            "named twice",
+        ),
+        (
+            json!({ "joint": [{ "element": "W-1", "at": "side" }], "allow": false }),
+            "not an end",
+        ),
+        (
+            json!({ "element": "W-1", "at": "end", "joint": [{ "element": "W-1", "at": "end" }], "allow": false }),
+            "not both",
+        ),
+        (
+            json!({ "joint": [{ "element": "W-1", "at": "end" }] }),
+            "whether joins are allowed",
+        ),
+        (
+            json!({ "joint": [{ "element": "W-1", "at": "end" }, { "element": "W-77", "at": "end" }], "allow": false }),
+            "not in this model",
+        ),
+    ] {
+        let refused = stack.edit("wall.join.end", args.clone()).await.unwrap_err();
+        assert!(refused.contains(words), "{args}: {refused}");
+    }
     // A wall's wrapping at an end is refused while its type does not wrap at ends, in the other
     // program's words (Ben's claim on W-1 run out).
     stack.later();

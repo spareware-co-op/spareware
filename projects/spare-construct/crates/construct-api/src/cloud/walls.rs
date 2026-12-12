@@ -271,6 +271,8 @@ struct Args {
     at: Option<String>,
     /// `wall.join.end`'s answer.
     allow: Option<bool>,
+    /// `wall.join.end`'s ends of every wall at one joint, for one edit (the Wall Joins tool).
+    joint: Option<Vec<EndArgs>>,
     /// `wall.wrap`'s answer: whether the end `at` wraps.
     wrap: Option<bool>,
     /// `wall.type.wrap`'s wrapping at free ends.
@@ -284,6 +286,15 @@ struct Args {
     /// The element `wall.attach` attaches to, or `wall.detach` detaches from.
     #[serde(default, with = "kit_ops::id::option")]
     to: Option<Id>,
+}
+
+/// One end of one wall, as `wall.join.end`'s `joint` names it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndArgs {
+    #[serde(with = "kit_ops::id")]
+    element: Id,
+    at: String,
 }
 
 /// A wall type's layers and core as a person sends them, and its wrapping when it wraps.
@@ -623,6 +634,31 @@ impl<T: Txn> Run<'_, T> {
             claims: vec![claim],
             ..Applied::default()
         }))
+    }
+
+    /// Writes records whose pieces this person claims, as the command's whole result, refused
+    /// when it leaves a curtain system on a wall that no longer builds, as [`Run::put_checked`].
+    async fn put_all_checked(&mut self, records: &[Element]) -> Answer {
+        let mut held = Vec::with_capacity(records.len());
+        for record in records {
+            match self.claim(&record.id).await? {
+                Ok(claim) => held.push(claim),
+                Err(refusal) => return Ok(Err(refusal)),
+            }
+        }
+        let mut applied = Applied::default();
+        for (record, claim) in records.iter().zip(held) {
+            applied.changes.push(self.put(record).await?);
+            let claim =
+                claims::take(self.txn, self.project, self.document, &record.id, claim).await?;
+            applied.claims.push(claim);
+        }
+        let still =
+            curtains::systems_still_build(self.txn, self.project, self.document, None).await?;
+        if let Err(refusal) = still {
+            return Ok(Err(refusal));
+        }
+        Ok(Ok(applied))
     }
 
     /// [`Run::put_claimed`], refused when it leaves a curtain system on a wall that no longer
@@ -1068,32 +1104,67 @@ async fn join<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     run.put_checked(&record).await
 }
 
+/// The ends `wall.join.end` was sent, each wall's ID and end: `element` and `at`, or every one of
+/// `joint`; or why not.
+fn ends_sent(args: &Args) -> Result<Vec<(Id, WallEnd)>, String> {
+    let end_of = |at: &str| {
+        WallEnd::from_key(at)
+            .ok_or_else(|| format!("{at:?} is not an end of a wall: start or end."))
+    };
+    match (&args.joint, &args.element) {
+        (Some(_), Some(_)) => {
+            Err("Name one wall's end, or the ends at a joint, not both.".to_owned())
+        }
+        (Some(joint), None) => {
+            if joint.is_empty() {
+                return Err("The joint names no wall's end.".to_owned());
+            }
+            let mut out: Vec<(Id, WallEnd)> = Vec::with_capacity(joint.len());
+            for one in joint {
+                let end = end_of(&one.at)?;
+                if out.iter().any(|(id, _)| *id == one.element) {
+                    return Err(format!("{} is named twice at the joint.", one.element));
+                }
+                out.push((one.element.clone(), end));
+            }
+            Ok(out)
+        }
+        (None, _) => {
+            let id = need(args.element.clone(), "a wall")?;
+            let at = need(args.at.clone(), "an end: start or end")?;
+            Ok(vec![(id, end_of(&at)?)])
+        }
+    }
+}
+
+/// `wall.join.end`: joins allowed or not at one end of a wall, or at the ends of every wall at
+/// one joint in one edit (the Wall Joins tool's Allow join and Disallow join, job 28.36), each
+/// wall's record claimed.
 async fn join_end<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
-    let sent = (|| {
-        let id = need(args.element.clone(), "a wall")?;
-        let at = need(args.at.clone(), "an end: start or end")?;
-        let end = WallEnd::from_key(&at)
-            .ok_or_else(|| format!("{at:?} is not an end of a wall: start or end."))?;
+    let sent = ends_sent(&args).and_then(|ends| {
         let allow = need(args.allow, "whether joins are allowed there")?;
-        Ok::<_, String>((id, end, allow))
-    })();
-    let (id, end, allow) = match sent {
+        Ok::<_, String>((ends, allow))
+    });
+    let (ends, allow) = match sent {
         Ok(sent) => sent,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let wall = match layered_wall(run, &id).await? {
-        Ok(wall) => wall,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
-    let mut joining = match joining_of(&wall) {
-        Ok(joining) => joining,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
-    if let Some(slot) = joining.allowed.get_mut(end.index()) {
-        *slot = allow;
+    let mut records = Vec::with_capacity(ends.len());
+    for (id, end) in &ends {
+        let wall = match layered_wall(run, id).await? {
+            Ok(wall) => wall,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let mut joining = match joining_of(&wall) {
+            Ok(joining) => joining,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        if let Some(slot) = joining.allowed.get_mut(end.index()) {
+            *slot = allow;
+        }
+        records.push(with_arg(&wall, JOINING, joining.to_json()));
     }
-    let record = with_arg(&wall, JOINING, joining.to_json());
-    run.put_checked(&record).await
+    run.put_all_checked(&records).await
 }
 
 /// `wall.wrap`: a wall's wrapping switched on or off at one end, as the other program's control
