@@ -8,8 +8,10 @@ use crate::assembly::{Assembly, Side};
 use crate::error::WallError;
 use crate::layer::{Extends, Function, Layer};
 use crate::length;
+use crate::vertical::{Edge, Region, Rise, SAMPLE};
 use crate::wrap::{AtEnds, AtInserts, Wrapping};
 use construct_materials::MaterialId;
+use construct_params::Length;
 use serde::{Deserialize, Serialize};
 
 /// The owner tag of a wall type's system block.
@@ -28,6 +30,63 @@ struct Stored {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wrap: Option<StoredWrap>,
     layers: Vec<StoredLayer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vertical: Option<StoredVertical>,
+}
+
+/// A type's vertical structure (job 28.35): its Sample Height where it is not 6000 mm, and its
+/// regions where its layers change up its height.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredVertical {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sample: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    regions: Vec<StoredRegion>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredRegion {
+    layer: usize,
+    across: [String; 2],
+    up: [StoredRise; 2],
+    #[serde(default, skip_serializing_if = "Extends::is_none")]
+    extends: Extends,
+}
+
+/// A rise: `{"base":<length>}` up from the wall's base, `{"top":<length>}` down from its top.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum StoredRise {
+    Base(String),
+    Top(String),
+}
+
+impl StoredRise {
+    fn of(rise: Rise) -> Self {
+        match rise.from {
+            Edge::Base => Self::Base(length::write(rise.by)),
+            Edge::Top => Self::Top(length::write(rise.by)),
+        }
+    }
+
+    fn read(&self, what: &str) -> Result<Rise, WallError> {
+        let (from, text) = match self {
+            Self::Base(text) => (Edge::Base, text),
+            Self::Top(text) => (Edge::Top, text),
+        };
+        let by = length::read(text).ok_or_else(|| {
+            WallError::Malformed(format!("{what} {text:?} is not a stored length"))
+        })?;
+        Ok(Rise { from, by })
+    }
+}
+
+/// A stored length named `what`, or the refusal saying so.
+fn stored_length(text: &str, what: &str) -> Result<Length, WallError> {
+    length::read(text)
+        .ok_or_else(|| WallError::Malformed(format!("{what} {text:?} is not a stored length")))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -108,6 +167,21 @@ impl Assembly {
                     extends: layer.extends,
                 })
                 .collect(),
+            vertical: (self.sample() != SAMPLE || !self.regions().is_empty()).then(|| {
+                StoredVertical {
+                    sample: (self.sample() != SAMPLE).then(|| length::write(self.sample())),
+                    regions: self
+                        .regions()
+                        .iter()
+                        .map(|region| StoredRegion {
+                            layer: region.layer,
+                            across: region.across.map(length::write),
+                            up: region.up.map(StoredRise::of),
+                            extends: region.extends,
+                        })
+                        .collect(),
+                }
+            }),
         };
         serde_json::to_string(&stored).map_err(|error| WallError::Malformed(error.to_string()))
     }
@@ -164,8 +238,32 @@ impl Assembly {
                     .with_extends(layer.extends),
             );
         }
-        let assembly =
+        let mut assembly =
             Self::new(layers, stored.core.exterior, stored.core.interior)?.with_wrapping(wrapping);
+        if let Some(vertical) = &stored.vertical {
+            if let Some(sample) = &vertical.sample {
+                assembly = assembly.with_sample(stored_length(sample, "the Sample Height")?)?;
+            }
+            let mut regions = Vec::with_capacity(vertical.regions.len());
+            for (at, region) in vertical.regions.iter().enumerate() {
+                let what = format!("region {at}'s");
+                let [near, far] = &region.across;
+                let [bottom, top] = &region.up;
+                regions.push(Region {
+                    layer: region.layer,
+                    across: [
+                        stored_length(near, &format!("{what} depth"))?,
+                        stored_length(far, &format!("{what} depth"))?,
+                    ],
+                    up: [
+                        bottom.read(&format!("{what} bottom"))?,
+                        top.read(&format!("{what} top"))?,
+                    ],
+                    extends: region.extends,
+                });
+            }
+            assembly = assembly.with_regions(regions)?;
+        }
         if assembly.to_text()? != text {
             return Err(WallError::Malformed(
                 "the text is not in its one spelling".to_owned(),

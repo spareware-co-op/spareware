@@ -110,6 +110,25 @@ pub enum WallError {
         /// The layer's index from the exterior face.
         layer: usize,
     },
+    /// A type's regions break one of the rules of its vertical structure ([`crate::vertical`]).
+    BadRegions {
+        /// The layer the broken rule is about, by its index from the exterior face.
+        layer: usize,
+        /// The rule, in words.
+        rule: &'static str,
+    },
+    /// A Sample Height not above 0, or above [`crate::MOST_FIXED`].
+    BadSample {
+        /// The height asked for.
+        sample: Length,
+    },
+    /// A wall no taller than its type's regions allow ([`crate::Assembly::least_height`]).
+    ShorterThanType {
+        /// The wall's height.
+        height: Length,
+        /// The height it must be more than.
+        least: Length,
+    },
     /// A centreline falls between two steps of the length unit, so it has no exact offset.
     HalfNotExact {
         /// The line.
@@ -207,6 +226,77 @@ impl From<MaterialError> for WallError {
 }
 
 impl WallError {
+    /// The words of a refusal of a stacked wall type (piece A127).
+    fn stack_words(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooFewParts { parts } => write!(
+                f,
+                "a stacked wall type needs at least two parts, and it has {parts}"
+            ),
+            Self::TooManyParts { parts } => write!(
+                f,
+                "a stacked wall type holds at most {} parts, and it has {parts}",
+                crate::MOST_PARTS
+            ),
+            Self::NoRestPart => write!(
+                f,
+                "no part takes the rest of the wall's height: one part must"
+            ),
+            Self::TwoRestParts { first, second } => write!(
+                f,
+                "parts {first} and {second} both take the rest of the wall's height: one part may"
+            ),
+            Self::PartNotAboveZero { part } => write!(f, "part {part}'s height is not above 0"),
+            Self::StackTooTall { part } => write!(
+                f,
+                "the fixed parts up to part {part} add up to more than {}",
+                crate::MOST_FIXED
+            ),
+            Self::PartOffsetTooFar { part } => write!(
+                f,
+                "part {part} stands more than {} from the wall's line",
+                crate::MOST_TOTAL
+            ),
+            Self::NoSuchPart { part, parts } => {
+                write!(f, "there is no part {part}: the stack has {parts} parts")
+            }
+            Self::StackTooLow { height, fixed } => write!(
+                f,
+                "the wall is {height} tall and its fixed parts add up to {fixed}: it must be \
+                 taller, so that the part that takes the rest has a height"
+            ),
+            Self::StackedPart { part } => write!(
+                f,
+                "part {part} is not a wall type of layers: a stack is made of wall types, never \
+                 of another stack"
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    /// The words of a refusal of a type's vertical structure (job 28.35).
+    fn region_words(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadRegions { layer, rule } => write!(
+                f,
+                "the type's regions break a rule at layer {layer}: {rule}"
+            ),
+            Self::BadSample { sample } => write!(
+                f,
+                "a Sample Height of {sample} is not above 0 and at most {}",
+                crate::MOST_FIXED
+            ),
+            // The other program's words (read 12 Dec 2026), with its numbers in millimetres.
+            Self::ShorterThanType { height, least } => write!(
+                f,
+                "Wall is shorter than minimum height allowed by its type. It is {} and must be at least {}.",
+                bare(*height),
+                bare(*least)
+            ),
+            _ => Ok(()),
+        }
+    }
+
     /// The words of a broken rule of the shell order or of a layer's two flags.
     fn layer_rule_words(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -304,47 +394,16 @@ impl fmt::Display for WallError {
             Self::NoSuchLayer { layer, layers } => {
                 write!(f, "there is no layer {layer}: the type has {layers} layers")
             }
-            Self::TooFewParts { parts } => write!(
-                f,
-                "a stacked wall type needs at least two parts, and it has {parts}"
-            ),
-            Self::TooManyParts { parts } => write!(
-                f,
-                "a stacked wall type holds at most {} parts, and it has {parts}",
-                crate::MOST_PARTS
-            ),
-            Self::NoRestPart => write!(
-                f,
-                "no part takes the rest of the wall's height: one part must"
-            ),
-            Self::TwoRestParts { first, second } => write!(
-                f,
-                "parts {first} and {second} both take the rest of the wall's height: one part may"
-            ),
-            Self::PartNotAboveZero { part } => write!(f, "part {part}'s height is not above 0"),
-            Self::StackTooTall { part } => write!(
-                f,
-                "the fixed parts up to part {part} add up to more than {}",
-                crate::MOST_FIXED
-            ),
-            Self::PartOffsetTooFar { part } => write!(
-                f,
-                "part {part} stands more than {} from the wall's line",
-                crate::MOST_TOTAL
-            ),
-            Self::NoSuchPart { part, parts } => {
-                write!(f, "there is no part {part}: the stack has {parts} parts")
-            }
-            Self::StackTooLow { height, fixed } => write!(
-                f,
-                "the wall is {height} tall and its fixed parts add up to {fixed}: it must be \
-                 taller, so that the part that takes the rest has a height"
-            ),
-            Self::StackedPart { part } => write!(
-                f,
-                "part {part} is not a wall type of layers: a stack is made of wall types, never \
-                 of another stack"
-            ),
+            Self::TooFewParts { .. }
+            | Self::TooManyParts { .. }
+            | Self::NoRestPart
+            | Self::TwoRestParts { .. }
+            | Self::PartNotAboveZero { .. }
+            | Self::StackTooTall { .. }
+            | Self::PartOffsetTooFar { .. }
+            | Self::NoSuchPart { .. }
+            | Self::StackTooLow { .. }
+            | Self::StackedPart { .. } => self.stack_words(f),
             Self::Material(error) => error.fmt(f),
             Self::NotAWallType { category } => {
                 write!(f, "a type of category {} is not a wall type", category.0)
@@ -353,6 +412,9 @@ impl fmt::Display for WallError {
             Self::Malformed(why) => write!(f, "not a stored wall type: {why}"),
             Self::BadAttached(why) => write!(f, "not a wall's stored attachments: {why}"),
             // The other program's words (read 12 Dec 2026).
+            Self::BadRegions { .. } | Self::BadSample { .. } | Self::ShorterThanType { .. } => {
+                self.region_words(f)
+            }
             Self::AttachedThrough => f.write_str(
                 "Joining the highlighted wall to the highlighted element moves the wall's top below its bottom or its bottom above its top, or interferes with wall joins or holes in the wall.",
             ),
@@ -361,3 +423,9 @@ impl fmt::Display for WallError {
 }
 
 impl std::error::Error for WallError {}
+
+/// A length in millimetres with no unit, as the other program's message gives it.
+fn bare(length: Length) -> String {
+    let shown = length.to_string();
+    shown.strip_suffix(" mm").unwrap_or(&shown).to_owned()
+}

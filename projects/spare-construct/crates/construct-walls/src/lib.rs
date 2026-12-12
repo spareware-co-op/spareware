@@ -74,6 +74,7 @@ mod length;
 pub mod offsets;
 pub mod stack;
 pub mod stored;
+pub mod vertical;
 pub mod wall_type;
 pub mod wrap;
 
@@ -93,6 +94,7 @@ pub use stack::{
     is_stacked_type, new_stacked_type, stack_of, with_stack,
 };
 pub use stored::{FORMAT_VERSION, OWNER};
+pub use vertical::{Edge, Piece, Region, Rise, SAMPLE};
 pub use wall_type::{
     FLIPPED, LOCATION_LINE, add_parameters, assembly_of, location_line_value, new_wall_type,
     offsets_of, parameter_definitions, placement, with_assembly,

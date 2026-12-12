@@ -21,9 +21,10 @@
 //! positive toward the exterior side; a flipped wall negates every offset.
 
 use crate::error::WallError;
-use crate::layer::Layer;
+use crate::layer::{Extends, Layer};
 use crate::length::{ZERO, difference, half, negated, sum};
 use crate::offsets::{LocationLine, Offsets};
+use crate::vertical::{self, Piece, Region};
 use crate::wrap::Wrapping;
 use construct_materials::Materials;
 use construct_params::Length;
@@ -95,6 +96,11 @@ pub struct Assembly {
     wrapping: Wrapping,
     /// The depth of every layer face from the exterior finish face: `n + 1` of them.
     depths: Vec<Length>,
+    /// Its section's regions when its layers change up its height (job 28.35,
+    /// [`crate::vertical`]); none for the plain type.
+    regions: Vec<Region>,
+    /// The height its Edit Assembly's section preview draws it at.
+    sample: Length,
 }
 
 impl Assembly {
@@ -198,7 +204,134 @@ impl Assembly {
             interior,
             wrapping: Wrapping::default(),
             depths,
+            regions: Vec::new(),
+            sample: vertical::SAMPLE,
         })
+    }
+
+    /// The same type with its section cut into `regions` (job 28.35, [`crate::vertical`]): none,
+    /// or the plain type's (each layer's own thickness from base to top, which gives each layer
+    /// its region's extension), is the plain type.
+    ///
+    /// # Errors
+    /// [`WallError::BadRegions`] naming the layer and the rule broken, or
+    /// [`WallError::NoSuchLayer`]; [`WallError::BadRegions`] too for a type with regions whose
+    /// layers themselves extend (its regions say where it extends).
+    pub fn with_regions(&self, regions: Vec<Region>) -> Result<Self, WallError> {
+        if regions.is_empty() {
+            return Ok(Self {
+                regions,
+                ..self.clone()
+            });
+        }
+        vertical::check(&self.layers, &self.depths, &regions)?;
+        if vertical::plain(&self.layers, &self.depths, &regions) {
+            let mut layers = self.layers.clone();
+            for region in &regions {
+                if let Some(layer) = layers.get_mut(region.layer) {
+                    layer.extends = region.extends;
+                }
+            }
+            return Ok(Self {
+                layers,
+                regions: Vec::new(),
+                ..self.clone()
+            });
+        }
+        if let Some(at) = self.layers.iter().position(|l| !l.extends.is_none()) {
+            return Err(WallError::BadRegions {
+                layer: at,
+                rule: "a type whose layers change up its height extends its regions, not its layers",
+            });
+        }
+        Ok(Self {
+            regions: vertical::sorted(regions),
+            ..self.clone()
+        })
+    }
+
+    /// Its section's regions (job 28.35): none for the plain type, whose layers each run from the
+    /// wall's base to its top.
+    #[must_use]
+    pub fn regions(&self) -> &[Region] {
+        &self.regions
+    }
+
+    /// The height its section preview draws it at (the other program's Sample Height).
+    #[must_use]
+    pub fn sample(&self) -> Length {
+        self.sample
+    }
+
+    /// The same type drawn at `sample` in its section preview.
+    ///
+    /// # Errors
+    /// [`WallError::BadSample`] for a height not above 0 or above [`crate::MOST_FIXED`].
+    pub fn with_sample(&self, sample: Length) -> Result<Self, WallError> {
+        if sample <= ZERO || sample > crate::MOST_FIXED {
+            return Err(WallError::BadSample { sample });
+        }
+        Ok(Self {
+            sample,
+            ..self.clone()
+        })
+    }
+
+    /// How tall a wall of this type must be, more than this: its regions' farthest rise from the
+    /// base and farthest from the top, added (0 for the plain type).
+    #[must_use]
+    pub fn least_height(&self) -> Length {
+        vertical::least(&self.regions).unwrap_or(ZERO)
+    }
+
+    /// Whether some layer or region runs past the wall's top (`top`) or below its base: what makes
+    /// the wall's Top or Base Extension Distance editable (piece A252).
+    #[must_use]
+    pub fn extends_at(&self, top: bool) -> bool {
+        let at = |extends: Extends| if top { extends.top() } else { extends.bottom() };
+        self.layers.iter().any(|layer| at(layer.extends))
+            || self.regions.iter().any(|region| at(region.extends))
+    }
+
+    /// The regions of a wall of this type `height` tall, from the exterior face and up: the plain
+    /// type's one per layer with a thickness, its own thickness from 0 to `height`.
+    ///
+    /// # Errors
+    /// [`WallError::ShorterThanType`] for a wall no taller than [`Assembly::least_height`].
+    pub fn pieces(&self, height: Length) -> Result<Vec<Piece>, WallError> {
+        if self.regions.is_empty() {
+            return Ok(self
+                .layers
+                .iter()
+                .enumerate()
+                .filter(|(_, layer)| layer.thickness != ZERO)
+                .map(|(at, layer)| Piece {
+                    layer: at,
+                    across: [self.face_depth(at), self.face_depth(at.saturating_add(1))],
+                    up: [ZERO, height],
+                    extends: layer.extends,
+                })
+                .collect());
+        }
+        let least = self.least_height();
+        if height <= least {
+            return Err(WallError::ShorterThanType { height, least });
+        }
+        self.regions
+            .iter()
+            .map(|region| {
+                let [bottom, top] = region.up;
+                match (bottom.at(height), top.at(height)) {
+                    (Some(low), Some(high)) => Ok(Piece {
+                        layer: region.layer,
+                        across: region.across,
+                        up: [low, high],
+                        extends: region.extends,
+                    }),
+                    _ => Err(WallError::ShorterThanType { height, least }),
+                }
+            })
+            .collect()
     }
 
     /// The same type wrapping as `wrapping` says at its free ends and its inserts. Every choice
@@ -217,14 +350,35 @@ impl Assembly {
         self.wrapping
     }
 
-    /// [`Assembly::new`] keeping this type's wrapping: what every edit of the layers gives.
+    /// [`Assembly::new`] keeping this type's wrapping, Sample Height and regions: what every
+    /// edit of the layers gives. A type with regions keeps them through an edit that leaves every
+    /// layer face where it was (a material, a flag, a core boundary).
+    ///
+    /// # Errors
+    /// [`Assembly::new`]'s and [`Assembly::with_regions`]'s, and [`WallError::BadRegions`] for an
+    /// edit that moves a layer face of a type with regions: its layers and regions are sent
+    /// together.
     fn rebuilt(
         &self,
         layers: Vec<Layer>,
         exterior: usize,
         interior: usize,
     ) -> Result<Self, WallError> {
-        Self::new(layers, exterior, interior).map(|made| made.with_wrapping(self.wrapping))
+        let made = Self::new(layers, exterior, interior)?.with_wrapping(self.wrapping);
+        let made = Self {
+            sample: self.sample,
+            ..made
+        };
+        if self.regions.is_empty() {
+            return Ok(made);
+        }
+        if made.depths != self.depths {
+            return Err(WallError::BadRegions {
+                layer: 0,
+                rule: "a type whose layers change up its height takes a change of its layers' thicknesses with its regions",
+            });
+        }
+        made.with_regions(self.regions.clone())
     }
 
     /// The layers, from the exterior face to the interior face.
