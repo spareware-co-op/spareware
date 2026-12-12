@@ -1,7 +1,7 @@
 //! A number as a survey file writes it, read exactly to grid steps.
 //!
 //! What it promises: [`read`] takes the digits as written (a sign, digits with or without a point,
-//! an exponent) and gives the nearest grid step to that many of the unit, a half away from zero,
+//! the point a full stop or a comma, an exponent) and gives the nearest grid step to that many of the unit, a half away from zero,
 //! with whole-number arithmetic only; a number with more than [`MOST_DIGITS`] significant digits, or
 //! past what a length holds, is not read. Every unit but the US survey foot is a whole number of
 //! steps (a millimetre is 6,400), so a value written to the hundredth of a millimetre in any of
@@ -36,11 +36,13 @@ pub enum Unit {
     Foot,
     /// The US survey foot, 1200/3937 m.
     SurveyFoot,
+    /// The international mile, 1,609.344 m.
+    Mile,
 }
 
 impl Unit {
     /// Every unit, in this order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Millimetre,
         Self::Centimetre,
         Self::Metre,
@@ -48,9 +50,10 @@ impl Unit {
         Self::Inch,
         Self::Foot,
         Self::SurveyFoot,
+        Self::Mile,
     ];
 
-    /// Its short name: `mm`, `cm`, `m`, `km`, `in`, `ft` or `usft`.
+    /// Its short name: `mm`, `cm`, `m`, `km`, `in`, `ft`, `usft` or `mi`.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -61,6 +64,7 @@ impl Unit {
             Self::Inch => "in",
             Self::Foot => "ft",
             Self::SurveyFoot => "usft",
+            Self::Mile => "mi",
         }
     }
 
@@ -80,6 +84,7 @@ impl Unit {
             Self::Inch => (162_560, 1),
             Self::Foot => (1_950_720, 1),
             Self::SurveyFoot => (7_680_000_000, 3_937),
+            Self::Mile => (10_299_801_600, 1),
         }
     }
 }
@@ -102,7 +107,11 @@ pub fn read(text: &str, unit: Unit) -> Option<Length> {
         ),
         None => (body, 0),
     };
-    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    // A decimal comma, as a survey written where the comma is the point writes it: one comma and
+    // no point.
+    let comma = !mantissa.contains('.') && mantissa.matches(',').count() == 1;
+    let point = if comma { ',' } else { '.' };
+    let (whole, fraction) = mantissa.split_once(point).unwrap_or((mantissa, ""));
     if whole.is_empty() && fraction.is_empty() {
         return None;
     }

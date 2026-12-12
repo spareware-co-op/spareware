@@ -289,6 +289,7 @@ fn a_drawing_s_unit_is_its_header_s_or_the_one_named() {
             Unit::SurveyFoot,
             3_937.0 / 1_200.0,
         ),
+        (LengthUnit::Mile, Unit::Mile, 1.0 / 1_609.344),
     ];
     for (header, unit, per_metre) in pairs {
         let drawing = document(
@@ -315,8 +316,8 @@ fn a_drawing_s_unit_is_its_header_s_or_the_one_named() {
         assert_eq!(refused, SurveyError::NoDrawingUnit);
         assert_eq!(
             refused.to_string(),
-            "the drawing does not say what unit it is drawn in: name it (mm, cm, m, km, in, ft or \
-             usft)"
+            "the drawing does not say what unit it is drawn in: name it (mm, cm, m, km, in, ft, \
+             usft or mi)"
         );
         let named = read(&drawing, Some(Unit::Foot), Unit::Metre).unwrap();
         assert_eq!(named.groups()[0].points[0].at.east, mm(762));

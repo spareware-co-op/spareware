@@ -106,6 +106,7 @@ pub mod survey;
 pub mod text;
 pub mod tool;
 pub mod transaction;
+pub mod trimming;
 pub mod undo;
 pub mod view_templates;
 pub mod views;
@@ -154,4 +155,5 @@ tool::tools! {
     site::SiteTool,
     dimensions::AutoDimensionTool,
     deleting::DeleteTool,
+    trimming::TrimTool,
 }

@@ -52,7 +52,7 @@ check((await anna.locator('#dlg [data-import-peek] tr').count()) === 11, "the se
 for (const [key, column] of [['east', '2'], ['north', '1'], ['elevation', '3']]) await anna.selectOption(`#dlg select[data-key="import:${key}"]`, column);
 await anna.waitForSelector('#dlg [data-import-words]');
 const suvAsk = await anna.locator('#dlg [data-import-words]').textContent();
-check(suvAsk === "Name the unit the file's lengths are in: mm, cm, m, km, in, ft or usft.", `with no unit named, the server's words ask for one: "${suvAsk}"`);
+check(suvAsk === "Name the unit the file's lengths are in: mm, cm, m, km, in, ft, usft or mi.", `with no unit named, the server's words ask for one: "${suvAsk}"`);
 await anna.selectOption('#dlg select[data-key="import:unit"]', 'mm');
 await anna.waitForFunction(() => window.spare.siteImport.reading?.placed?.points.length === 52900 && !window.spare.siteImport.asking);
 check((await anna.locator('#dlg [data-import-groups] input:checked').count()) === 1, "in millimetres, the file's one group is listed and kept");
@@ -77,33 +77,27 @@ await suvAgrees(ben, suvTile, suvFill);
 pass(`Make site sends the survey in two parts: both pages hold the site and draw the server's ${suvFill.all.length} contours at her plan's middle`);
 await shot(ben, 'ben-site-survey');
 
-await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
-await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'site.create');
-for (const page of [anna, ben]) await page.waitForFunction((id) => window.spare.sites.has(id), suvId);
-pass("Anna's undo takes the second part away, and the site stays in both pages");
+// One import is one step, however many parts it was sent in: one undo takes the site away, and one
+// redo puts it back with both its parts.
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 for (const page of [anna, ben]) await page.waitForFunction(([id, tile]) => !window.spare.sites.has(id) && !window.spare.elements.has(tile), [suvId, suvTile]);
-pass('a second undo takes the site away, in both pages');
-// A redo is an entry of its own: the steps name it (edit.redo) on top of the undo list, and the
-// undo it redid (edit.undo) on top of the redo list, as for every tool.
-const suvRedone = (after) =>
-  anna
-    .waitForFunction(
-      (seq) => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'edit.redo' && window.spare.steps.undo.seq > seq && window.spare.steps,
-      after,
-    )
-    .then((handle) => handle.jsonValue());
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd !== 'site.points' && window.spare.steps.undo?.cmd !== 'site.create');
+pass("Anna's one undo takes the whole import away, both its parts, in both pages");
+// A redo is an entry of its own: the steps name it (edit.redo) on top of the undo list, as for
+// every tool, and nothing is left to redo.
 const suvBefore = await anna.evaluate(() => window.spare.head);
 await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
-const suvFirstRedo = await suvRedone(suvBefore);
-check(suvFirstRedo.redo?.cmd === 'edit.undo', "her first redo puts the site back and leaves the second part's undo to redo");
+const suvRedo = await anna
+  .waitForFunction(
+    (seq) => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'edit.redo' && window.spare.steps.undo.seq > seq && window.spare.steps,
+    suvBefore,
+  )
+  .then((handle) => handle.jsonValue());
+check(!suvRedo.redo, 'her one redo puts the whole import back, and nothing is left to redo');
 for (const page of [anna, ben]) await page.waitForFunction((id) => window.spare.sites.has(id), suvId);
-await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
-const suvSecondRedo = await suvRedone(suvFirstRedo.undo.seq);
-check(!suvSecondRedo.redo, 'her second redo puts the second part back, and nothing is left to redo');
 await suvAgrees(anna, suvTile, suvFill);
 await suvAgrees(ben, suvTile, suvFill);
-pass('two redos put it back, drawn as before, in both pages');
+pass('one redo puts it back, drawn as before, in both pages');
 await anna.evaluate((id) => window.spare.edit('site.delete', { element: id }), suvId);
 for (const page of [anna, ben]) await page.waitForFunction((id) => !window.spare.sites.has(id), suvId);
 await anna.keyboard.press('Escape');

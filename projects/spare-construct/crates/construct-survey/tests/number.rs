@@ -56,14 +56,33 @@ fn each_unit_is_its_exact_length() {
     assert_eq!(one(Unit::SurveyFoot), 1_950_724);
     // 3937 US survey feet are 1200 m.
     assert_eq!(steps("3937", Unit::SurveyFoot), Some(7_680_000_000));
+    // The international mile, 1,609.344 m.
+    assert_eq!(one(Unit::Mile), 10_299_801_600);
     for unit in Unit::ALL {
         assert_eq!(Unit::of_name(unit.name()), Some(unit));
     }
     assert_eq!(
         Unit::ALL.map(Unit::name),
-        ["mm", "cm", "m", "km", "in", "ft", "usft"]
+        ["mm", "cm", "m", "km", "in", "ft", "usft", "mi"]
     );
     assert_eq!(Unit::of_name("metre"), None);
+}
+
+/// A decimal comma is a number's point when it is the number's one comma and there is no full stop.
+#[test]
+fn a_decimal_comma_is_read_as_the_point() {
+    assert_eq!(
+        steps("2500,123", Unit::Metre),
+        steps("2500.123", Unit::Metre)
+    );
+    assert_eq!(steps("2500,123", Unit::Metre), Some(16_000_787_200));
+    assert_eq!(steps("-12,5", Unit::Millimetre), Some(-80_000));
+    assert_eq!(steps(",5", Unit::Millimetre), Some(3_200));
+    assert_eq!(steps("1,5e3", Unit::Millimetre), Some(9_600_000));
+    // Two commas, or a comma and a full stop, are not one number.
+    assert_eq!(steps("1,234,5", Unit::Metre), None);
+    assert_eq!(steps("1,234.5", Unit::Metre), None);
+    assert_eq!(steps(",", Unit::Metre), None);
 }
 
 /// A value between two steps goes to the nearest, a half away from zero.
@@ -84,7 +103,7 @@ fn a_value_between_steps_goes_to_the_nearest_a_half_away_from_zero() {
 #[test]
 fn what_is_not_a_number_in_reach_is_not_read() {
     for text in [
-        "", " ", "-", "+", ".", "-.", "abc", "1.2.3", "1e", "1e+", "12a", "1,5", "1 2", "e5",
+        "", " ", "-", "+", ".", "-.", "abc", "1.2.3", "1e", "1e+", "12a", "1,2,3", "1 2", "e5",
         "0x10", "--1", "1e1.5",
     ] {
         assert_eq!(steps(text, Unit::Metre), None, "{text:?}");
