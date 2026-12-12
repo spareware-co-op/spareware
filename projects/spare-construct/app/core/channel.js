@@ -200,7 +200,7 @@ function apply(entry, sent, got) {
   // A type, a parameter or a level changed, or may have: what the selected element reads may have
   // too, and so may what a recipe that reads records is filled with.
   const reads = READ_BY_RECIPES.test(entry.cmd) || UNDOING.has(entry.cmd);
-  // A wall drawn, moved, retyped or deleted changes the ends of the walls that meet it, though
+  // A wall drawn, moved, retyped, trimmed, split or deleted changes the ends of the walls that meet it, though
   // their own records stay as they are: the log names only the wall that changed, so every wall
   // that reads records is asked of the server again (its `filled` holds the joints; this page
   // never works a join out), and the ones the change did not touch come back the same.
@@ -228,8 +228,8 @@ function apply(entry, sent, got) {
   queueDraw();
 }
 
-/** The commands that can change where walls meet: a wall made, moved, retyped, changed, flipped or deleted. */
-const MEETS_WALLS = /^(element\.(create|move|set|type|delete)|wall\.(draw|ends|flip|join|join\.end|wrap)|modify\.(move|copy|rotate|mirror|array|align|offset|delete))$/;
+/** The commands that can change where walls meet: a wall made, moved, retyped, changed, flipped, trimmed, split or deleted. */
+const MEETS_WALLS = /^(element\.(create|move|set|type|delete)|wall\.(draw|ends|flip|join|join\.end|wrap)|modify\.(move|copy|rotate|mirror|array|align|offset|delete|trim|split))$/;
 
 /** The commands that change a type, a parameter, a level or a profile: what a recipe that reads records reads. */
 const READ_BY_RECIPES = /^(type|parameter|level|wall\.type|floor\.type|ceiling\.type|roof\.type|curtain\.type|opening|shaft|profile)\.|^(floor|ceiling|roof|curtain)\.defaults$/;

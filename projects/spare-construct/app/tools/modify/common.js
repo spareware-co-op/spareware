@@ -1,4 +1,5 @@
-// The Modify tools' common part (Move, Copy, Rotate, Mirror, Array, Align, Offset): what each of them reads from
+// The Modify tools' common part (Move, Copy, Rotate, Mirror, Array, Align, Offset, and the trim and
+// split tools of trim.js): what each of them reads from
 // the plan and sends. It registers nothing itself; each tool's file registers the tool.
 //
 // A Modify tool works on what is chosen in the plan (the selection, however many: core/selection.js;
@@ -44,14 +45,22 @@ const V = {
   multipleAlign: false,
   offsetDistance: '1000 mm',
   offsetCopy: true,
+  splitInner: false,
+  splitGap: '25 mm',
 };
 /** Where a refusal of any Modify command is shown, in the tool's panel. */
 const WHERE = 'modify';
 /** The tools, by their `S.tool` id: how each applies what was typed (a function), set by its file. */
 const APPLY = {};
 
-const TOOLS = ['move', 'copy', 'rotate', 'mirror', 'array', 'align', 'offset'];
-const LABELS = { move: 'Move', copy: 'Copy', rotate: 'Rotate', mirror: 'Mirror', array: 'Array', align: 'Align', offset: 'Offset' };
+const TOOLS = ['move', 'copy', 'rotate', 'mirror', 'array', 'align', 'offset', 'trim', 'trimone', 'trimmany', 'split', 'splitgap'];
+const LABELS = {
+  move: 'Move', copy: 'Copy', rotate: 'Rotate', mirror: 'Mirror', array: 'Array', align: 'Align', offset: 'Offset',
+  trim: 'Trim/Extend to Corner', trimone: 'Trim/Extend Single Element', trimmany: 'Trim/Extend Multiple Elements',
+  split: 'Split Element', splitgap: 'Split with Gap',
+};
+/** A tool's icon in the ribbon, where it is not named for the tool. */
+const ICONS = { trimone: 'trim', trimmany: 'trim', splitgap: 'split' };
 const TIPS = {
   move: 'Move the selected elements: pick a base point and a target, or type a distance and an angle.',
   copy: 'Copy the selected elements: pick a base point and a target, or type a distance and an angle.',
@@ -60,6 +69,11 @@ const TIPS = {
   array: 'Copy the selected elements in a row, or round a centre.',
   align: 'Line up elements with a reference: pick the reference line, then the line to move onto it.',
   offset: 'Move or copy an element square to its line by a distance: type the distance, then click the side to go to.',
+  trim: 'Make two walls meet at a corner: click each on the part to keep.',
+  trimone: 'Run a wall to a boundary: pick the boundary, then the wall on the part to keep.',
+  trimmany: 'Run walls to a boundary: pick the boundary, then each wall on the part to keep.',
+  split: 'Cut a wall in two where you click it.',
+  splitgap: 'Cut a wall in two with a gap, the Joint Gap, centred where you click it.',
 };
 
 const isTool = () => TOOLS.includes(S.tool);
@@ -223,7 +237,7 @@ function modifyRibbon(config, tool) {
   const label = LABELS[tool];
   const button = {
     label,
-    icon: tool,
+    icon: ICONS[tool] ?? tool,
     act: 'dtool',
     a: `architecture:${tool}`,
     tip: TIPS[tool],
@@ -237,18 +251,21 @@ function modifyRibbon(config, tool) {
     if (last?.stack && last.stack.length < 3) last.stack.push({ ...button });
     else arch.items.push({ stack: [{ ...button }] });
   }
-  // A tab that is about the selection or about a tool in use has one Modify panel of the five.
+  // A selection's tab has one Modify panel of the five. A tool's own tab is the Modify tab's panels
+  // and its own (core/ribbon.js), so it has the Modify panel above, named for the tool in use (`tab`).
   for (const tab of config.contextual ?? []) {
-    if (tab.id !== 'sel' && !(tab.id === 'tool' && isTool())) continue;
+    if (tab.id !== 'sel') continue;
     let own = tab.panels.find((p) => p.label === 'Modify');
     if (!own) {
       own = { label: 'Modify', items: [] };
       tab.panels.push(own);
     }
     if (!own.items.some((item) => item.a === button.a)) own.items.push({ ...button });
-    if (tab.id === 'tool') tab.label = `${LABELS[S.tool]}`;
   }
 }
+
+/** A Modify tool's own tab while it is in use (register.tools' `tab`): named for the tool, with no panels of its own. */
+const modifyTab = (tool) => () => ({ label: LABELS[tool] });
 
 /** The line a wall or a grid line gives to mirror about: two points as typed lengths, or null. */
 function lineOfElement(id) {
@@ -283,5 +300,5 @@ function describe(tool, log, step) {
 
 export {
   APPLY, LABELS, V, check, choose, choose_, chosen, copyKey, degreesOf, describe, displacement, field, hintOf, leave,
-  lengthOf, lineOfElement, mm, modifyRibbon, panel, pointOf, send, serverAngle, underPress,
+  lengthOf, lineOfElement, mm, modifyRibbon, modifyTab, panel, pointOf, send, serverAngle, underPress,
 };
