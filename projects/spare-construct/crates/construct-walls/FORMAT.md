@@ -23,6 +23,10 @@ Compact JSON, no spaces, the fields in exactly this order:
 | `thickness` | A length in construct-params' stored spelling, `length:q0:<steps>` (steps of the length grid, 6,400 to the millimetre; `length:q0:80000` is 12.5 mm): never below 0, and 0 only for a membrane |
 | `material` | The material's permanent ID ([construct-materials](../construct-materials/src/material.rs)) |
 | `wraps` | `true` or `false`: whether it wraps where the type (or a wall's own choice) wraps its side, at free ends and at inserts |
+| `priority` | Only where it is not its function's: its own priority at joins, `1` to `5`, or `0` for none (the other program's Priority column) |
+| `structural` | Only when `true`: its material is the type's structural material; one core layer at most |
+| `variable` | Only when `true`: its thickness may vary along the wall; one layer at most, never 0 thick |
+| `extends` | Only where it extends: `top`, `bottom` or `both`, the edges at which it runs past the wall's top or base by the wall's Top and Base Extension Distance (the other program's unlocked region edges); never for a layer 0 thick |
 
 ```json
 {"version":2,"core":{"exterior":1,"interior":2},"wrap":{"ends":"exterior","inserts":"both"},"layers":[{"function":"finish","thickness":"length:q0:80000","material":"plasterboard-gypsum","wraps":true},{"function":"structure","thickness":"length:q0:576000","material":"timber-douglas-fir","wraps":false},{"function":"finish","thickness":"length:q0:80000","material":"plasterboard-gypsum","wraps":true}]}
@@ -56,4 +60,4 @@ A reader refuses, never repairs: any other field, spacing or order; a version it
 
 ## Later versions
 
-Anything a later job stores per layer will be a new version here, read beside versions 1 and 2 for ever.
+A per-layer field added since version 2 (`priority`, `structural`, `variable`, `extends`) is left out while it says nothing, so every text written before it reads, and writes back, the same bytes. Anything a later job stores that an older text cannot leave out will be a new version here, read beside versions 1 and 2 for ever.

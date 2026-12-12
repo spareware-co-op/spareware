@@ -17,7 +17,9 @@ use std::cmp::Ordering;
 use common::{finish, layer, membrane, mm, structure, three};
 use construct_materials::MaterialId;
 use construct_params::Length;
-use construct_walls::{Assembly, Function, Join, Layer, MOST_TOTAL, Side, WallError, Zone, join};
+use construct_walls::{
+    Assembly, Extends, Function, Join, Layer, MOST_TOTAL, Side, WallError, Zone, join,
+};
 
 /// The three zones, the core test and the total of a valid type.
 #[test]
@@ -411,6 +413,70 @@ fn new_parts_stored_and_old_records_unchanged() {
     );
     assert!(old_text.contains(r#""function":"finish""#), "{old_text}");
     assert_eq!(Assembly::from_text(&old_text).unwrap(), old);
+}
+
+/// A layer extending past its wall's top or base, as the other program's 2027 unlocks a region's
+/// edge (read 12 Dec 2026): any layer with a thickness, core or shell, at its top, its bottom or
+/// both; a membrane has none to unlock, and a layer made a membrane loses it. It is stored only
+/// where it extends, so a record from before it reads the same bytes.
+#[test]
+fn a_layer_extends_past_the_top_or_the_base() {
+    let finish = || layer(Function::Finish, 10, "f", false);
+    let structure = || layer(Function::Structure, 100, "s", false);
+    assert_eq!(Extends::of(false, false), Extends::None);
+    assert_eq!(Extends::of(true, false), Extends::Top);
+    assert_eq!(Extends::of(false, true), Extends::Bottom);
+    assert_eq!(Extends::of(true, true), Extends::Both);
+    for extends in [Extends::None, Extends::Top, Extends::Bottom, Extends::Both] {
+        assert_eq!(Extends::from_key(extends.key()), Some(extends));
+        assert_eq!(Extends::of(extends.top(), extends.bottom()), extends);
+    }
+    assert_eq!(Extends::from_key("up"), None);
+    assert!(Extends::None.is_none() && !Extends::Top.is_none());
+    let made = Assembly::new(
+        vec![
+            finish().with_extends(Extends::Top),
+            structure().with_extends(Extends::Both),
+            finish().with_extends(Extends::Bottom),
+        ],
+        1,
+        2,
+    )
+    .unwrap();
+    let text = made.to_text().unwrap();
+    assert!(
+        text.contains(r#""wraps":false,"extends":"top"}"#)
+            && text.contains(r#""extends":"both""#)
+            && text.contains(r#""extends":"bottom""#),
+        "{text}"
+    );
+    assert_eq!(Assembly::from_text(&text).unwrap(), made);
+    let plain = Assembly::new(vec![finish(), structure(), finish()], 1, 2).unwrap();
+    assert!(!plain.to_text().unwrap().contains("extends"));
+    assert!(
+        Assembly::from_text(&text.replace(r#""extends":"top""#, r#""extends":"none""#)).is_err(),
+        "none is never written, so it is not read"
+    );
+    let membrane = layer(Function::Membrane, 0, "w", false).with_extends(Extends::Top);
+    assert_eq!(
+        Assembly::new(vec![membrane, structure()], 1, 2),
+        Err(WallError::ExtendsZero { layer: 0 })
+    );
+    assert_eq!(
+        WallError::ExtendsZero { layer: 0 }.to_string(),
+        "layer 0 is 0 thick and so has no region to extend past the wall's top or base"
+    );
+    let made_a_membrane = finish()
+        .with_extends(Extends::Both)
+        .with_function(Function::Membrane);
+    assert_eq!(made_a_membrane.extends, Extends::None);
+    assert_eq!(
+        finish()
+            .with_extends(Extends::Top)
+            .with_function(Function::Substrate)
+            .extends,
+        Extends::Top
+    );
 }
 
 /// Each layer's own priority, as the other program's 2027 layers have it (read 11 Dec 2026): its

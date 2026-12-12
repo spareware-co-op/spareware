@@ -37,6 +37,12 @@
 //! define the structural material properties of the type.") and whether it is the one layer whose
 //! thickness may vary (one at most, of any function, never 0 thick); [`crate::Assembly`] checks
 //! both. Both are left out of a stored layer while off, so an older record reads unchanged.
+//!
+//! A layer may extend past its wall's top, its base or both ([`Extends`]): the other program's
+//! vertical structure, where a layer's region is unlocked at its top or bottom edge in Edit
+//! Assembly's section preview and the wall's Top and Base Extension Distance move that edge (read
+//! from its 2027, 12 Dec 2026: any layer with a thickness, in the core or not; a membrane has no
+//! region and cannot). Left out of a stored layer while it extends nowhere.
 
 use construct_materials::MaterialId;
 use construct_params::Length;
@@ -122,6 +128,75 @@ pub struct Layer {
     /// Whether it is the layer whose thickness may vary along the wall ("Variable"): at most one
     /// layer, never 0 thick.
     pub variable: bool,
+    /// Where it extends past its wall's top or base by the wall's Top and Base Extension Distance
+    /// (its region unlocked at that edge); never for a layer 0 thick.
+    pub extends: Extends,
+}
+
+/// Where a layer extends past its wall's top or base: the edges of its region the other program's
+/// Edit Assembly unlocks. Stored as its snake-case name; `none` is never written.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Extends {
+    /// Locked at both: it runs from the wall's base to its top.
+    #[default]
+    None,
+    /// Its top moves with the wall's Top Extension Distance.
+    Top,
+    /// Its bottom moves with the wall's Base Extension Distance.
+    Bottom,
+    /// Both.
+    Both,
+}
+
+impl Extends {
+    /// It from whether the top and the bottom are unlocked.
+    #[must_use]
+    pub const fn of(top: bool, bottom: bool) -> Self {
+        match (top, bottom) {
+            (false, false) => Self::None,
+            (true, false) => Self::Top,
+            (false, true) => Self::Bottom,
+            (true, true) => Self::Both,
+        }
+    }
+
+    /// Whether its top is unlocked.
+    #[must_use]
+    pub const fn top(self) -> bool {
+        matches!(self, Self::Top | Self::Both)
+    }
+
+    /// Whether its bottom is unlocked.
+    #[must_use]
+    pub const fn bottom(self) -> bool {
+        matches!(self, Self::Bottom | Self::Both)
+    }
+
+    /// Whether it extends nowhere.
+    #[must_use]
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    /// Its stored name.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Both => "both",
+        }
+    }
+
+    /// It from its stored name.
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        [Self::None, Self::Top, Self::Bottom, Self::Both]
+            .into_iter()
+            .find(|extends| extends.key() == key)
+    }
 }
 
 impl Layer {
@@ -136,7 +211,14 @@ impl Layer {
             priority: function.priority(),
             structural: false,
             variable: false,
+            extends: Extends::None,
         }
+    }
+
+    /// The same layer, extending past its wall's top, its base, both or neither.
+    #[must_use]
+    pub fn with_extends(self, extends: Extends) -> Self {
+        Self { extends, ..self }
     }
 
     /// The same layer with its own priority: 1 to 5 for any layer but a membrane, which has none.
@@ -146,7 +228,8 @@ impl Layer {
     }
 
     /// The same layer of another function, its priority kept as the other program keeps it: a
-    /// membrane has none, and a layer that was a membrane takes its new function's.
+    /// membrane has none, and a layer that was a membrane takes its new function's. A membrane
+    /// has no region, so it extends nowhere.
     #[must_use]
     pub fn with_function(self, function: Function) -> Self {
         let priority = if function == Function::Membrane || self.function == Function::Membrane {
@@ -154,9 +237,15 @@ impl Layer {
         } else {
             self.priority
         };
+        let extends = if function == Function::Membrane {
+            Extends::None
+        } else {
+            self.extends
+        };
         Self {
             function,
             priority,
+            extends,
             ..self
         }
     }

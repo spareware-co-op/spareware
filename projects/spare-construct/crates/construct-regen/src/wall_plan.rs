@@ -35,6 +35,12 @@
 //! faces: along the plan's axes, or on whole ratios, a grid point with no rounding; at any other
 //! angle (job 6.1) the true crossing rounded once to the grid.
 //!
+//! A layer may say `extends` (`top`, `bottom` or `both`, construct-walls' [`Extends`]): it runs past
+//! the wall's top or base by the wall's own `extension` (`{"base":<length>,"top":<length>}`, each
+//! a stored length, left out at 0: the other program's Base and Top Extension Distance, job
+//! 28.35), which the builders read as [`Extension`]. A layer that extends nowhere, or a wall with
+//! no extension, is built from its base to its top as before.
+//!
 //! When it wraps (job 6.1), `wrap` too ([`Wrap`], filled by construct-regen's `walls` from the
 //! wall type and the wall's own choice): its wrapping at free ends and at inserts, each layer's
 //! wraps flag and the core's two boundaries. The free ends' turned layers are among the joined
@@ -46,7 +52,7 @@
 
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{Length, Value};
-use construct_walls::{AtEnds, AtInserts, WallEnd};
+use construct_walls::{AtEnds, AtInserts, Extends, WallEnd};
 use serde_json::Value as Json;
 
 /// The operation of a layered wall.
@@ -394,6 +400,8 @@ pub struct Strip {
     /// Its own join priority where it is not its function's (construct-walls'
     /// [`construct_walls::Layer::priority`]); `None`: its function's.
     pub priority: Option<u8>,
+    /// Where it runs past the wall's top or base by the wall's [`Extension`].
+    pub extends: Extends,
 }
 
 impl Strip {
@@ -431,6 +439,109 @@ pub struct Layered {
     /// Where the elements its top and base are attached to reach over it, when any is
     /// ([`Attachments`]); `None` builds it from its own base to its own top.
     pub attached: Option<Attachments>,
+    /// How far its extending layers run past its top and its base ([`Extension`]).
+    pub extension: Extension,
+    /// Its Angle From Vertical, in angle units ([`SLANT`]); 0 upright.
+    pub slant: i64,
+    /// How far its base is above the level it turns about, in steps ([`SLANT_LIFT`]); 0 when it
+    /// is upright or stands on the level.
+    pub lift: i64,
+}
+
+/// The recipe argument a wall's Angle From Vertical is kept in (job 28.32): a stored angle
+/// (`angle:<units>`, construct-params' units of 1/9,000,000 of a degree), strictly between -90
+/// and 90 degrees, left out for an upright wall. Read from the other program's 2027 (12 Dec 2026):
+/// a positive angle leans the wall's top toward its interior, a negative one toward its exterior;
+/// every level cut is the upright cut widened across by 1/cos(angle) from the location line, which
+/// stays put at the base, and moved across by its height times tan(angle).
+pub const SLANT: &str = "slant";
+
+/// The argument the rebuild fills a slanted wall's recipe with (never stored): how far its base is
+/// above the level it turns about, its Base Offset, a stored length. The other program turns a
+/// slanted wall about its location line where it meets its base level, so a base 500 up at 10
+/// degrees sits 88.2 across (read 12 Dec 2026 in its 2027); left out, the base is on the level.
+pub const SLANT_LIFT: &str = "slant_lift";
+
+/// A wall's Angle From Vertical from its recipe's [`SLANT`] argument, in angle units: 0 when it
+/// is left out.
+///
+/// # Errors
+///
+/// `BadSlant` for anything but a stored angle strictly between -90 and 90 degrees, in the other
+/// program's words for the range.
+pub fn slant_of(value: Option<&Json>) -> Result<i64, GeometryError> {
+    let Some(value) = value else {
+        return Ok(0);
+    };
+    let quarter = construct_dimensions::trig::HALF_TURN / 2;
+    match value.as_str().and_then(Value::from_stored) {
+        Some(Value::Angle(angle)) if angle.units().unsigned_abs() < quarter.unsigned_abs() => {
+            Ok(angle.units())
+        }
+        _ => Err(fault(
+            "BadSlant",
+            "slant is a stored angle: please enter a value between -90.0° and 90.0°",
+        )),
+    }
+}
+
+/// The recipe argument a wall's Base and Top Extension Distance are kept in (job 28.35):
+/// `{"base":<length>,"top":<length>}`, each a stored length, left out at 0, and the argument left
+/// out when both are. Stored with the wall, as its own values.
+pub const EXTENSION: &str = "extension";
+
+/// How far a wall's extending layers run past its top and its base, in steps: the other program's
+/// Top and Base Extension Distance (read from its 2027, 12 Dec 2026). A layer unlocked at its top
+/// ([`Extends::top`]) has its top `top` higher (lower where negative), one unlocked at its bottom
+/// its bottom `base` higher; any value is taken, and a layer whose top comes to or below its
+/// bottom is not built (it is gone, and nothing fills where it was).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extension {
+    /// How far an extending layer's bottom is raised (lowered where negative).
+    pub base: i64,
+    /// How far an extending layer's top is raised (lowered where negative).
+    pub top: i64,
+}
+
+impl Extension {
+    /// How far `layer`'s bottom and top are raised: this wall's distances at the edges it is
+    /// unlocked at, else 0.
+    #[must_use]
+    pub const fn of(&self, layer: &Strip) -> (i64, i64) {
+        (
+            if layer.extends.bottom() { self.base } else { 0 },
+            if layer.extends.top() { self.top } else { 0 },
+        )
+    }
+
+    /// A wall's extension from its recipe's [`EXTENSION`] argument: none when it is left out.
+    ///
+    /// # Errors
+    ///
+    /// `BadExtension` for anything but an object of `base` and `top`, each a stored length.
+    pub fn read(value: Option<&Json>) -> Result<Self, GeometryError> {
+        let Some(value) = value else {
+            return Ok(Self::default());
+        };
+        let bad = || {
+            fault(
+                "BadExtension",
+                "extension is {\"base\":<length>,\"top\":<length>}, each a stored length",
+            )
+        };
+        let object = value.as_object().ok_or_else(bad)?;
+        if object.keys().any(|key| key != "base" && key != "top") {
+            return Err(bad());
+        }
+        let edge = |key: &str| match object.get(key) {
+            None => Ok(0),
+            Some(given) => stored_length(Some(given), "an extension distance"),
+        };
+        Ok(Self {
+            base: edge("base")?,
+            top: edge("top")?,
+        })
+    }
 }
 
 /// The filled recipe's argument listing where the elements a wall's top is attached to reach over
@@ -801,8 +912,14 @@ impl Layered {
             layers,
             joined,
             wrap,
+            extension,
+            slant,
         } = Body::of(recipe)?;
         let attached = attachments_of(args)?;
+        let lift = match args.get(SLANT_LIFT) {
+            Some(lift) => stored_length(Some(lift), SLANT_LIFT)?,
+            None => 0,
+        };
         Ok(Layered {
             plan,
             height,
@@ -810,7 +927,79 @@ impl Layered {
             joined,
             wrap,
             attached,
+            extension,
+            slant,
+            lift,
         })
+    }
+
+    /// Where a face `offset` from its line upright cuts its base once it is slanted ([`SLANT`]):
+    /// widened across by 1/cos of the angle about the line, which stays put where it meets the
+    /// level the wall turns about, then, for a base lifted above that level ([`SLANT_LIFT`]),
+    /// moved across by the lift times tan of the angle, toward the interior (less) for a positive
+    /// one. The offset itself for an upright wall.
+    ///
+    /// # Errors
+    ///
+    /// `TooBig` beyond 64 bits.
+    pub fn widened(&self, offset: i64) -> Result<i64, GeometryError> {
+        if self.slant == 0 {
+            return Ok(offset);
+        }
+        let (over, _) =
+            construct_dimensions::trig::slant(offset, self.slant).ok_or_else(too_big)?;
+        let (_, lifted) =
+            construct_dimensions::trig::slant(self.lift, self.slant).ok_or_else(too_big)?;
+        over.checked_sub(lifted).ok_or_else(too_big)
+    }
+
+    /// How far its top is moved across from its base in plan, in steps: its height times the
+    /// tangent of its slant, toward its interior (left of its line) for a positive angle, as the
+    /// other program's (read 12 Dec 2026); none for an upright wall.
+    ///
+    /// # Errors
+    ///
+    /// `TooBig` beyond the grid.
+    pub fn lean(&self) -> Result<[i64; 2], GeometryError> {
+        if self.slant == 0 {
+            return Ok([0, 0]);
+        }
+        let (_, lean) =
+            construct_dimensions::trig::slant(self.height, self.slant).ok_or_else(too_big)?;
+        self.plan.across(lean.checked_neg().ok_or_else(too_big)?)
+    }
+
+    /// What a slanted wall cannot have yet (job 28.32), refused in words naming the piece that
+    /// builds it: hosting doors, windows or openings (`hosts`, A255), its top or base attached,
+    /// layers run past its top or base, or another wall joined at an end (A254). Nothing for an
+    /// upright wall.
+    ///
+    /// # Errors
+    ///
+    /// `BadSlant` for any of those.
+    pub fn slant_holds(&self, hosts: bool) -> Result<(), GeometryError> {
+        if self.slant == 0 {
+            return Ok(());
+        }
+        let refuse = |what: &str, piece: &str| {
+            Err(fault(
+                "BadSlant",
+                format!("a slanted wall cannot have {what} yet (job 28.32, piece {piece})"),
+            ))
+        };
+        if hosts {
+            return refuse("doors, windows or openings", "A255");
+        }
+        if self.attached.is_some() {
+            return refuse("its top or base attached", "A254");
+        }
+        if self.extension != Extension::default() {
+            return refuse("layers run past its top or base", "A254");
+        }
+        if self.joined.is_some() {
+            return refuse("another wall joined at an end", "A254");
+        }
+        Ok(())
     }
 
     /// The offsets of its two finish faces: the exterior face of its first layer and the interior
@@ -888,6 +1077,10 @@ pub struct Body {
     pub joined: Option<Joints>,
     /// Its wrapping, when it wraps anything.
     pub wrap: Option<Wrap>,
+    /// How far its extending layers run past its top and its base.
+    pub extension: Extension,
+    /// Its Angle From Vertical, in angle units; 0 upright.
+    pub slant: i64,
 }
 
 impl Body {
@@ -936,6 +1129,19 @@ impl Body {
                             })?,
                     ),
                 },
+                extends: match object.get("extends") {
+                    None => Extends::None,
+                    Some(given) => given
+                        .as_str()
+                        .and_then(Extends::from_key)
+                        .filter(|extends| !extends.is_none())
+                        .ok_or_else(|| {
+                            fault(
+                                "BadLayers",
+                                format!("layer {at}'s extends is not top, bottom or both"),
+                            )
+                        })?,
+                },
             });
         }
         let bad = |why: String| fault("BadLayers", why);
@@ -968,11 +1174,15 @@ impl Body {
         }
         let joined = joints(args.get(JOINS), &layers)?;
         let wrap = wrap_of(args.get(WRAP), layers.len())?;
+        let extension = Extension::read(args.get(EXTENSION))?;
+        let slant = slant_of(args.get(SLANT))?;
         Ok(Body {
             height,
             layers,
             joined,
             wrap,
+            extension,
+            slant,
         })
     }
 }
@@ -1005,6 +1215,9 @@ mod tests {
                 }),
                 wrap: None,
                 attached: None,
+                extension: Extension::default(),
+                slant: 0,
+                lift: 0,
             };
             // 100 steps right of a line along +x: y = -100.
             wall.joined_face(100).unwrap()
@@ -1171,5 +1384,73 @@ mod tests {
         let mut back = args;
         back["layers"] = json!([layer("finish", 0, 10), layer("structure", 10, -20)]);
         assert_eq!(Layered::of(&recipe(back)).unwrap_err().code, "BadLayers");
+    }
+
+    /// A layer's `extends` and the wall's `extension` (job 28.35) are read as written, each
+    /// distance left out at 0, and anything else is refused; a layer moves only at the edges it
+    /// is unlocked at.
+    #[test]
+    fn a_layers_extends_and_the_walls_extension_are_read() {
+        let layer = |f: &str, a: i64, b: i64| json!({ "function": f, "material": "m", "exterior": q0(a), "interior": q0(b) });
+        let mut args = json!({
+            "start": [q0(0), q0(0)],
+            "end": [q0(25_600_000), q0(0)],
+            "height": q0(17_280_000),
+            "layers": [layer("finish", 100, 50), layer("structure", 50, -50), layer("finish", -50, -100)],
+        });
+        let plain = Layered::of(&recipe(args.clone())).unwrap();
+        assert_eq!(plain.extension, Extension::default());
+        assert!(plain.layers.iter().all(|l| l.extends == Extends::None));
+        args["layers"][0]["extends"] = json!("top");
+        args["layers"][1]["extends"] = json!("both");
+        args["layers"][2]["extends"] = json!("bottom");
+        args["extension"] = json!({ "base": q0(-300), "top": q0(400) });
+        let wall = Layered::of(&recipe(args.clone())).unwrap();
+        assert_eq!(
+            wall.extension,
+            Extension {
+                base: -300,
+                top: 400
+            }
+        );
+        let lifts: Vec<(i64, i64)> = wall.layers.iter().map(|l| wall.extension.of(l)).collect();
+        assert_eq!(lifts, [(0, 400), (-300, 400), (-300, 0)]);
+        assert_eq!(plain.extension.of(&wall.layers[1]), (0, 0));
+        let mut top_only = args.clone();
+        top_only["extension"] = json!({ "top": q0(7) });
+        assert_eq!(
+            Layered::of(&recipe(top_only)).unwrap().extension,
+            Extension { base: 0, top: 7 }
+        );
+        for bad in [json!("none"), json!("up"), json!(true)] {
+            let mut wrong = args.clone();
+            wrong["layers"][0]["extends"] = bad.clone();
+            let refused = Layered::of(&recipe(wrong)).unwrap_err();
+            assert_eq!(refused.code, "BadLayers", "{bad}");
+            assert_eq!(
+                refused.message,
+                "layer 0's extends is not top, bottom or both"
+            );
+        }
+        for bad in [
+            json!(5),
+            json!([q0(1)]),
+            json!({ "side": q0(1) }),
+            json!({ "top": q0(1), "up": q0(1) }),
+        ] {
+            let mut wrong = args.clone();
+            wrong["extension"] = bad.clone();
+            assert_eq!(
+                Layered::of(&recipe(wrong)).unwrap_err().code,
+                "BadExtension",
+                "{bad}"
+            );
+        }
+        let mut wrong = args;
+        wrong["extension"] = json!({ "top": "400" });
+        assert_eq!(
+            Layered::of(&recipe(wrong)).unwrap_err().code,
+            "MissingArgument"
+        );
     }
 }

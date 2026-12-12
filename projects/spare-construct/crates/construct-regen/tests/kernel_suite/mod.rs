@@ -34,6 +34,8 @@
 )]
 
 pub mod attached;
+pub mod extended;
+pub mod slanted;
 pub mod stacked;
 
 use construct_model::geometry::{Built, Geometry, Mesh, Recipe};

@@ -606,7 +606,7 @@ async fn move_along<T: Txn>(
 }
 
 /// How many of a document's current records are hosted on `host`.
-async fn hosted_on<T: Txn>(
+pub(crate) async fn hosted_on<T: Txn>(
     txn: &mut T,
     project: &Id,
     document: &Id,

@@ -99,6 +99,7 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .column { fill: var(--sink); fill-opacity: .2; stroke: var(--ink); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .dw .column-cut { fill: var(--ink); fill-opacity: .7; stroke-width: 1.5px; }
 .dw .column-below { fill: none; stroke: var(--ink-2); }
+.dw .beyond { fill: none; stroke: var(--ink-2); }
 .dw .column-above { fill: none; stroke: var(--ink-2); stroke-dasharray: 6 4; }
 .dw .column.sel { stroke: var(--app-strong); stroke-width: 2px; }
 .dw .column-cross { fill: var(--app-strong); stroke: none; pointer-events: none; }
@@ -258,4 +259,9 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .wall-ea-layers td.num { cursor: pointer; width: 2em; }
 .wall-ea-layers input.inp { width: 6em; }
 .wall-ea-error { border: 1px solid #b00; padding: 8px; margin-bottom: 8px; color: #1a3d8f; }
+.wall-ea-split { display: flex; gap: 12px; align-items: flex-start; }
+.wall-ea-preview { flex: 0 0 300px; }
+.wall-ea-preview svg { width: 300px; height: 420px; display: block; background: #fff; border: 1px solid #bbb; }
+.wall-ea-edge, .wall-ea-padlock { cursor: pointer; }
+.wall-ea .btn.on { background: var(--sel, #d9e6ff); }
 .wall-tp-params tr.grp th { background: #c8d4e4; text-align: left; }

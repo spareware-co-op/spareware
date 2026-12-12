@@ -3,13 +3,13 @@ console.log("\n   A floor type's layers and a floor's Constraints, on the page")
 //   app/tools/architecture/floor.js app/tools/architecture/ceiling.js
 //   crates/construct-slabs/src/layers.rs crates/construct-slabs/src/stored.rs
 //   crates/construct-slabs/src/measure.rs crates/construct-regen/src/slabs.rs
-//   crates/construct-api/src/cloud/floors.rs server/src/service.rs
+//   crates/construct-api/src/cloud/floors.rs server/src/service.rs app/core/shapes.js
 // As the other program's 2027, read on 12 Dec 2026 (construct-standard 04, Floor, E): a chosen
 // floor's palette has Constraints (Level, Height Offset From Level, Related to Mass No) and its
 // Dimensions read Elevation at Top, at Bottom, at Top Core and at Bottom Core. A Concrete 150 with
 // 50 screed floor on Level 1 reads its top at the level, its core's top 50 below, its bottom 200
 // below. Anna types an offset of 100 and every elevation rises 100, in Ben's page too; she moves
-// it to the other level and the offset stays. Edit Type opens Type Properties ("System Family:
+// it to the other level: it leaves Level 1's plan in both browsers, and the offset stays. Edit Type opens Type Properties ("System Family:
 // Floor", Structure and Default Thickness 200.0); Edit... opens Edit Assembly: the other program's
 // columns, no side words, the screed above the core boundary. Moving the top boundary up over the
 // screed puts it in the core: OK, OK, and the floor's Elevation at Top Core is its top. A core
@@ -74,13 +74,14 @@ check((await ftElevations())[2][1] === ftBase + 50, 'and the core with it');
 // Another level: the offset stays 100, as read.
 const ftOther = await anna.$$eval(`${ftLevel} option`, (options) => options.find((o) => !o.selected)?.value ?? null);
 check(Boolean(ftOther), 'the Level list holds another level');
+const ftOtherAt = Number.parseFloat((await asAnna('levels')).find((level) => level.id === ftOther).shown);
 await anna.selectOption(ftLevel, ftOther);
-await anna.waitForFunction(
-  ([id, level]) => window.spare.elements.get(id)?.el.props['@level'] === level && window.spare.pending.length === 0,
-  [ftFloor, ftOther],
-);
-await anna.waitForFunction((sel) => document.querySelector(sel)?.value === '100 mm', ftOffset);
-pass('moved to the other level, its Height Offset From Level stays 100 mm');
+for (const page of [anna, ben]) {
+  await page.waitForFunction((id) => !window.spare.elements.has(id) && window.spare.pending.length === 0, ftFloor);
+}
+pass("moved to the other level, it leaves Level 1's plan in both browsers");
+await until(ftElevations, (rows) => rows[0][1] === ftOtherAt + 100, 'its Height Offset From Level stays 100 mm: its top is 100 over the other level');
+pass('its Height Offset From Level stays 100 mm: its top is 100 over the other level');
 const ftUndo = async () => {
   await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
   await anna.waitForFunction(() => window.spare.pending.length === 0);
@@ -160,7 +161,7 @@ const ftCore = async () => (await asAnna('floor-types')).types.find((t) => t.id 
 check(JSON.stringify(await ftCore()) === JSON.stringify({ top: 0, bottom: 2 }), "the server's type has its core from the top: one step");
 check((await ftElevations())[2][1] === ftBase, "the floor's Elevation at Top Core is now its top");
 await ftUndo();
-await anna.waitForFunction(() => window.spare.steps.redo?.cmd === 'floor.type.layers');
+await anna.waitForFunction(() => window.spare.steps.redo?.cmd === 'edit.undo');
 check(JSON.stringify(await ftCore()) === JSON.stringify({ top: 1, bottom: 2 }), 'her undo takes the type back');
 
 await anna.evaluate((floor) => window.spare.edit('element.delete', { element: floor }), ftFloor);

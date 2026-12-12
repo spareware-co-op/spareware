@@ -12,8 +12,12 @@
 // end arrow: its line runs on along itself to where it is let go (`wall.ends`, the other end as it
 // is). Each is one edit and one undo step, drawn dashed where it was let go until the server answers;
 // a refusal is the server's, in the wall's Constraints. The drag is free, to a tenth of a millimetre,
-// as the other program's (its 450.3 and -368.3). Not read yet, so not drawn: the arrows of a wall the
-// view sees at an angle, the make-permanent mark of a temporary dimension, and the arrows in 3D.
+// as the other program's (its 450.3 and -368.3). A wall the view cuts square whose type has layers
+// unlocked at their top or bottom (job 28.35) shows, as the other program's (read 12 Dec 2026), an
+// arrow over those layers at their own top and one at their own bottom; dragged, they change its Top
+// or Base Extension Distance. Not read yet, so not drawn: the arrows of a wall the view sees at an
+// angle, those layers' arrows on a wall seen square on, the make-permanent mark of a temporary
+// dimension, and the arrows in 3D.
 
 import { register } from '../../core/registry.js';
 import { C } from '../../core/state.js';
@@ -23,13 +27,16 @@ import { claimedByOther, queueDraw, toModel } from '../../core/plan.js';
 import { DRAG_PX, many } from '../../core/selection.js';
 import { typedLength } from './grid.js';
 import { ENDS, endsOf } from '../modify/wall-grips.js';
-import { hasReach, reachOf, shown } from './wall-constraints.js';
+import { extendsAt, extensionOf, hasReach, ownHeight, reachOf, shown } from './wall-constraints.js';
 import { lineOf, mm, openLine, viewing } from '../views/sectionview.js';
 import { modelLevels } from '../project/levels.js';
 
-// press: an arrow pressed, { id, which, from, x, y } (which: 'top', 'base', '0' or '1'); drag, once it
+// press: an arrow pressed, { id, which, from, x, y } (which: 'top', 'base', '0', '1', or 'ltop' and
+// 'lbase' for the layers unlocked at the top and at the bottom); drag, once it
 // moves DRAG_PX, { id, which, by } in millimetres; held, a drag let go of, until the server answers.
 const D = { press: null, drag: null, held: null };
+/** The arrows dragged up and down. */
+const UPRIGHT = new Set(['top', 'base', 'ltop', 'lbase']);
 
 /**
  * The open section or elevation in the plan: the direction to the right on its sheet, the way it
@@ -83,9 +90,25 @@ function onSheet(piece) {
   const level = modelLevels()?.find((one) => one.id === reach.base);
   if (!level) return null;
   const base = storedMm(level.elevation) + reach.offset;
-  const top = base + piece.shape.bounds.max[2] - piece.shape.bounds.min[2];
+  const top = base + ownHeight(piece);
   const xs = along ? [a, b].map((p) => p[0] * right[0] + p[1] * right[1]) : spanOf(piece, right);
-  return { kind: along ? 'along' : 'across', xs, base, top, u, runs: Math.sign(runs), reach, frame };
+  return { kind: along ? 'along' : 'across', xs, base, top, u, runs: Math.sign(runs), reach, frame, layers: along ? null : layerSpans(piece, a, u, right) };
+}
+
+/**
+ * Across the sheet, the span of the layers of a wall the view cuts square that run past its top
+ * (`top`) and past its base (`bottom`), each null where none does: a layer's faces lie its filled
+ * offsets to the right of the wall's line from `a` along `u`.
+ */
+function layerSpans(piece, a, u, right) {
+  const { layers } = extensionOf(piece);
+  const across = [u[1], -u[0]];
+  const x = (offset) => (a[0] + across[0] * offset) * right[0] + (a[1] + across[1] * offset) * right[1];
+  const span = (edge) => {
+    const xs = layers.filter((layer) => extendsAt(layer, edge)).flatMap((layer) => [x(storedMm(layer.exterior)), x(storedMm(layer.interior))]);
+    return xs.length ? [Math.min(...xs), Math.max(...xs)] : null;
+  };
+  return { top: span('top'), bottom: span('bottom') };
 }
 
 /**
@@ -121,7 +144,8 @@ function arrow(which, [x, y], out, s) {
   const base = [x + out[0] * gap, y + out[1] * gap];
   const tip = [base[0] + out[0] * len, base[1] + out[1] * len];
   const corners = [tip, [base[0] + across[0] * wide, base[1] + across[1] * wide], [base[0] - across[0] * wide, base[1] - across[1] * wide]];
-  return `<polygon class="ln ap af wall-shape" data-wall-shape="${which}" role="button" aria-label="Drag the ${which === 'top' || which === 'base' ? which : 'end'} of the wall" points="${corners.map(([px, py]) => `${n0(px)},${n0(py)}`).join(' ')}"/>`;
+  const words = { top: 'the top of the wall', base: 'the base of the wall', ltop: 'the top of its unlocked layers', lbase: 'the base of its unlocked layers' }[which] ?? 'the end of the wall';
+  return `<polygon class="ln ap af wall-shape" data-wall-shape="${which}" role="button" aria-label="Drag ${words}" points="${corners.map(([px, py]) => `${n0(px)},${n0(py)}`).join(' ')}"/>`;
 }
 
 /**
@@ -150,8 +174,12 @@ function arrowsSvg(s) {
   const xs = [...at.xs];
   const held = D.held?.id === id && C.asked.has(D.held.counter) ? D.held : null;
   const moving = (D.drag?.id === id ? D.drag : null) ?? held;
+  const ext = extensionOf(piece);
+  let [lifted, lowered] = [at.top + ext.top, at.base + ext.base];
   if (moving?.which === 'top') top += moving.by;
   else if (moving?.which === 'base') base += moving.by;
+  else if (moving?.which === 'ltop') lifted += moving.by;
+  else if (moving?.which === 'lbase') lowered += moving.by;
   else if (moving) xs[Number(moving.which)] += moving.by;
   const [left, right] = [Math.min(...xs), Math.max(...xs)];
   // The sheet's y runs down: a height is written negated, as the server's picture is.
@@ -160,6 +188,9 @@ function arrowsSvg(s) {
   else g += PL([[left, -base], [right, -base], [right, -top], [left, -top]], 'ln ap hv', true);
   const middle = (left + right) / 2;
   g += arrow('top', [middle, -top], [0, -1], s) + arrow('base', [middle, -base], [0, 1], s);
+  // The layers unlocked at the top and at the bottom: an arrow over them at their own top and base.
+  if (at.layers?.top && ext.open.top) g += arrow('ltop', [(at.layers.top[0] + at.layers.top[1]) / 2, -lifted], [0, -1], s);
+  if (at.layers?.bottom && ext.open.base) g += arrow('lbase', [(at.layers.bottom[0] + at.layers.bottom[1]) / 2, -lowered], [0, 1], s);
   if (at.kind === 'along') {
     for (const [end, x] of xs.entries()) g += arrow(String(end), [x, -(base + top) / 2], [x === left && xs[1 - end] !== left ? -1 : 1, 0], s);
   }
@@ -198,6 +229,10 @@ function letGo() {
     // The top stays where it was: a top on a level stays there; an unconnected one is that much less high.
     const args = { offset: shown(reach.offset + drag.by) };
     if (!reach.top) args.height = shown(reach.height - drag.by);
+    manage('wall.levels', { element: drag.id, ...args }, where, answered);
+  } else if (drag.which === 'ltop' || drag.which === 'lbase') {
+    const ext = extensionOf(piece);
+    const args = drag.which === 'ltop' ? { top_extension: shown(ext.top + drag.by) } : { base_extension: shown(ext.base + drag.by) };
     manage('wall.levels', { element: drag.id, ...args }, where, answered);
   } else if (at.kind === 'along') {
     const end = Number(drag.which);
@@ -242,7 +277,7 @@ window.addEventListener('pointermove', (event) => {
   }
   if (!D.drag && Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_PX) return;
   const at = toModel(event);
-  const by = press.which === 'top' || press.which === 'base' ? press.from.y - at.y : at.x - press.from.x;
+  const by = UPRIGHT.has(press.which) ? press.from.y - at.y : at.x - press.from.x;
   D.drag = { id: press.id, which: press.which, by: Math.round(by * 10) / 10 };
   queueDraw();
 });

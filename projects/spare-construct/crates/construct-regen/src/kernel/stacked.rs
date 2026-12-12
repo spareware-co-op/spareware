@@ -172,10 +172,14 @@ fn whole(wall: &Stacked) -> Layered {
             exterior,
             interior,
             priority: None,
+            extends: construct_walls::Extends::None,
         }],
         joined: None,
         wrap: None,
         attached: None,
+        extension: crate::wall_plan::Extension::default(),
+        slant: 0,
+        lift: 0,
     }
 }
 

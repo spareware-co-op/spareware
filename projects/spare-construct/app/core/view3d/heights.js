@@ -16,18 +16,25 @@
 // failing server leaves the 3D view as it was before levels counted, not empty.
 //
 // Depends on: the page's state (`C`, `api`, `levelIdOf`), the registry (`logs`, `models`), `storedMm`.
-// Nothing here draws; a change asks the 3D view for a frame (`C.three.update`), which feeds again.
+// Nothing here draws; a change asks the 3D view for a frame (`C.three.update`), which feeds again,
+// and the plan for a redraw (a slanted wall there is cut at a height above its base).
 
 import { register } from '../registry.js';
 import { C, api, levelIdOf, modelUrl } from '../state.js';
 import { storedMm } from '../shapes.js';
 import { UNDOING } from '../undo.js';
+import { drawPlan } from '../plan.js';
 
 let levels = null; // id -> mm, or null until the open model's levels have come
 let loadedFor = null; // the model `levels` are of, or being fetched for
 const known = new Map(); // element id -> mm the server built it at
 
-const ask = () => C.three?.update();
+// The plan draws a slanted wall where its cut plane crosses it, from its base's height
+// (tools/architecture/wall-slant-plan.js): it is drawn again too.
+const ask = () => {
+  C.three?.update();
+  drawPlan();
+};
 
 /** Reads the open model's levels, once per model and again after `again()`. */
 function load(model) {

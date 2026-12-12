@@ -475,9 +475,9 @@ function around(piece) {
   return { x: x + min[0], y: y + min[1], w: max[0] - min[0], d: max[1] - min[1] };
 }
 
-function outlineOf(piece, paint) {
+function outlineOf(piece, paint, outline = piece.shape.displays[0].outline) {
   const { x, y } = placementOf(piece.el);
-  const points = piece.shape.displays[0].outline.map(([px, py]) => `${x + px},${y + py}`);
+  const points = outline.map(([px, py]) => `${x + px},${y + py}`);
   return `<polygon class="${paint}" points="${points.join(' ')}"/>`;
 }
 
@@ -680,6 +680,10 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
     // An entry applied while this load was on its way asked again for what this piece is filled
     // with, and found it not yet held: it asks now, and is not compared until that answer is in.
     if (askedSince(model, record, fill, seq)) refill(model, into, id, piece);
+  } else if (into.has(id)) {
+    // Tied to another level now (its Level or Base Constraint changed): it leaves this plan, as
+    // it leaves the other program's plan of its old level.
+    into.delete(id);
   }
   // What it is hosted in is built again with it, as the server builds a host with its guests.
   if (cutsIn(model, into)) await buildHostAgain(model, into, hostIdOf(record));

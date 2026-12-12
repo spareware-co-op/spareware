@@ -49,6 +49,11 @@ const KINDS = {
   // piece `id` of any kind cannot be in the view's box `[x0, y0, x1, y1]` (millimetres), so the page
   // neither loads it with the listing nor for an entry until it holds it, as a site's tile out of
   // view; `undefined` when it has nothing to say).
+  // What the plan draws of a built shape at the open plan's cut plane where that is not its outline
+  // as built (a slanted wall, job 28.32): `cut(piece)` gives { parts, outline, beyond } (`parts` and
+  // `outline` as a display's, `beyond` the SVG of what lies below the cut plane outside the cut, in
+  // projection lines), or undefined to draw the shape as built.
+  planCuts: { req: { id: 's', cut: 'f' }, opt: { order: 'n' } },
   elements: {
     req: { id: 's', owns: 'f' },
     opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's', everyPlan: 's', near: 'f' },

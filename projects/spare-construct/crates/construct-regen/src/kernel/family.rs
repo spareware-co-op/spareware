@@ -129,6 +129,7 @@ pub(super) fn build<E: Engine>(
             material: solid.material.as_str().to_owned(),
             function: solid.step.as_str().to_owned(),
             triangles,
+            top: Vec::new(),
             outline: plan_box(units, own),
         });
         asked.solids.push(AskedSolid {

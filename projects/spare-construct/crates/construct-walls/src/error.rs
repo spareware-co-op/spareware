@@ -104,6 +104,12 @@ pub enum WallError {
         /// The layer's index from the exterior face.
         layer: usize,
     },
+    /// A layer 0 thick (a membrane) extends past the wall's top or base: it has no region to
+    /// unlock.
+    ExtendsZero {
+        /// The layer's index from the exterior face.
+        layer: usize,
+    },
     /// A centreline falls between two steps of the length unit, so it has no exact offset.
     HalfNotExact {
         /// The line.
@@ -240,6 +246,10 @@ impl WallError {
                     "layer {layer} varies in thickness and so cannot be 0 thick"
                 )
             }
+            Self::ExtendsZero { layer } => write!(
+                f,
+                "layer {layer} is 0 thick and so has no region to extend past the wall's top or base"
+            ),
             _ => Ok(()),
         }
     }
@@ -284,7 +294,8 @@ impl fmt::Display for WallError {
             | Self::StructuralInShell { .. }
             | Self::TwoStructural { .. }
             | Self::TwoVariable { .. }
-            | Self::VariableZero { .. } => self.layer_rule_words(f),
+            | Self::VariableZero { .. }
+            | Self::ExtendsZero { .. } => self.layer_rule_words(f),
             Self::HalfNotExact { line } => write!(
                 f,
                 "the {} falls between two steps of the length unit",

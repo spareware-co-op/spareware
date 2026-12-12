@@ -92,7 +92,7 @@ await anna.click('#ribbon [data-act="stacksketchedit"]');
 await ebTab(anna, 'Floors > Edit Boundary');
 const ebLeft = await onPlan(anna, 7000, -1400);
 await anna.mouse.click(ebLeft.x, ebLeft.y);
-await anna.waitForSelector('#pv-canvas [data-sketch-line="eb-left"].sketch-chosen');
+await anna.waitForSelector('#pv-canvas [data-sketch-line="eb-left"].sketch-chosen', { state: 'attached' });
 await anna.keyboard.press('Delete');
 await anna.click('#ribbon [data-act="stacksketchcancel"]');
 await anna.waitForSelector('#sketch-box [data-sketch-box="ask"]');

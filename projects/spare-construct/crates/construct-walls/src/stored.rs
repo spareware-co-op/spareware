@@ -6,7 +6,7 @@
 
 use crate::assembly::{Assembly, Side};
 use crate::error::WallError;
-use crate::layer::{Function, Layer};
+use crate::layer::{Extends, Function, Layer};
 use crate::length;
 use crate::wrap::{AtEnds, AtInserts, Wrapping};
 use construct_materials::MaterialId;
@@ -62,6 +62,9 @@ struct StoredLayer {
     /// Written only when on, as `structural`.
     #[serde(default, skip_serializing_if = "is_off")]
     variable: bool,
+    /// Written only where it extends past the wall's top or base (`top`, `bottom`, `both`).
+    #[serde(default, skip_serializing_if = "Extends::is_none")]
+    extends: Extends,
 }
 
 /// Whether a flag is off, and so left out of the text (serde's `skip_serializing_if` takes a
@@ -102,6 +105,7 @@ impl Assembly {
                         .then_some(layer.priority.unwrap_or(0)),
                     structural: layer.structural,
                     variable: layer.variable,
+                    extends: layer.extends,
                 })
                 .collect(),
         };
@@ -156,7 +160,8 @@ impl Assembly {
                         Some(own) => Some(own),
                     })
                     .with_structural(layer.structural)
-                    .with_variable(layer.variable),
+                    .with_variable(layer.variable)
+                    .with_extends(layer.extends),
             );
         }
         let assembly =

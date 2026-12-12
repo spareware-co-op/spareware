@@ -262,6 +262,7 @@ pub(super) fn build<E: Engine>(
             material: solid.material.clone(),
             function: solid.function.to_owned(),
             triangles,
+            top: Vec::new(),
             outline: outline(&solid.corners, units)?,
         });
     }
@@ -318,6 +319,7 @@ pub(super) fn build<E: Engine>(
                 material: made.material.as_str().to_owned(),
                 function: format!("door.{}", made.step.as_str()),
                 triangles,
+                top: Vec::new(),
                 outline: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
             });
         }

@@ -160,7 +160,8 @@ fn of_wall(
         let base = elevation
             .unwrap_or(Length::from_mm(0))
             .checked_add(Length::checked_from_mm(placement.z)?)?;
-        return Curved::of(id, placed_at(placement)?, recipe, base).map(Of::Curved);
+        return Curved::of(id, placed_at(placement)?, recipe, base)
+            .map(|c| Of::Curved(Box::new(c)));
     }
     plan_wall_at(id, placement, recipe, elevation).map(Of::Straight)
 }

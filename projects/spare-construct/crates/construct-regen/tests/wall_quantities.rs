@@ -221,6 +221,7 @@ fn an_opening_that_reaches_into_a_joint_is_refused_not_guessed() {
         exterior: 0,
         interior: -steps(100),
         priority: None,
+        extends: construct_walls::Extends::None,
     };
     assert_eq!(wall.layers, [strip]);
     let refused = quantities(&wall, [0, 0], &[insert("WIN-1", 0, 0, 500, 900, 2100)]).unwrap_err();
@@ -241,10 +242,14 @@ fn an_opening_that_reaches_into_a_joint_is_refused_not_guessed() {
 /// `recipe` with its top attached where `outline` (mm, in the wall's frame) reaches over it, `at`
 /// mm up, as the regenerator fills it (job 28.4).
 fn with_top(mut recipe: Recipe, at: i64, outline: &[[i64; 2]]) -> Recipe {
-    let corners: Vec<_> = outline.iter().map(|&[x, y]| json!([q0(x), q0(y)])).collect();
-    recipe
-        .args
-        .insert("tops".to_owned(), json!([{ "at": q0(at), "outline": corners }]));
+    let corners: Vec<_> = outline
+        .iter()
+        .map(|&[x, y]| json!([q0(x), q0(y)]))
+        .collect();
+    recipe.args.insert(
+        "tops".to_owned(),
+        json!([{ "at": q0(at), "outline": corners }]),
+    );
     recipe
 }
 

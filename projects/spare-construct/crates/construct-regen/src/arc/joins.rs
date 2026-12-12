@@ -87,8 +87,8 @@ pub struct Curved {
 pub enum Of {
     /// A straight layered wall, as the rule reads it.
     Straight(PlanWall),
-    /// A curved wall.
-    Curved(Curved),
+    /// A curved wall, boxed: it is more than twice a straight one's size.
+    Curved(Box<Curved>),
 }
 
 impl Of {

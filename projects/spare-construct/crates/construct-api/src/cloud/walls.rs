@@ -29,7 +29,8 @@
 //! | `wall.flip` | `element` | The wall flipped about its location line (`handles`) |
 //! | `wall.attach` | `element`, `attach` (`top` or `base`), `to` (a floor or a ceiling) | The wall's top or base attached to `to`, kept in its recipe's `attached` (`attach`) |
 //! | `wall.detach` | `element`, `to` (left out, every one) | The wall detached from `to`, at both ends, or from all (`attach`) |
-//! | `wall.levels` | `element`; any of `level`, `offset`, `top`, `top_offset`, `height` | The wall's base and top: its Constraints and its shape arrows (`reach`) |
+//! | `wall.levels` | `element`; any of `level`, `offset`, `top`, `top_offset`, `height`, `base_extension`, `top_extension` | The wall's base and top: its Constraints and its shape arrows; its Base and Top Extension Distance (`reach`) |
+//! | `wall.slant` | `element`; `cross_section` (`vertical` or `slanted`), `angle` (typed, strictly between -90 and 90 degrees), either or both | The wall's Cross-Section and Angle From Vertical, its recipe's `slant`: there while Slanted (made Slanted it starts at 0), gone while Vertical ([`slant`]) |
 //!
 //! `assembly` is the layers from the exterior face to the interior face and the core between its
 //! two boundaries, as construct-walls takes them: `{"core":{"exterior":1,"interior":2},
@@ -41,7 +42,10 @@
 //! A layer may also say `"structural":true` (its material is the type's
 //! structural material: one core layer at most) and `"variable":true` (its thickness may vary: one
 //! layer at most, never 0 thick); each is no when left out, and a type's layers are given back with
-//! each only where it is on.
+//! each only where it is on. A layer may say `"extends"`: `top`, `bottom` or `both` (the edges at
+//! which it runs past its wall's top or base by the wall's Top and Base Extension Distance, the
+//! other program's unlocked region edges, job 28.35; never a layer 0 thick); `none` when left out,
+//! and given back only where it extends.
 //!
 //! `wall.draw`: `start` and `end` are the reference line's two points in the model's plan, each
 //! `[x, y]` as typed text (`["0", "4 m"]`); walking from `start` to `end`, the exterior is on the
@@ -126,7 +130,7 @@ use construct_regen::wall_plan::{self, Layered};
 use construct_regen::walls::type_arg;
 use construct_types::{ElementType, Instance, SYSTEM_KEY_PREFIX, TypeError, Types};
 use construct_walls::{
-    Assembly, AtEnds, AtInserts, Choice, FLIPPED, Function, JOINING, JoinKind, Joining,
+    Assembly, AtEnds, AtInserts, Choice, Extends, FLIPPED, Function, JOINING, JoinKind, Joining,
     LOCATION_LINE, Layer, LocationLine, Meeting, OwnWrap, Side, WRAPPING, WallEnd, WallError,
     Wrapping, assembly_of, default_walls, is_stacked_type, keeper, location_line_value,
     new_wall_type, parameter_definitions, with_assembly,
@@ -142,10 +146,11 @@ use std::collections::BTreeMap;
 mod attach;
 mod handles;
 mod reach;
+mod slant;
 mod stacked;
 
 /// Every command here.
-pub const COMMANDS: [&str; 17] = [
+pub const COMMANDS: [&str; 18] = [
     "wall.draw",
     "wall.join",
     "wall.join.end",
@@ -163,6 +168,7 @@ pub const COMMANDS: [&str; 17] = [
     attach::ATTACH,
     attach::DETACH,
     reach::LEVELS,
+    slant::SLANT_COMMAND,
 ];
 
 /// The kind of a drawn wall's record.
@@ -238,6 +244,14 @@ struct Args {
     top: Option<Id>,
     top_offset: Option<String>,
     height: Option<String>,
+    /// `wall.levels`' Base Extension Distance, typed text (job 28.35).
+    base_extension: Option<String>,
+    /// `wall.levels`' Top Extension Distance, typed text.
+    top_extension: Option<String>,
+    /// `wall.slant`: the wall's Cross-Section, `vertical` or `slanted`.
+    cross_section: Option<String>,
+    /// `wall.slant`: its Angle From Vertical, typed.
+    angle: Option<String>,
     line: Option<String>,
     flipped: Option<bool>,
     /// `wall.join`'s other wall.
@@ -311,6 +325,9 @@ struct LayerArgs {
     structural: bool,
     #[serde(default)]
     variable: bool,
+    /// Where it runs past its wall's top or base: `top`, `bottom`, `both` or `none` (left out).
+    #[serde(default)]
+    extends: Extends,
 }
 
 /// The part of a person's row a claim needs.
@@ -379,7 +396,8 @@ fn assembly(sent: AssemblyArgs) -> Result<Assembly, String> {
             Layer::new(layer.function, thickness, material, layer.wraps)
                 .with_priority(layer.priority.or(layer.function.priority()))
                 .with_structural(layer.structural)
-                .with_variable(layer.variable),
+                .with_variable(layer.variable)
+                .with_extends(layer.extends),
         );
     }
     let made = Assembly::new(layers, sent.core.exterior, sent.core.interior).map_err(why)?;
@@ -603,7 +621,8 @@ pub async fn apply<T: Txn>(
         handles::FLIP => handles::flip(&mut run, args).await,
         attach::ATTACH => attach::attach(&mut run, args).await,
         attach::DETACH => attach::detach(&mut run, args).await,
-        reach::LEVELS => reach::set_levels(&mut run, args).await,
+        reach::LEVELS => reach::set_levels(&mut run, &document, args).await,
+        slant::SLANT_COMMAND => slant::set_slant(&mut run, args).await,
         other => Ok(Err(format!("Unknown command {other}."))),
     }
 }
@@ -1285,6 +1304,9 @@ pub fn assembly_args(assembly: &Assembly) -> serde_json::Value {
                 }
                 if layer.variable {
                     object.insert("variable".to_owned(), json!(true));
+                }
+                if !layer.extends.is_none() {
+                    object.insert("extends".to_owned(), json!(layer.extends.key()));
                 }
             }
             sent

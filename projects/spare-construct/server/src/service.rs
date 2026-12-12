@@ -1242,6 +1242,24 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             .map_err(Refusal::Bad)
     }
 
+    /// Every floor plan's cut plane in a model, for what the plan draws at it (a slanted wall's
+    /// cut, job 28.32); needs `model.read`.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when the person may not read the model or the store fails.
+    pub async fn plan_cuts(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+    ) -> Result<Vec<cloud::stairs::PlanCutView>, Refusal> {
+        self.require(person, "model.read", Target::Model(project, model))
+            .await?;
+        let mut snapshot = self.kv.snapshot().await?;
+        Ok(cloud::plan_cuts::read_plan_cuts(&mut snapshot, project, model).await?)
+    }
+
     /// A model's column types and columns, for the page's column tool and the read-only view: each
     /// type with its section and material, each column with where it stands, its base and top, its
     /// turn, whether it built and what it reads back ([`cloud::columns::read_columns`]); where it

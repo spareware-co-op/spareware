@@ -245,10 +245,13 @@ function drawPlanNow() {
     const box = around(piece);
     let group = S.sel === e.id ? RC(box.x - 100, box.y - 100, box.w + 200, box.d + 200, 'halo') : '';
     // A shape of several parts (a layered wall's layers) draws each in its material's cut colour,
-    // under its outline.
-    const parts = piece.shape.displays[0]?.parts;
+    // under its outline; where the plan's cut plane crosses it elsewhere than its outline as built
+    // (a slanted wall, register.planCuts), there, over what lies below the cut outside it.
+    const cut = firstAnswer('planCuts', (entry) => entry.cut(piece));
+    if (cut?.beyond) group += cut.beyond;
+    const parts = cut ? cut.parts : piece.shape.displays[0]?.parts;
     if (parts?.length) group += partsOf(piece, parts);
-    group += outlineOf(piece, `body ${parts?.length ? 'layered' : paint}${S.sel === e.id ? ' sel' : ''}`);
+    group += outlineOf(piece, `body ${parts?.length ? 'layered' : paint}${S.sel === e.id ? ' sel' : ''}`, cut?.outline);
     const claim = heldClaim(e.id);
     if (claim) {
       const theirs = claim.person !== C.me.person.id;

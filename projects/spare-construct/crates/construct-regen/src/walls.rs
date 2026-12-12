@@ -108,6 +108,13 @@ pub(crate) fn listed(assembly: &Assembly, offsets: &Offsets) -> Result<Json, Str
         {
             object.insert("priority".to_owned(), json!(priority));
         }
+        // Where it runs past the wall's top or base (job 28.35), only where it does: every wall
+        // listed before had its list the same.
+        if !layer.extends.is_none()
+            && let Some(object) = strip.as_object_mut()
+        {
+            object.insert("extends".to_owned(), json!(layer.extends.key()));
+        }
         listed.push(strip);
     }
     Ok(Json::Array(listed))

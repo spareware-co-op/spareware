@@ -323,6 +323,31 @@ fn a_door_in_a_wall_at_an_angle_under_a_pitched_roof_is_cut_below_its_slope() {
     kernel_suite::attached::a_door_in_a_wall_at_an_angle_under_a_pitched_roof_is_cut_below_its_slope(engine);
 }
 
+/// A wall whose layers run past its top or base on solidcore (job 28.35): each extending layer from
+/// its own base to its own top, a door cut from it from its own foot to its own head, and a
+/// curved wall's the same.
+#[test]
+fn an_extending_layers_top_and_base_move_with_the_walls_distances() {
+    kernel_suite::extended::an_extending_layers_top_and_base_move_with_the_walls_distances(engine);
+}
+
+#[test]
+fn a_door_cuts_an_extending_layer_from_its_own_foot_to_its_own_head() {
+    kernel_suite::extended::a_door_cuts_an_extending_layer_from_its_own_foot_to_its_own_head(engine);
+}
+
+#[test]
+fn a_curved_walls_extending_layers_move_with_its_distances() {
+    kernel_suite::extended::a_curved_walls_extending_layers_move_with_its_distances(engine);
+}
+
+/// A slanted wall on solidcore (job 28.32, piece A253): each layer widened at its base and risen
+/// along its lean.
+#[test]
+fn a_slanted_walls_layers_lean_by_its_angle() {
+    kernel_suite::slanted::a_slanted_walls_layers_lean_by_its_angle(engine);
+}
+
 /// A stacked wall on solidcore: each part a layered wall in its band, a door spanning parts cut
 /// from each part it reaches, its layers raised for a drawing (piece A127).
 #[test]

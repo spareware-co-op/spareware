@@ -5,7 +5,7 @@
 //!
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
-//! | `wall.levels` | `element` (a wall); any of `level` (its base's level), `offset` (its base's offset), `top` (its top's level), `top_offset` (its top's offset), `height` (an unconnected top's height) | The wall: its base tie, its top tie or its height; the curtain systems on it tied as its base is, in the same entry |
+//! | `wall.levels` | `element` (a wall); any of `level` (its base's level), `offset` (its base's offset), `top` (its top's level), `top_offset` (its top's offset), `height` (an unconnected top's height), `base_extension`, `top_extension` (its Base and Top Extension Distance) | The wall: its base tie, its top tie or its height, its extension; the curtain systems on it tied as its base is, in the same entry |
 //!
 //! As the other program's, read in its 2027 on 12 Dec 2026 (construct-standard 02-walls "Once it
 //! is placed"):
@@ -18,11 +18,20 @@
 //!   unconnected); `height` makes the top unconnected at that height. `top_offset` alone needs a
 //!   top on a level, as the other program greys Top Offset out while the top is unconnected.
 //!
+//! - `base_extension` and `top_extension` (job 28.35) are the wall's Base and Top Extension
+//!   Distance: how far its type's layers unlocked at their bottom and at their top run past its
+//!   base and its top (construct-walls' `Extends`; the builders read them as construct-regen's
+//!   `wall_plan::Extension`). Any length is taken, as there (a layer taken to nothing is gone).
+//!   Each is editable only while the type has a layer unlocked at that edge: the other program
+//!   greys it out otherwise, so it is refused here. Kept in the wall's recipe (`extension`), each
+//!   left out at 0: a type locked again keeps them, and they do nothing until it is unlocked.
+//!
 //! Refused: an element that is not a wall with a top, both `top` and `height`, none of the
 //! arguments, a level not in the model, typed text that is not a length, a top at or below its
-//! base, and what the builders would refuse, in their words. Another person's claim on the wall
-//! refuses it, as every wall command.
-use super::{Answer, Args, Run, builds, length, need};
+//! base, an extension distance its type has no layer unlocked for, and what the builders would
+//! refuse, in their words. Another person's claim on the wall refuses it, as every wall
+//! command.
+use super::{Answer, Args, Run, builds, length, need, why};
 use crate::cloud::{curtains, levels};
 use construct_categories::WALLS;
 use construct_levels::{Length, Tie, base_of, top_of, write_base, write_top};
@@ -31,7 +40,9 @@ use construct_model::geometry::Recipe;
 use construct_params::Value;
 use construct_regen::joins::recipe_at;
 use construct_regen::levels as placing;
-use construct_regen::parameters::{self as records, At};
+use construct_regen::parameters::{self as records, At, Context};
+use construct_regen::wall_plan::{EXTENSION, Extension};
+use construct_walls::{assembly_of, is_stacked_type};
 use kit_store::{StoreError, Txn};
 use serde_json::json;
 
@@ -42,11 +53,18 @@ pub(super) const LEVELS: &str = "wall.levels";
 const HEIGHT: &str = "height";
 
 /// Sets a wall's base and top (this module's header).
-pub(super) async fn set_levels<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
+pub(super) async fn set_levels<T: Txn>(
+    run: &mut Run<'_, T>,
+    context: &Context,
+    args: Args,
+) -> Answer {
     let mut record = match the_wall(run, &args).await? {
         Ok(record) => record,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    if let Err(refusal) = set_extension(run, context, &args, &mut record).await? {
+        return Ok(Err(refusal));
+    }
     let new_base = match set_base(run, &args, &mut record).await? {
         Ok(tie) => tie,
         Err(refusal) => return Ok(Err(refusal)),
@@ -117,9 +135,10 @@ async fn the_wall<T: Txn>(
     }
     let base_given = args.level.is_some() || args.offset.is_some();
     let top_given = args.top.is_some() || args.top_offset.is_some() || args.height.is_some();
-    if !base_given && !top_given {
+    let extension_given = args.base_extension.is_some() || args.top_extension.is_some();
+    if !base_given && !top_given && !extension_given {
         return Ok(Err(
-            "This command needs a base (`level`, `offset`) or a top (`top`, `top_offset`, `height`)."
+            "This command needs a base (`level`, `offset`), a top (`top`, `top_offset`, `height`) or an extension distance (`base_extension`, `top_extension`)."
                 .to_owned(),
         ));
     }
@@ -233,6 +252,84 @@ async fn set_top<T: Txn>(
     }
 }
 
+/// Writes the Base and Top Extension Distance the command gives into `record`'s recipe
+/// ([`EXTENSION`], each left out at 0), or why not: each needs a layer of the wall's type unlocked
+/// at that edge.
+async fn set_extension<T: Txn>(
+    run: &mut Run<'_, T>,
+    context: &Context,
+    args: &Args,
+    record: &mut Element,
+) -> Result<Result<(), String>, StoreError> {
+    let (base, top) = (
+        args.base_extension.as_deref(),
+        args.top_extension.as_deref(),
+    );
+    if base.is_none() && top.is_none() {
+        return Ok(Ok(()));
+    }
+    let Some(type_id) = records::type_of(record) else {
+        return Ok(Err(format!("{} names no wall type.", record.name)));
+    };
+    let ty = match records::read_type(run.txn, run.project, run.document, &type_id, context).await?
+    {
+        Ok(ty) => ty,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let unlocked = if is_stacked_type(&ty) {
+        (false, false)
+    } else {
+        match assembly_of(&ty) {
+            Ok(assembly) => (
+                assembly.layers().iter().any(|layer| layer.extends.bottom()),
+                assembly.layers().iter().any(|layer| layer.extends.top()),
+            ),
+            Err(e) => return Ok(Err(why(e))),
+        }
+    };
+    let mut now = match Extension::read(record.recipe.args.get(EXTENSION)) {
+        Ok(now) => now,
+        Err(failed) => return Ok(Err(format!("{}: {}", record.name, failed.message))),
+    };
+    for (text, open, name, slot) in [
+        (base, unlocked.0, "Base", &mut now.base),
+        (top, unlocked.1, "Top", &mut now.top),
+    ] {
+        let Some(text) = text else {
+            continue;
+        };
+        if !open {
+            let edge = if name == "Base" { "bottom" } else { "top" };
+            return Ok(Err(format!(
+                "{}'s type has no layer unlocked at its {edge}, so its {name} Extension Distance cannot be set.",
+                record.name
+            )));
+        }
+        *slot = match length(text) {
+            Ok(given) => given.steps(),
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+    }
+    let mut kept = serde_json::Map::new();
+    for (key, steps) in [("base", now.base), ("top", now.top)] {
+        if steps != 0 {
+            kept.insert(
+                key.to_owned(),
+                json!(Value::Length(Length::from_steps(steps)).stored()),
+            );
+        }
+    }
+    if kept.is_empty() {
+        record.recipe.args.remove(EXTENSION);
+    } else {
+        record
+            .recipe
+            .args
+            .insert(EXTENSION.to_owned(), serde_json::Value::Object(kept));
+    }
+    Ok(Ok(()))
+}
+
 /// Makes `record`'s top unconnected at the typed `height`, or why not.
 fn unconnected(record: &mut Element, text: &str, with_offset: bool) -> Result<(), String> {
     if with_offset {
@@ -256,6 +353,6 @@ fn unconnected(record: &mut Element, text: &str, with_offset: bool) -> Result<()
 }
 
 /// Whether the builders take the wall's filled recipe, in their words if not.
-fn wall_builds(filled: &Recipe) -> Result<(), String> {
+pub(super) fn wall_builds(filled: &Recipe) -> Result<(), String> {
     builds(filled).map_err(|failed| failed.message)
 }

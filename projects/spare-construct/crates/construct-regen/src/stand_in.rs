@@ -255,6 +255,7 @@ fn floor_layers(
             material: layer.material.clone(),
             function: layer.function.clone(),
             triangles: [first, part_count(TRIANGLES.len() / 3)?],
+            top: Vec::new(),
             outline: outline.to_vec(),
         });
     }
@@ -380,6 +381,7 @@ fn sloped_layers(
                 material: layer.material.clone(),
                 function: layer.function.clone(),
                 triangles: [start, part_count(triangles)?],
+                top: Vec::new(),
                 outline: own,
             });
             continue;
@@ -443,6 +445,7 @@ fn sloped_layers(
             material: layer.material.clone(),
             function: layer.function.clone(),
             triangles: [start, part_count(triangles)?],
+            top: Vec::new(),
             outline: outline.to_vec(),
         });
     }
@@ -585,6 +588,7 @@ fn flat_layers(
                 first,
                 part_count(TRIANGLES.len().checked_div(3).unwrap_or(0))?,
             ],
+            top: Vec::new(),
             outline: outline.to_vec(),
         });
     }
@@ -851,6 +855,7 @@ fn stair(recipe: &Recipe) -> Result<Built, GeometryError> {
             material: plan.material.clone(),
             function: "structure".to_owned(),
             triangles: [start, part_count(triangles)?],
+            top: Vec::new(),
             outline,
         });
     }
@@ -931,6 +936,7 @@ fn railing(recipe: &Recipe) -> Result<Built, GeometryError> {
             material: plan.material.clone(),
             function: piece.part.clone(),
             triangles: [start, part_count(triangles)?],
+            top: Vec::new(),
             outline,
         });
     }
@@ -1200,6 +1206,7 @@ fn family(recipe: &Recipe) -> Result<Built, GeometryError> {
             material: solid.material.as_str().to_owned(),
             function: solid.step.as_str().to_owned(),
             triangles,
+            top: Vec::new(),
             outline,
         });
     }
@@ -1370,6 +1377,7 @@ fn column(recipe: &Recipe) -> Result<Built, GeometryError> {
         material: plan.material.clone(),
         function: "structure".to_owned(),
         triangles: [0, part_count(TRIANGLES.len() / 3)?],
+        top: Vec::new(),
         outline: outline.clone(),
     };
     let displays = (0..2)
@@ -1457,6 +1465,14 @@ pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
     Ok(box_names())
 }
 
+/// A layer extended beyond the integers.
+fn too_far() -> GeometryError {
+    GeometryError {
+        code: "TooBig".to_owned(),
+        message: "an extension distance takes a layer beyond the grid".to_owned(),
+    }
+}
+
 fn too_many() -> GeometryError {
     GeometryError {
         code: "TooBig".to_owned(),
@@ -1509,7 +1525,10 @@ fn rise(wall: &Layered, outline: &[[i64; 2]]) -> Result<(i64, i64, bool), Geomet
     let mut low = None::<i64>;
     let mut high = None::<i64>;
     for part in &parts {
-        let (bases, tops) = (part.bases().ok_or_else(beyond)?, part.tops().ok_or_else(beyond)?);
+        let (bases, tops) = (
+            part.bases().ok_or_else(beyond)?,
+            part.tops().ok_or_else(beyond)?,
+        );
         low = bases.into_iter().chain(low).min();
         high = tops.into_iter().chain(high).max();
     }
@@ -1527,54 +1546,29 @@ fn rise(wall: &Layered, outline: &[[i64; 2]]) -> Result<(i64, i64, bool), Geomet
 /// each layer with a thickness as a part of its own, the prism on that layer's strip, so a view
 /// shows the layers and their materials as the kernel's displays do; its body is the one box.
 /// A wall whose top or base is attached is the box from its lowest base to its highest top, and
-/// strays from the wall by that whole rise (job 28.4). Interim, as every stand-in shape: its
-/// parts at their own heights are the kernel's to build (the interim register's row).
-fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
-    let wall = Layered::of(recipe)?;
-    let (exterior, interior) = wall.outer();
-    let (corners, _) = wall.plan.strip(exterior, interior)?;
-    let mut rounded = false;
-    let mut near = |steps: i64| {
-        let (mm, exact) = wall_plan::nearest_mm(steps);
-        rounded |= !exact;
-        mm
-    };
-    let outline: Vec<[i64; 2]> = corners.iter().map(|&[x, y]| [near(x), near(y)]).collect();
-    let (low, high, parted) = rise(&wall, &corners)?;
-    let (base_mm, height) = (near(low), near(high));
-    let mut positions = Vec::new();
-    let mut indices = Vec::new();
-    let mut parts = Vec::new();
-    for layer in wall.layers.iter().filter(|layer| layer.thickness() > 0) {
-        let (strip, _) = wall.plan.strip(layer.exterior, layer.interior)?;
-        let shape: Vec<[i64; 2]> = strip.iter().map(|&[x, y]| [near(x), near(y)]).collect();
-        let (first, base) = (
-            part_count(indices.len() / 3)?,
-            part_count(positions.len() / 3)?,
-        );
-        for z in [base_mm, height] {
-            for &[x, y] in &shape {
-                positions.extend([x, y, z]);
-            }
-        }
-        for index in TRIANGLES {
-            indices.push(base.checked_add(index).ok_or_else(too_many)?);
-        }
-        parts.push(Part {
-            material: layer.material.clone(),
-            function: layer.function.clone(),
-            triangles: [first, part_count(TRIANGLES.len() / 3)?],
-            outline: shape,
-        });
-    }
-    let deviation = if parted {
-        height.saturating_sub(base_mm).saturating_add(i64::from(rounded))
-    } else {
-        i64::from(rounded)
-    };
+/// strays from the wall by that whole rise (job 28.4). An extending layer (job 28.35) is drawn
+/// from its own base to its own top (one that is gone, not at all), and the box reaches the
+/// lowest and the highest of them, straying by that whole rise too. Interim, as every stand-in
+/// shape: its parts at their own heights are the kernel's to build (the interim register's row).
+/// `points` moved by `by`, in steps.
+fn moved(points: &[[i64; 2]], by: [i64; 2]) -> Result<Vec<[i64; 2]>, GeometryError> {
+    points
+        .iter()
+        .map(|&[x, y]| {
+            Ok([
+                x.checked_add(by[0]).ok_or_else(too_far)?,
+                y.checked_add(by[1]).ok_or_else(too_far)?,
+            ])
+        })
+        .collect()
+}
+
+/// The box of plan points `reach` from `low` to `high`, in steps, to the whole millimetres
+/// outside it.
+fn box_of(reach: &[[i64; 2]], low: i64, high: i64) -> Bounds {
     let (mut min, mut max) = ([0, 0, low], [0, 0, high]);
     for axis in 0..2 {
-        let values = corners.iter().filter_map(|c| c.get(axis).copied());
+        let values = reach.iter().filter_map(|c| c.get(axis).copied());
         if let (Some(lo), Some(hi)) = (values.clone().min(), values.max())
             && let (Some(l), Some(h)) = (min.get_mut(axis), max.get_mut(axis))
         {
@@ -1587,6 +1581,86 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
         Some(0) => floor(s),
         _ => floor(s).saturating_add(1),
     };
+    Bounds {
+        min: min.map(floor),
+        max: max.map(ceil),
+    }
+}
+
+fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
+    let wall = Layered::of(recipe)?;
+    wall.slant_holds(false)?;
+    let (exterior, interior) = wall.outer();
+    // A slanted wall (job 28.32): its base cut widened across, its top moved across by its lean.
+    let (exterior, interior) = (wall.widened(exterior)?, wall.widened(interior)?);
+    let (corners, _) = wall.plan.strip(exterior, interior)?;
+    let lean = wall.lean()?;
+    let mut rounded = false;
+    let mut near = |steps: i64| {
+        let (mm, exact) = wall_plan::nearest_mm(steps);
+        rounded |= !exact;
+        mm
+    };
+    let outline: Vec<[i64; 2]> = corners.iter().map(|&[x, y]| [near(x), near(y)]).collect();
+    let (low, high, parted) = rise(&wall, &corners)?;
+    // Each layer with a thickness from its own base to its own top: an extending layer's moved
+    // at the edges it is unlocked at, one whose top comes to or below its base left out.
+    let mut spans = Vec::new();
+    for layer in wall.layers.iter().filter(|layer| layer.thickness() > 0) {
+        let (lift_base, lift_top) = wall.extension.of(layer);
+        let lo = low.checked_add(lift_base).ok_or_else(too_far)?;
+        let hi = high.checked_add(lift_top).ok_or_else(too_far)?;
+        if hi > lo {
+            spans.push((layer, lo, hi));
+        }
+    }
+    let extended = spans.iter().any(|&(_, lo, hi)| (lo, hi) != (low, high));
+    let low = spans.iter().map(|&(_, lo, _)| lo).min().unwrap_or(low);
+    let high = spans.iter().map(|&(_, _, hi)| hi).max().unwrap_or(high);
+    let parted = parted || extended;
+    let (base_mm, height) = (near(low), near(high));
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    let mut parts = Vec::new();
+    for (layer, lo, hi) in spans {
+        let (strip, _) = wall
+            .plan
+            .strip(wall.widened(layer.exterior)?, wall.widened(layer.interior)?)?;
+        let shape: Vec<[i64; 2]> = strip.iter().map(|&[x, y]| [near(x), near(y)]).collect();
+        let top: Vec<[i64; 2]> = moved(&strip, lean)?
+            .iter()
+            .map(|&[x, y]| [near(x), near(y)])
+            .collect();
+        let (first, base) = (
+            part_count(indices.len() / 3)?,
+            part_count(positions.len() / 3)?,
+        );
+        for (z, ring) in [(near(lo), &shape), (near(hi), &top)] {
+            for &[x, y] in ring {
+                positions.extend([x, y, z]);
+            }
+        }
+        for index in TRIANGLES {
+            indices.push(base.checked_add(index).ok_or_else(too_many)?);
+        }
+        parts.push(Part {
+            material: layer.material.clone(),
+            function: layer.function.clone(),
+            triangles: [first, part_count(TRIANGLES.len() / 3)?],
+            top: if wall.slant == 0 { Vec::new() } else { top },
+            outline: shape,
+        });
+    }
+    let deviation = if parted {
+        height
+            .saturating_sub(base_mm)
+            .saturating_add(i64::from(rounded))
+    } else {
+        i64::from(rounded)
+    };
+    // Its box: its base's corners and, for a slanted wall, its top's.
+    let mut reach = corners.to_vec();
+    reach.extend(moved(&corners, lean)?);
     let body = WallBody {
         kind: "wall",
         outline: outline.clone(),
@@ -1607,10 +1681,7 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
         .collect();
     Ok(Built {
         body: serde_json::to_vec(&body).unwrap_or_default(),
-        bounds: Bounds {
-            min: min.map(floor),
-            max: max.map(ceil),
-        },
+        bounds: box_of(&reach, low, high),
         names: box_names(),
         displays,
     })
@@ -1693,6 +1764,7 @@ fn curtain_door(
             material: solid.material.as_str().to_owned(),
             function: format!("door.{}", solid.step.as_str()),
             triangles: [first, part_count(TRIANGLES.len() / 3)?],
+            top: Vec::new(),
             outline: vec![
                 [lo[0], lo[1]],
                 [hi[0], lo[1]],
@@ -1757,6 +1829,7 @@ fn curtain(recipe: &Recipe) -> Result<Built, GeometryError> {
             material: solid.material.clone(),
             function: solid.function.to_owned(),
             triangles: [first, count],
+            top: Vec::new(),
             outline: shape,
         });
     }
@@ -2059,8 +2132,10 @@ mod tests {
                                               [mm(x1), mm(1000)], [mm(x0), mm(1000)]] })
         };
         let mut wall = partition([0, 0], [25_600_000, 0]);
-        wall.args.insert("tops".to_owned(), json!([reach(3200, 1000, 2000)]));
-        wall.args.insert("bases".to_owned(), json!([reach(500, 2000, 5000)]));
+        wall.args
+            .insert("tops".to_owned(), json!([reach(3200, 1000, 2000)]));
+        wall.args
+            .insert("bases".to_owned(), json!([reach(500, 2000, 5000)]));
         let built = Boxes.build(&wall).unwrap();
         assert_eq!(built.bounds.min, [0, -58, 0]);
         assert_eq!(built.bounds.max, [4000, 58, 3200]);
@@ -2070,7 +2145,9 @@ mod tests {
             br#"{"kind":"wall","outline":[[0,-58],[4000,-58],[4000,58],[0,58]],"height":3200}"#
         );
         let mut raised = partition([0, 0], [25_600_000, 0]);
-        raised.args.insert("bases".to_owned(), json!([reach(500, -1000, 5000)]));
+        raised
+            .args
+            .insert("bases".to_owned(), json!([reach(500, -1000, 5000)]));
         let built = Boxes.build(&raised).unwrap();
         assert_eq!(built.bounds.min, [0, -58, 500]);
         assert_eq!(
@@ -2078,8 +2155,12 @@ mod tests {
             br#"{"kind":"wall","outline":[[0,-58],[4000,-58],[4000,58],[0,58]],"height":2700,"base":500}"#
         );
         let mut through = partition([0, 0], [25_600_000, 0]);
-        through.args.insert("tops".to_owned(), json!([reach(300, 1000, 2000)]));
-        through.args.insert("bases".to_owned(), json!([reach(500, 1500, 3000)]));
+        through
+            .args
+            .insert("tops".to_owned(), json!([reach(300, 1000, 2000)]));
+        through
+            .args
+            .insert("bases".to_owned(), json!([reach(500, 1500, 3000)]));
         assert_eq!(Boxes.build(&through).unwrap_err().code, "AttachedThrough");
     }
 

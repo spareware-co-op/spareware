@@ -198,6 +198,9 @@ pub(super) struct Cut {
     reach: Reach,
     /// How far the extrusion without this opening strays from the wall with it, at most.
     stray: i64,
+    /// The opening's own foot and head up the wall, not cut back to its edges: where it cuts a
+    /// layer that runs past the wall's base or top (job 28.35).
+    rise: [i64; 2],
 }
 
 /// A refusal of the hosted element `key`, called `noun` (a door, an opening, a family).
@@ -690,6 +693,7 @@ fn cut_span(
         end: inside.end,
         reach,
         stray: half_up(width).max(half_up(thickness)),
+        rise: [foot, head],
     })
 }
 
@@ -747,6 +751,12 @@ impl Cut {
     /// Which edges of its wall it reaches or passes.
     pub(super) fn reach(&self) -> Reach {
         self.reach
+    }
+
+    /// The opening's own foot and head up its wall, in steps from the wall's base, not cut back
+    /// to the wall's base and top.
+    pub(super) fn rise(&self) -> [i64; 2] {
+        self.rise
     }
 
     /// The cutter as the engine is asked for it: its plan at its foot, counter-clockwise from
@@ -814,6 +824,53 @@ impl Cut {
             wall,
             self.roles(),
         )
+    }
+
+    /// [`Cut::names`] in a wall whose layers stand between the heights of `spans` (each layer's
+    /// base and top, job 28.35): a door to the floor also makes its sill where a layer runs below
+    /// its own foot (by more than `band`), and an opening through the top its head where one runs
+    /// above its own head, as the layer stays there.
+    pub(super) fn names_within(
+        &self,
+        wall: OpId,
+        spans: &[(i64, i64)],
+        band: i64,
+    ) -> Result<Vec<FaceName>, GeometryError> {
+        let [foot, head] = self.rise;
+        let under = spans
+            .iter()
+            .any(|&(low, _)| low.checked_add(band).is_some_and(|reach| foot > reach));
+        let over = spans
+            .iter()
+            .any(|&(_, high)| high.checked_sub(band).is_some_and(|reach| head < reach));
+        let reach = self.reach;
+        let roles = OPENING_ROLES.into_iter().filter(move |role| match *role {
+            "jamb.start" => !reach.start(),
+            "jamb.end" => !reach.end(),
+            "head" => !reach.top() || over,
+            _ => !reach.base() || under,
+        });
+        tool_names(
+            &format!("{} {}", self.noun, self.key),
+            &self.key,
+            self.door,
+            wall,
+            roles,
+        )
+    }
+
+    /// The persistent name of this opening's face of `role` in the wall made by `wall`, whether
+    /// or not the wall's own height gives it that face.
+    pub(super) fn named(&self, wall: OpId, role: &str) -> Result<FaceName, GeometryError> {
+        tool_names(
+            &format!("{} {}", self.noun, self.key),
+            &self.key,
+            self.door,
+            wall,
+            std::iter::once(role),
+        )?
+        .pop()
+        .ok_or_else(|| fault("Naming", format!("{} {}: no {role}", self.noun, self.key)))
     }
 }
 

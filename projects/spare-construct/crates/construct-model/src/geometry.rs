@@ -167,6 +167,12 @@ pub struct Part {
     pub triangles: [u32; 2],
     /// Its outline seen from above, as the plan draws it.
     pub outline: Vec<[i64; 2]>,
+    /// Its outline at its top, corner for corner with `outline` (its base), where the top is not
+    /// straight above it: a slanted wall's layer (job 28.32), which the plan cuts between the two
+    /// at the view's cut plane, as the other program does (construct-standard 02-walls, "Slanted
+    /// wall in plan"). Empty, and left out of its bytes, for a part that rises straight up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub top: Vec<[i64; 2]>,
 }
 
 impl Display {
@@ -392,6 +398,7 @@ mod tests {
                 function: "structure".to_owned(),
                 triangles: [0, 12],
                 outline: vec![[0, 0], [1, 0], [1, 1]],
+                top: Vec::new(),
             }],
             ..one.clone()
         };

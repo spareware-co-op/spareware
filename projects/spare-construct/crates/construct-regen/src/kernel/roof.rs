@@ -243,6 +243,7 @@ impl<E: Engine> Kernel<E> {
                     material: layer.material.clone(),
                     function: layer.function.clone(),
                     triangles: appended.triangles,
+                    top: Vec::new(),
                     outline: own,
                 });
             }

@@ -12,6 +12,16 @@
 // the structural material. OK checks the rows; a refusal is shown in the box and nothing changes.
 // Priority is the layer's own (1 to 5, none for a membrane): its function's to start, kept when its
 // function changes, except to or from a membrane (read from the other program's layers, 2027).
+//
+// "<< Preview" opens the preview beside the rows (read 12 Dec 2026): View "Floor Plan: Modify type
+// attributes" draws a length of the layers, "Section: Modify type attributes" the wall up its Sample
+// Height, exterior on the left, the chosen row's layer outlined; the wheel zooms it about the
+// pointer. In the section, Modify Vertical Structure's Modify (a toggle; while it is on no row is
+// chosen and Insert, Duplicate, Delete, Up and Down are greyed) lets a layer's top or bottom edge be
+// picked: a padlock shows there, closed, and a click opens it, so the layer runs past its wall's top
+// or base by the wall's Top or Base Extension Distance (its `extends`, job 28.35), or closes it again.
+// A membrane has no edge to pick. Its other five buttons (regions, sweeps and reveals) are not built
+// yet, so they stay greyed. The Sample Height draws the preview only: it is not kept with the type.
 
 import { register } from '../../core/registry.js';
 import { manage, problem } from '../../core/problems.js';
@@ -31,6 +41,14 @@ const priorityOf = (fn) => FUNCTIONS.find(([key]) => key === fn)?.[2] ?? null;
 const AT_INSERTS = [['none', 'Do not wrap'], ['exterior', 'Exterior'], ['interior', 'Interior'], ['both', 'Both']];
 const AT_ENDS = [['none', 'None'], ['exterior', 'Exterior'], ['interior', 'Interior']];
 const WHERE = 'wall-type-properties';
+const VIEWS = [['plan', 'Floor Plan: Modify type attributes'], ['section', 'Section: Modify type attributes']];
+/** The preview's size on the page, in pixels, and the other program's Sample Height for a new type. */
+const [PREVIEW_W, PREVIEW_H, SAMPLE] = [300, 420, 6000];
+/** Whether the preview is open, and which view it shows: kept from one opening of the box to the next. */
+const PREVIEW = { open: false, view: 'plan' };
+/** A layer's `extends` as the edges it runs past, and back. */
+const EDGES = { none: [], top: ['top'], bottom: ['bottom'], both: ['top', 'bottom'] };
+const extendsOf = (top, bottom) => (top && bottom ? 'both' : top ? 'top' : bottom ? 'bottom' : 'none');
 
 /** The open box: null when shut. */
 let box = null;
@@ -55,6 +73,7 @@ function rowsOf(assembly) {
       wraps: Boolean(layer.wraps),
       structural: Boolean(layer.structural),
       variable: Boolean(layer.variable),
+      extends: layer.extends ?? 'none',
     });
   });
   if (exterior === assembly.layers.length) rows.push({ core: 'exterior' });
@@ -73,6 +92,7 @@ function assemblyOf(rows, wrap) {
       if (row.priority !== priorityOf(row.function)) layer.priority = row.priority;
       if (row.structural) layer.structural = true;
       if (row.variable) layer.variable = true;
+      if (row.extends && row.extends !== 'none') layer.extends = row.extends;
       layers.push(layer);
     }
   }
@@ -177,9 +197,82 @@ ${row('Width', shown(widthOf(rows)), true)}
 </table>${problem(WHERE)}</div>`;
 }
 
+/** Each layer row's place across the wall from its exterior face, in millimetres: `{at, row, from, to}`. */
+function across(rows) {
+  let at = 0;
+  const out = [];
+  rows.forEach((row, index) => {
+    if (row.core) return;
+    const thick = Number.isFinite(row.thickness) ? Math.max(row.thickness, 0) : 0;
+    out.push({ at: index, row, from: at, to: at + thick });
+    at += thick;
+  });
+  return out;
+}
+
+/** The preview's drawing of the rows: its view box fits them unless the wheel has zoomed it. */
+function previewSvg(ea) {
+  const layers = across(ea.rows);
+  const total = layers.at(-1)?.to ?? 0;
+  const section = PREVIEW.view === 'section';
+  const [w, h] = section ? [total, ea.sample] : [Math.max(2 * total, 1), total];
+  const pad = Math.max(w, h) * 0.05 || 1;
+  const vb = ea.vb ?? { x: -pad, y: -pad, w: w + 2 * pad, h: h + 2 * pad };
+  const per = Math.max(vb.w / PREVIEW_W, vb.h / PREVIEW_H);
+  const cut = (material) => box.view.materials.find((m) => m.id === material)?.cut ?? '#000000';
+  let g = '';
+  for (const { at, row, from, to } of layers) {
+    if (to === from) continue;
+    const chosen = at === ea.chosen ? ' class="wall-ea-chosen"' : '';
+    const [x, y, rw, rh] = section ? [from, 0, to - from, h] : [0, from, w, to - from];
+    g += `<rect${chosen} data-layer="${at}" x="${x}" y="${y}" width="${rw}" height="${rh}" fill="${esc(cut(row.material))}" stroke="${at === ea.chosen ? '#2a5bd7' : 'none'}" stroke-width="${2 * per}"/>`;
+  }
+  // The core's two boundaries, as the other program draws them in the plan.
+  if (!section) {
+    for (const side of ['exterior', 'interior']) {
+      const index = ea.rows.findIndex((row) => row.core === side);
+      const y = layers.filter((layer) => layer.at < index).at(-1)?.to ?? 0;
+      g += `<line x1="0" y1="${y}" x2="${w}" y2="${y}" stroke="#00b050" stroke-width="${per}"/>`;
+    }
+  }
+  if (section && ea.modify) {
+    for (const { at, from, to } of layers) {
+      if (to === from) continue;
+      for (const [edge, y] of [['top', 0], ['bottom', h]]) {
+        const on = ea.edge?.at === at && ea.edge.edge === edge;
+        g += `<line class="wall-ea-edge${on ? ' on' : ''}" data-act="stackwalleaedge" data-a="${at}" data-edge="${edge}" role="button" aria-label="The ${edge} edge of row ${at + 1}" x1="${from}" y1="${y}" x2="${to}" y2="${y}" stroke="${on ? '#2a5bd7' : 'transparent'}" stroke-width="${(on ? 3 : 10) * per}"/>`;
+      }
+    }
+    if (ea.edge && layers.some((layer) => layer.at === ea.edge.at && layer.to > layer.from)) g += padlockSvg(ea, layers, h, per);
+  }
+  return `<svg viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" data-preview="${PREVIEW.view}" role="img" aria-label="Preview">${g}</svg>`;
+}
+
+/** The padlock on the picked edge: closed while the layer is locked there, open once it is not. */
+function padlockSvg(ea, layers, h, per) {
+  const { at, edge } = ea.edge;
+  const layer = layers.find((one) => one.at === at);
+  const open = EDGES[ea.rows[at].extends ?? 'none'].includes(edge);
+  const size = 14 * per;
+  const cx = (layer.from + layer.to) / 2;
+  // Just inside the strip at the picked edge: the view box leaves 5% of the sample height above
+  // and below it (about 19 pixels unzoomed), too little for a padlock drawn outside, and zooming
+  // about the edge keeps the edge where it was, so one drawn outside would never come into view.
+  const top = edge === 'top' ? 0.4 * size : h - 1.6 * size;
+  const body = `<rect x="${cx - size / 2}" y="${top + size * 0.45}" width="${size}" height="${size * 0.7}" rx="${size * 0.1}" fill="#f2c200" stroke="#000" stroke-width="${per}"/>`;
+  const lift = open ? size * 0.35 : 0;
+  const shackle = `<path d="M ${cx - size * 0.3} ${top + size * 0.45 - lift} V ${top + size * 0.2 - lift} A ${size * 0.3} ${size * 0.3} 0 0 1 ${cx + size * 0.3} ${top + size * 0.2 - lift} V ${top + size * 0.45 - (open ? lift : 0)}" fill="none" stroke="#000" stroke-width="${1.5 * per}"/>`;
+  return `<g class="wall-ea-padlock" data-act="stackwalleapadlock" data-open="${open}" role="button" aria-label="${open ? 'Lock' : 'Unlock'} the ${edge} of row ${at + 1}">${body}${shackle}<rect x="${cx - size}" y="${top - size * 0.2}" width="${2 * size}" height="${1.6 * size}" fill="transparent"/></g>`;
+}
+
+function previewHtml(ea) {
+  return `${previewSvg(ea)}<label class="small">View: ${selectHtml('walleaview', VIEWS, PREVIEW.view, ' aria-label="View"')}</label>`;
+}
+
 function editAssemblyHtml() {
   const { type } = box;
-  const { rows, chosen, wrap, error } = box.editing;
+  const ea = box.editing;
+  const { rows, chosen, wrap, error } = ea;
   const materials = box.view.materials.map((m) => [m.id, m.name]);
   const body = rows.map((row, at) => {
     const pick = ` data-act="stackwallearow" data-a="${at}"`;
@@ -204,25 +297,37 @@ function editAssemblyHtml() {
     const other = rows[chosen + step];
     return !chosenRow || !other || (chosenRow.core && other.core);
   };
-  const dis = (off) => (off ? ' disabled' : '');
-  const greyed = ['Modify', 'Merge Regions', 'Sweeps', 'Assign Layers', 'Split Region', 'Reveals']
+  const dis = (off) => (off || ea.modify ? ' disabled' : '');
+  // Modify only while the preview shows the section; the other five are not built yet.
+  const inSection = PREVIEW.open && PREVIEW.view === 'section';
+  const modify = `<button class="btn sm${ea.modify ? ' on' : ''}" data-act="stackwalleamodify" aria-pressed="${ea.modify}"${inSection ? '' : ' disabled'}>Modify</button>`;
+  const greyed = ['Merge Regions', 'Sweeps', 'Assign Layers', 'Split Region', 'Reveals']
     .map((words) => `<button class="btn sm" disabled>${words}</button>`).join(' ');
-  return `<div class="wall-ea">
+  const html = `<div class="wall-ea">
 ${error ? `<div class="wall-ea-error" role="alertdialog" aria-label="Revit"><p>${esc(error)}</p><button class="btn sm" data-act="stackwalleaclose">Close</button></div>` : ''}
 <table class="props"><tr><th>Family:</th><td>Basic Wall</td></tr><tr><th>Type:</th><td>${esc(type.name)}</td></tr>
-<tr><th>Total thickness:</th><td data-key="wallea-total">${shown(widthOf(rows))} (Default)</td></tr></table>
+<tr><th>Total thickness:</th><td data-key="wallea-total">${shown(widthOf(rows))} (Default)</td></tr>
+<tr><th>Sample Height:</th><td><input class="inp num" data-chg="walleasample" aria-label="Sample Height" value="${shown(ea.sample)}"></td></tr></table>
 <fieldset><legend>Layers</legend><p class="small center">EXTERIOR SIDE</p>
 <table class="props wall-ea-layers"><tr><th></th><th>Function</th><th>Priority</th><th>Material</th><th>Thickness</th><th>Wraps</th><th>Structural Material</th><th>Variable</th></tr>${body}</table>
 <p class="small center">INTERIOR SIDE</p>
 <div class="pad"><button class="btn sm" data-act="stackwalleainsert"${dis(!chosenRow)}>Insert</button> <button class="btn sm" data-act="stackwalleaduplicate"${dis(!chosenRow || chosenRow.core)}>Duplicate</button> <button class="btn sm" data-act="stackwalleadelete"${dis(!chosenRow || chosenRow.core)}>Delete</button> <button class="btn sm" data-act="stackwalleaup"${dis(swap(-1))}>Up</button> <button class="btn sm" data-act="stackwalleadown"${dis(swap(1))}>Down</button></div></fieldset>
 <fieldset><legend>Default Wrapping</legend><label>At Inserts: ${selectHtml('walleainserts', AT_INSERTS, wrap.inserts, ' aria-label="At Inserts"')}</label> <label>At Ends: ${selectHtml('walleaends', AT_ENDS, wrap.ends, ' aria-label="At Ends"')}</label></fieldset>
-<fieldset><legend>Modify Vertical Structure (Section Preview only)</legend>${greyed}</fieldset></div>`;
+<fieldset><legend>Modify Vertical Structure (Section Preview only)</legend>${modify} ${greyed}</fieldset></div>`;
+  return PREVIEW.open ? `<div class="wall-ea-split"><div class="wall-ea-preview">${previewHtml(ea)}</div>${html}</div>` : html;
+}
+
+/** Draws the preview again alone, so the wheel and the edges do not move the focus. */
+function redrawPreview() {
+  const pane = document.querySelector('#dlg-b .wall-ea-preview');
+  if (pane && box?.editing) pane.innerHTML = previewHtml(box.editing);
 }
 
 function render() {
   if (!box) return;
   if (box.editing) {
-    openDlg('Edit Assembly', editAssemblyHtml(), '<button class="btn" data-act="stackwalleacancel">Cancel</button><button class="btn pri" data-act="stackwalleaok">OK</button>');
+    const preview = `<button class="btn" data-act="stackwalleapreview">${PREVIEW.open ? 'Preview &gt;&gt;' : '&lt;&lt; Preview'}</button>`;
+    openDlg('Edit Assembly', editAssemblyHtml(), `${preview}<button class="btn" data-act="stackwalleacancel">Cancel</button><button class="btn pri" data-act="stackwalleaok">OK</button>`);
   } else {
     openDlg('Type Properties', typePropertiesHtml(),
       `<button class="btn" data-act="stackwalltpcancel">Cancel</button><button class="btn" data-act="stackwalltpapply"${box.changed ? '' : ' disabled'}>Apply</button><button class="btn pri" data-act="stackwalltpok">OK</button>`);
@@ -237,7 +342,7 @@ function apply() {
 }
 
 ACT.stackwalltpstructure = () => {
-  box.editing = { rows: structuredClone(box.rows), wrap: { ...box.wrap }, chosen: null, error: null };
+  box.editing = { rows: structuredClone(box.rows), wrap: { ...box.wrap }, chosen: null, error: null, modify: false, edge: null, sample: SAMPLE, vb: null };
   render();
 };
 CHG.walltpinserts = (select) => { box.wrap.inserts = select.value; box.changed = true; render(); };
@@ -248,11 +353,17 @@ ACT.stackwalltpcancel = () => { box = null; closeDlg(); };
 
 const editing = () => box?.editing;
 const redraw = () => render();
-ACT.stackwallearow = (cell) => { editing().chosen = Number(cell.dataset.a); redraw(); };
+ACT.stackwallearow = (cell) => {
+  if (editing().modify) return; // no row is chosen while Modify is on
+  editing().chosen = Number(cell.dataset.a);
+  redraw();
+};
 CHG.walleafunction = (select) => {
   const row = editing().rows[Number(select.dataset.a)];
   // The priority is kept, but a membrane has none and a layer that was one takes its new function's.
   if (select.value === 'membrane' || row.function === 'membrane') row.priority = priorityOf(select.value);
+  // A membrane has no region, so nothing of it runs past the wall's top or base.
+  if (select.value === 'membrane') row.extends = 'none';
   row.function = select.value;
   editing().chosen = Number(select.dataset.a);
   redraw();
@@ -282,13 +393,14 @@ ACT.stackwalleainsert = () => {
   const beside = ea.rows[at]?.core ? ea.rows.find((row) => !row.core) : ea.rows[at];
   // A row inserted above a boundary row lies in the zone above it.
   const zone = ea.rows[at]?.core === 'exterior' ? 'exterior' : ea.rows[at]?.core === 'interior' ? 'core' : zoneAt(ea.rows, at);
-  ea.rows.splice(at, 0, { function: 'structure', thickness: 0, material: beside?.material ?? box.view.materials[0]?.id, priority: 1, wraps: zone !== 'core', structural: false, variable: false });
+  ea.rows.splice(at, 0, { function: 'structure', thickness: 0, material: beside?.material ?? box.view.materials[0]?.id, priority: 1, wraps: zone !== 'core', structural: false, variable: false, extends: 'none' });
   redraw();
 };
 ACT.stackwalleaduplicate = () => {
   const ea = editing();
   // The copy goes above the original and is chosen; it does not give the structural material (read).
-  const copy = { ...ea.rows[ea.chosen], structural: false, variable: false };
+  // A copy is a layer of its own, locked at its top and bottom until it is unlocked (not read).
+  const copy = { ...ea.rows[ea.chosen], structural: false, variable: false, extends: 'none' };
   ea.rows.splice(ea.chosen, 0, copy);
   redraw();
 };
@@ -314,6 +426,59 @@ ACT.stackwalleadown = () => move(1);
 CHG.walleainserts = (select) => { editing().wrap.inserts = select.value; redraw(); };
 CHG.walleaends = (select) => { editing().wrap.ends = select.value; redraw(); };
 ACT.stackwalleaclose = () => { editing().error = null; redraw(); };
+ACT.stackwalleapreview = () => {
+  PREVIEW.open = !PREVIEW.open;
+  // Modify is the section preview's: closing the preview ends it.
+  if (!PREVIEW.open) Object.assign(editing(), { modify: false, edge: null });
+  redraw();
+};
+CHG.walleaview = (select) => {
+  PREVIEW.view = select.value;
+  Object.assign(editing(), { vb: null, edge: null, modify: select.value === 'section' && editing().modify });
+  redraw();
+};
+CHG.walleasample = (input) => {
+  const typed = Number(input.value);
+  if (Number.isFinite(typed) && typed > 0) Object.assign(editing(), { sample: typed, vb: null });
+  redraw();
+};
+ACT.stackwalleamodify = () => {
+  const ea = editing();
+  Object.assign(ea, { modify: !ea.modify, edge: null, chosen: null });
+  redraw();
+};
+ACT.stackwalleaedge = (line) => {
+  editing().edge = { at: Number(line.dataset.a), edge: line.dataset.edge };
+  redrawPreview();
+};
+ACT.stackwalleapadlock = () => {
+  const ea = editing();
+  const row = ea.rows[ea.edge.at];
+  const edges = new Set(EDGES[row.extends ?? 'none']);
+  if (edges.has(ea.edge.edge)) edges.delete(ea.edge.edge);
+  else edges.add(ea.edge.edge);
+  row.extends = extendsOf(edges.has('top'), edges.has('bottom'));
+  redrawPreview();
+};
+// The wheel over the preview zooms it about the pointer.
+document.addEventListener(
+  'wheel',
+  (event) => {
+    const svg = event.target.closest?.('#dlg-b .wall-ea-preview svg');
+    const ea = box?.editing;
+    if (!svg || !ea) return;
+    event.preventDefault();
+    const [x, y, w, h] = svg.getAttribute('viewBox').split(' ').map(Number);
+    const rect = svg.getBoundingClientRect();
+    const per = Math.max(w / rect.width, h / rect.height);
+    const mx = x - (rect.width * per - w) / 2 + (event.clientX - rect.left) * per;
+    const my = y - (rect.height * per - h) / 2 + (event.clientY - rect.top) * per;
+    const f = event.deltaY < 0 ? 0.8 : 1.25;
+    ea.vb = { x: mx - (mx - x) * f, y: my - (my - y) * f, w: w * f, h: h * f };
+    redrawPreview();
+  },
+  { passive: false },
+);
 ACT.stackwalleacancel = () => { box.editing = null; render(); };
 ACT.stackwalleaok = () => {
   const ea = editing();

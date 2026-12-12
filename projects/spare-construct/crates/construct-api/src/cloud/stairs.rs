@@ -915,15 +915,17 @@ pub(crate) async fn plan_cuts<R: Reader>(
     project: &Id,
     document: &Id,
 ) -> Result<Vec<PlanCutView>, StoreError> {
-    let Ok(world) = crate::cloud::views::read_world(reader, project, document).await? else {
-        return Ok(Vec::new());
-    };
+    crate::cloud::plan_cuts::read_plan_cuts(reader, project, document).await
+}
+
+/// Every floor plan's cut plane in `world` ([`plan_cuts`]).
+pub(crate) fn cuts_of(world: &crate::cloud::views::World) -> Vec<PlanCutView> {
     let mut plans = Vec::new();
     for view in world.views().ordered() {
         let Some(setup) = view.kind().plan() else {
             continue;
         };
-        if let Ok(Some(cut)) = crate::cloud::views::plan_cut(&world, view.id()) {
+        if let Ok(Some(cut)) = crate::cloud::views::plan_cut(world, view.id()) {
             plans.push(PlanCutView {
                 view: view.id().to_string(),
                 level: setup.level.to_string(),
@@ -931,5 +933,5 @@ pub(crate) async fn plan_cuts<R: Reader>(
             });
         }
     }
-    Ok(plans)
+    plans
 }

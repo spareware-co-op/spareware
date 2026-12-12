@@ -74,11 +74,22 @@ const endsOf = (page, ids) =>
   );
 const cornerBeforeDrag = await endsOf(anna, [cornerId]);
 const wallsBeforeDrag = await endsOf(anna, [cornerId, layeredId]);
+{
+  const from = await box(anna, cornerId);
+  await anna.evaluate(([x, y]) => { window.__dragX = x; window.__dragY = y; }, [from.x + from.width / 2, from.y + from.height / 2]);
+}
 await drag(anna, cornerId, 150, 40);
 // A straight line has no area, so it is waited for as there, not as seen.
 await anna.waitForSelector(`#pv-canvas [data-grips="${cornerId}"] .dd`, { state: 'attached' });
+const endsWhileDragged = await endsOf(anna, [cornerId, layeredId]);
+const stepWhileDragged = await anna.evaluate(() => window.spare.steps.undo?.cmd);
+if (endsWhileDragged !== wallsBeforeDrag || stepWhileDragged === 'wall.drag') {
+  const under = await anna.evaluate(() => { const at = document.elementsFromPoint(window.__dragX ?? 0, window.__dragY ?? 0); return at.slice(0, 4).map((e) => `${e.tagName}.${e.getAttribute('class')}`).join(' > '); });
+  console.log(`      ends before ${wallsBeforeDrag}, while dragged ${endsWhileDragged}; last step ${stepWhileDragged}; tool ${await anna.evaluate(() => window.spare.tool ?? '')}`);
+  console.log(`      under the pointer at the start: ${under}`);
+}
 check(
-  (await endsOf(anna, [cornerId, layeredId])) === wallsBeforeDrag && (await anna.evaluate(() => window.spare.steps.undo?.cmd)) !== 'wall.drag',
+  endsWhileDragged === wallsBeforeDrag && stepWhileDragged !== 'wall.drag',
   'while she drags the corner wall, her page draws where it will go and sends nothing',
 );
 await anna.mouse.up();

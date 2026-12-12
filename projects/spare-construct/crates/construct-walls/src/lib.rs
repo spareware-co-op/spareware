@@ -83,7 +83,7 @@ pub use defaults::{DefaultWall, default_wall_types, default_walls};
 pub use error::WallError;
 pub use joining::{Choice, JOINING, JoinKind, Joining, OwnWrap, WRAPPING, WallEnd, keeper};
 pub use joins::{Joined, Meeting, Outline, PlanLayer, PlanWall, TOLERANCE, lines_meet, meeting};
-pub use layer::{Function, Join, Layer, join};
+pub use layer::{Extends, Function, Join, Layer, join};
 pub use offsets::{LocationLine, Offsets};
 pub use stack::{
     Band, MOST_FIXED, MOST_PARTS, PartHeight, STACK_OWNER, STACK_VERSION, Stack, StackPart,

@@ -5,8 +5,10 @@
 //! Every corner is on a whole millimetre, so every volume is exact; each is worked out by hand in
 //! the comments.
 
-use super::{at, built, closed_mesh_six_volume, door_of, hosted, hosting, kernel, layered_wall,
-            part_mesh, q0, seat_on};
+use super::{
+    at, built, closed_mesh_six_volume, door_of, hosted, hosting, kernel, layered_wall, part_mesh,
+    q0, seat_on,
+};
 use construct_model::geometry::{Geometry, Hosted as HostedAt, Mesh, Recipe};
 use engine_geometry::value::engine::Engine;
 use serde_json::{Value, json};
@@ -46,10 +48,12 @@ fn sloped(through: [[i64; 3]; 3], outline: &[[i64; 2]]) -> Value {
 fn attached(tops: &[Value], bases: &[Value]) -> Recipe {
     let mut wall = layered_wall([0, 0], [4000, 0], 2700, &CONCRETE);
     if !tops.is_empty() {
-        wall.args.insert("tops".to_owned(), Value::Array(tops.to_vec()));
+        wall.args
+            .insert("tops".to_owned(), Value::Array(tops.to_vec()));
     }
     if !bases.is_empty() {
-        wall.args.insert("bases".to_owned(), Value::Array(bases.to_vec()));
+        wall.args
+            .insert("bases".to_owned(), Value::Array(bases.to_vec()));
     }
     wall
 }
@@ -79,7 +83,10 @@ pub fn an_attached_walls_top_and_base_follow_what_they_meet<E: Engine + Send + '
     let b = built(&k, &attached(&[reach(2000, &across(1000, 2000))], &[]));
     let fine = &b.displays[0];
     assert_eq!(used(&fine.mesh), BTreeSet::from([0, 2000, 2700]));
-    assert_eq!(closed_mesh_six_volume(&part_mesh(fine, 0)), 6 * 200 * 10_100_000);
+    assert_eq!(
+        closed_mesh_six_volume(&part_mesh(fine, 0)),
+        6 * 200 * 10_100_000
+    );
     assert_eq!(b.bounds.min, [0, -100, 0]);
     assert_eq!(b.bounds.max, [4000, 100, 2700]);
     let body: Value = serde_json::from_slice(&b.body).unwrap();
@@ -94,13 +101,19 @@ pub fn an_attached_walls_top_and_base_follow_what_they_meet<E: Engine + Send + '
     let b = built(&k, &attached(&[reach(3500, &across(1000, 2000))], &[]));
     let fine = &b.displays[0];
     assert_eq!(used(&fine.mesh), BTreeSet::from([0, 2700, 3500]));
-    assert_eq!(closed_mesh_six_volume(&part_mesh(fine, 0)), 6 * 200 * 11_600_000);
+    assert_eq!(
+        closed_mesh_six_volume(&part_mesh(fine, 0)),
+        6 * 200 * 11_600_000
+    );
     assert_eq!(b.bounds.max, [4000, 100, 3500]);
     // Base raised: 200 x (2000 x 2700 + 2000 x 2200) = 200 x 9 800 000 mm³.
     let b = built(&k, &attached(&[], &[reach(500, &across(2000, 5000))]));
     let fine = &b.displays[0];
     assert_eq!(used(&fine.mesh), BTreeSet::from([0, 500, 2700]));
-    assert_eq!(closed_mesh_six_volume(&part_mesh(fine, 0)), 6 * 200 * 9_800_000);
+    assert_eq!(
+        closed_mesh_six_volume(&part_mesh(fine, 0)),
+        6 * 200 * 9_800_000
+    );
     // Nothing reaching over the wall leaves it whole, as it always was.
     let plain = built(&k, &layered_wall([0, 0], [4000, 0], 2700, &CONCRETE));
     let missed = built(&k, &attached(&[reach(2000, &across(5000, 6000))], &[]));
@@ -117,7 +130,10 @@ pub fn an_angled_edge_notches_the_wall_along_it<E: Engine + Send + 'static>(make
     let b = built(&k, &attached(&[reach(2000, &floor)], &[]));
     let fine = &b.displays[0];
     assert_eq!(used(&fine.mesh), BTreeSet::from([0, 2000, 2700]));
-    assert_eq!(closed_mesh_six_volume(&part_mesh(fine, 0)), 6 * 2_090_000_000);
+    assert_eq!(
+        closed_mesh_six_volume(&part_mesh(fine, 0)),
+        6 * 2_090_000_000
+    );
     let notch: BTreeSet<[i64; 2]> = fine
         .mesh
         .positions
@@ -125,7 +141,10 @@ pub fn an_angled_edge_notches_the_wall_along_it<E: Engine + Send + 'static>(make
         .filter(|p| p[2] == 2000)
         .map(|p| [p[0], p[1]])
         .collect();
-    assert!(notch.contains(&[3550, -100]) && notch.contains(&[3450, 100]), "{notch:?}");
+    assert!(
+        notch.contains(&[3550, -100]) && notch.contains(&[3450, 100]),
+        "{notch:?}"
+    );
 }
 
 /// A door stands in the part it is in: in the wall cut down to 2000 mm over x 1000 to 2000, a
@@ -171,23 +190,39 @@ pub fn a_top_attached_to_a_pitched_roof_is_one_sloped_face<E: Engine + Send + 's
     make: impl Fn() -> E,
 ) {
     let k = kernel(make());
-    let along = sloped([[0, 0, 2000], [4000, 0, 3000], [0, 1000, 2000]], &across(-1000, 5000));
+    let along = sloped(
+        [[0, 0, 2000], [4000, 0, 3000], [0, 1000, 2000]],
+        &across(-1000, 5000),
+    );
     let b = built(&k, &attached(&[along], &[]));
     let fine = &b.displays[0];
     assert_eq!(used(&fine.mesh), BTreeSet::from([0, 2000, 3000]));
-    assert_eq!(closed_mesh_six_volume(&part_mesh(fine, 0)), 6 * 200 * 4000 * 2500);
+    assert_eq!(
+        closed_mesh_six_volume(&part_mesh(fine, 0)),
+        6 * 200 * 4000 * 2500
+    );
     assert_eq!(b.bounds.min, [0, -100, 0]);
     assert_eq!(b.bounds.max, [4000, 100, 3000]);
     let body: Value = serde_json::from_slice(&b.body).unwrap();
     let parts = body["layers"][0]["parts"].as_array().unwrap();
     assert_eq!(parts.len(), 1);
-    assert_eq!(parts[0]["faces"].as_array().unwrap().len(), 6, "its top, underside and four sides");
+    assert_eq!(
+        parts[0]["faces"].as_array().unwrap().len(),
+        6,
+        "its top, underside and four sides"
+    );
     assert!(parts[0].get("by").is_none() && parts[0].get("extrude").is_none());
-    let eave = sloped([[0, 0, 3000], [1000, 0, 3000], [0, 1000, 3500]], &across(-1000, 5000));
+    let eave = sloped(
+        [[0, 0, 3000], [1000, 0, 3000], [0, 1000, 3500]],
+        &across(-1000, 5000),
+    );
     let b = built(&k, &attached(&[eave], &[]));
     let fine = &b.displays[0];
     assert_eq!(used(&fine.mesh), BTreeSet::from([0, 2950, 3050]));
-    assert_eq!(closed_mesh_six_volume(&part_mesh(fine, 0)), 6 * 200 * 4000 * 3000);
+    assert_eq!(
+        closed_mesh_six_volume(&part_mesh(fine, 0)),
+        6 * 200 * 4000 * 3000
+    );
 }
 
 /// A door under the pitched roof is cut from the sloped wall: the wall above, z = 2000 + x/4 mm,
@@ -196,7 +231,10 @@ pub fn a_door_under_a_pitched_roof_is_cut_from_the_sloped_wall<E: Engine + Send 
     make: impl Fn() -> E,
 ) {
     let k = kernel(make());
-    let roof = sloped([[0, 0, 2000], [4000, 0, 3000], [0, 1000, 2000]], &across(-1000, 5000));
+    let roof = sloped(
+        [[0, 0, 2000], [4000, 0, 3000], [0, 1000, 2000]],
+        &across(-1000, 5000),
+    );
     let wall = attached(&[roof], &[]);
     let door = door_of(900, 2100, "x");
     let cut = hosting(&k, &wall, &[hosted("D-1", &door, at(&k, [2500, -150, 0]))]);
@@ -237,7 +275,9 @@ pub fn a_door_in_a_wall_at_an_angle_under_a_pitched_roof_is_cut_below_its_slope<
         }];
         Geometry::build_hosting(&k, wall, &list)
     };
-    let six = |b: &construct_model::geometry::Built| closed_mesh_six_volume(&part_mesh(&b.displays[0], 0));
+    let six = |b: &construct_model::geometry::Built| {
+        closed_mesh_six_volume(&part_mesh(&b.displays[0], 0))
+    };
     let sloped_wall = wall(roof(3000));
     let flat_wall = wall(reach(2992, &far));
     let cut = with_door(&sloped_wall).unwrap();
@@ -247,14 +287,21 @@ pub fn a_door_in_a_wall_at_an_angle_under_a_pitched_roof_is_cut_below_its_slope<
         built(&k, &flat_wall),
     );
     assert_eq!(six(&whole) - six(&cut), six(&flat_whole) - six(&flat_cut));
-    assert!(six(&flat_whole) > six(&flat_cut), "the door takes something");
+    assert!(
+        six(&flat_whole) > six(&flat_cut),
+        "the door takes something"
+    );
     let heights = used(&cut.displays[0].mesh);
     for z in [0, 2100, 2992, 3008, 3292, 3308] {
         assert!(heights.contains(&z), "{z} in {heights:?}");
     }
     let body: Value = serde_json::from_slice(&cut.body).unwrap();
     let cells = body["layers"][0]["cells"].as_array().unwrap();
-    assert_eq!(cells.iter().filter(|c| c.get("faces").is_some()).count(), 1, "one sloped part");
+    assert_eq!(
+        cells.iter().filter(|c| c.get("faces").is_some()).count(),
+        1,
+        "one sloped part"
+    );
     let refused = with_door(&wall(roof(2000))).unwrap_err();
     assert_eq!(refused.code, "BadAttached");
     assert_eq!(

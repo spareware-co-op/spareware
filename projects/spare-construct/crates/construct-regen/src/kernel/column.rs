@@ -113,6 +113,7 @@ impl<E: Engine> Kernel<E> {
             material: plan.material.clone(),
             function: "structure".to_owned(),
             triangles,
+            top: Vec::new(),
             outline: outline.clone(),
         };
         let displays = (0..2)

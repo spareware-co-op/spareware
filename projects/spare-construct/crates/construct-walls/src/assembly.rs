@@ -180,6 +180,9 @@ impl Assembly {
                     return Err(WallError::TwoStructural { first, second: at });
                 }
             }
+            if !layer.extends.is_none() && layer.thickness == ZERO {
+                return Err(WallError::ExtendsZero { layer: at });
+            }
             if layer.variable {
                 if layer.thickness == ZERO {
                     return Err(WallError::VariableZero { layer: at });

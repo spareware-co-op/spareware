@@ -68,8 +68,12 @@ pub(super) fn face(
     let parts = parts_of(wall, attached, &corners)?;
     let (start, end) = (wall.plan.start(), wall.plan.end());
     let d = [
-        end[0].checked_sub(start[0]).ok_or(MeasureError::OutOfRange)?,
-        end[1].checked_sub(start[1]).ok_or(MeasureError::OutOfRange)?,
+        end[0]
+            .checked_sub(start[0])
+            .ok_or(MeasureError::OutOfRange)?,
+        end[1]
+            .checked_sub(start[1])
+            .ok_or(MeasureError::OutOfRange)?,
     ];
     let mut spans = Vec::new();
     let mut cuts = vec![

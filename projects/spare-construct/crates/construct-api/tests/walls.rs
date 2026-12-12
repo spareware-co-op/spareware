@@ -26,7 +26,7 @@ use construct_regen::parameters::{self as records, Context};
 use construct_regen::regenerator::Regenerator;
 use construct_regen::stand_in::Boxes;
 use construct_types::ElementType;
-use construct_walls::{Assembly, FLIPPED, LOCATION_LINE, assembly_of, default_walls};
+use construct_walls::{Assembly, Extends, FLIPPED, LOCATION_LINE, assembly_of, default_walls};
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Question, sha256_hex};
 use kit_store::memory::{Memory, MemoryFiles};
@@ -1885,6 +1885,146 @@ async fn a_walls_top_and_base_are_attached_to_floors_and_detached() {
     );
 }
 
+/// A wall's Base and Top Extension Distance (job 28.35), as the other program's 2027 has them
+/// (construct-standard 02-walls, read 12 Dec 2026): each is refused in words while the wall's type
+/// has no layer unlocked at that edge; with the exterior finish unlocked at its top and the
+/// interior finish at its bottom, 400 mm and -300 mm take the wall's bounds from -300 to 3400 mm;
+/// each is kept in the wall's recipe and left out at 0; the type locked again keeps them and they
+/// do nothing; one entry, undone and redone. The type gives each layer's `extends` back, and a
+/// membrane's is refused, writing nothing.
+#[tokio::test]
+async fn a_walls_extension_distances_move_its_unlocked_layers() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    let set = |args: Value| {
+        let stack = &stack;
+        let mut args = args;
+        args["element"] = json!("W-1");
+        async move { stack.edit("wall.levels", args).await }
+    };
+    for (args, words) in [
+        (
+            json!({ "top_extension": "400 mm" }),
+            "W-1's type has no layer unlocked at its top, so its Top Extension Distance cannot be set.",
+        ),
+        (
+            json!({ "base_extension": "-300 mm" }),
+            "W-1's type has no layer unlocked at its bottom, so its Base Extension Distance cannot be set.",
+        ),
+    ] {
+        assert_eq!(set(args.clone()).await, Err(words.to_owned()), "{args}");
+    }
+    let mut unlocked = layers_of(PARTITION);
+    let last = unlocked["layers"].as_array().unwrap().len() - 1;
+    unlocked["layers"][0]["extends"] = json!("top");
+    unlocked["layers"][last]["extends"] = json!("bottom");
+    let unlock = json!({ "type": PARTITION, "assembly": unlocked });
+    stack
+        .edit("wall.type.layers", unlock.clone())
+        .await
+        .unwrap();
+    let extends: Vec<Extends> = assembly_of(&stack.wall_type(PARTITION).await)
+        .unwrap()
+        .layers()
+        .iter()
+        .map(|layer| layer.extends)
+        .collect();
+    assert_eq!(extends, [Extends::Top, Extends::None, Extends::Bottom]);
+    let listed = walls::assembly_args(&assembly_of(&stack.wall_type(PARTITION).await).unwrap());
+    assert_eq!(listed["layers"][0]["extends"], "top");
+    assert!(listed["layers"][1].get("extends").is_none());
+    assert_eq!(
+        set(json!({ "top_extension": "a lot" })).await,
+        Err("Elevation: \"a lot\" is not a number".to_owned())
+    );
+
+    set(json!({ "top_extension": "400 mm" })).await.unwrap();
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -58, 0], [4000, 58, 3400]))
+    );
+    set(json!({ "base_extension": "-300 mm" })).await.unwrap();
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -58, -300], [4000, 58, 3400]))
+    );
+    let kept = || async {
+        stack
+            .record("W-1")
+            .await
+            .unwrap()
+            .recipe
+            .args
+            .get("extension")
+            .cloned()
+    };
+    let stored = |mm: i64| json!(format!("length:q0:{}", mm * 6400));
+    assert_eq!(
+        kept().await,
+        Some(json!({ "base": stored(-300), "top": stored(400) }))
+    );
+    set(json!({ "base_extension": "0" })).await.unwrap();
+    assert_eq!(kept().await, Some(json!({ "top": stored(400) })));
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -58, 0], [4000, 58, 3400]))
+    );
+
+    // Locked again: the wall keeps its distance, and it does nothing.
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": PARTITION, "assembly": layers_of(PARTITION) }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kept().await, Some(json!({ "top": stored(400) })));
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -58, 0], [4000, 58, 3000]))
+    );
+    stack.edit("wall.type.layers", unlock).await.unwrap();
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -58, 0], [4000, 58, 3400]))
+    );
+    set(json!({ "top_extension": "0 mm" })).await.unwrap();
+    assert_eq!(kept().await, None);
+
+    let mut membrane = layers_of(PARTITION);
+    membrane["layers"].as_array_mut().unwrap().insert(
+        1,
+        json!({ "function": "membrane", "thickness": "0", "material": "membrane-polyethylene",
+                "wraps": false, "extends": "both" }),
+    );
+    membrane["core"]["exterior"] = json!(2);
+    membrane["core"]["interior"] = json!(3);
+    let before = stack.record(PARTITION).await.unwrap();
+    assert_eq!(
+        stack
+            .edit(
+                "wall.type.layers",
+                json!({ "type": PARTITION, "assembly": membrane })
+            )
+            .await,
+        Err(
+            "layer 1 is 0 thick and so has no region to extend past the wall's top or base"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        stack.record(PARTITION).await.unwrap(),
+        before,
+        "nothing was written"
+    );
+    undone_and_redone(
+        &stack,
+        "wall.levels",
+        json!({ "element": "W-1", "top_extension": "250 mm", "base_extension": "-50 mm" }),
+    )
+    .await;
+}
+
 /// A wall's base and top are set after it is drawn, as the other program's Constraints and its
 /// shape arrows set them (piece A243, construct-standard 02-walls, read in its 2027 on 12 Dec
 /// 2026): the top's offset on its level, the base's offset with the top staying on its level, an
@@ -1955,7 +2095,7 @@ async fn a_walls_base_and_top_are_set_as_its_constraints_and_its_shape_arrows_se
     for (args, words) in [
         (
             json!({}),
-            "This command needs a base (`level`, `offset`) or a top (`top`, `top_offset`, `height`).",
+            "This command needs a base (`level`, `offset`), a top (`top`, `top_offset`, `height`) or an extension distance (`base_extension`, `top_extension`).",
         ),
         (
             json!({ "top": "L-1", "height": "2 m" }),
@@ -2016,4 +2156,136 @@ async fn a_walls_base_and_top_are_set_as_its_constraints_and_its_shape_arrows_se
         json!({ "element": "W-1", "offset": "-100 mm", "height": "1850 mm" }),
     )
     .await;
+}
+
+/// Job 28.32, piece A253: a wall's Cross-Section Definition, as the other program's (read in its
+/// 2027, 12 Dec 2026): Slanted starts at 0, an angle leans its top toward its interior for a
+/// positive value, its base widened across by 1/cos about its line; Vertical removes the angle,
+/// and Slanted again starts at 0 again; out of range is refused in the other program's words.
+#[tokio::test]
+async fn a_walls_cross_section_slants_it_by_its_angle_from_vertical() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    let set = |args: Value| {
+        let stack = &stack;
+        let mut args = args;
+        args["element"] = json!("W-1");
+        async move { stack.edit("wall.slant", args).await }
+    };
+    let kept = || async {
+        stack
+            .record("W-1")
+            .await
+            .unwrap()
+            .recipe
+            .args
+            .get("slant")
+            .cloned()
+    };
+    let upright = Ok(([0, -58, 0], [4000, 58, 3000]));
+    assert_eq!(
+        set(json!({ "angle": "10" })).await,
+        Err("W-1 is vertical, so it has no Angle From Vertical: make its Cross-Section Slanted first.".to_owned())
+    );
+    assert_eq!(
+        set(json!({})).await,
+        Err("This command needs a Cross-Section (`cross_section`) or an Angle From Vertical (`angle`).".to_owned())
+    );
+    assert_eq!(
+        set(json!({ "cross_section": "tapered" })).await,
+        Err("Cross-Section is vertical or slanted, not tapered.".to_owned())
+    );
+
+    set(json!({ "cross_section": "slanted" })).await.unwrap();
+    assert_eq!(kept().await, Some(json!("angle:0")));
+    assert_eq!(stack.bounds("W-1").await, upright);
+    // 10 degrees: each face 58 mm from the line becomes 58 / cos 10 = 58.894 mm at the base, and
+    // the top leans 3000 tan 10 = 528.98 mm toward the interior (+y): 587.88 mm on that side.
+    set(json!({ "angle": "10°" })).await.unwrap();
+    assert_eq!(kept().await, Some(json!("angle:90000000")));
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -59, 0], [4000, 588, 3000]))
+    );
+    // It turns about its base level: lifted 500 by its Base Offset, its base moves 500 tan 10 =
+    // 88.16 mm across toward the interior, as the other program's (88.2, read 12 Dec 2026).
+    stack
+        .edit(
+            "wall.levels",
+            json!({ "element": "W-1", "offset": "500 mm" }),
+        )
+        .await
+        .unwrap();
+    // Its top stays on the level above, so it is 2500 high: the base 29.27..147.05 across, the top
+    // that and 2500 tan 10 = 440.82 more, 470.09..587.87.
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, 29, 0], [4000, 588, 2500]))
+    );
+    stack
+        .edit("wall.levels", json!({ "element": "W-1", "offset": "0" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -59, 0], [4000, 588, 3000]))
+    );
+    set(json!({ "angle": "-10" })).await.unwrap();
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -588, 0], [4000, 59, 3000]))
+    );
+    for out in ["90", "-90", "135"] {
+        assert_eq!(
+            set(json!({ "angle": out })).await,
+            Err("Please enter a value between -90.0° and 90.0°.".to_owned()),
+            "{out}"
+        );
+    }
+    assert_eq!(kept().await, Some(json!("angle:-90000000")));
+    // Kept Slanted with no angle given, it keeps its angle.
+    set(json!({ "cross_section": "slanted" })).await.unwrap();
+    assert_eq!(kept().await, Some(json!("angle:-90000000")));
+
+    set(json!({ "cross_section": "vertical" })).await.unwrap();
+    assert_eq!(kept().await, None);
+    assert_eq!(stack.bounds("W-1").await, upright);
+    set(json!({ "cross_section": "slanted" })).await.unwrap();
+    assert_eq!(kept().await, Some(json!("angle:0")));
+
+    // What a slanted wall cannot have yet is refused, naming the piece that builds it.
+    set(json!({ "cross_section": "vertical" })).await.unwrap();
+    stack
+        .edit(
+            "wall.draw",
+            draw("W-2", PARTITION, ["4 m", "0"], ["4 m", "3 m"]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        set(json!({ "cross_section": "slanted" })).await,
+        Err("W-1 cannot be slanted yet while it has another wall joined at an end (job 28.32, piece A254).".to_owned())
+    );
+    // Undone, the other wall goes and the joint with it.
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    let mut unlocked = layers_of(PARTITION);
+    unlocked["layers"][0]["extends"] = json!("top");
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": PARTITION, "assembly": unlocked }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "wall.levels",
+            json!({ "element": "W-1", "top_extension": "400 mm" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        set(json!({ "cross_section": "slanted" })).await,
+        Err("W-1 cannot be slanted yet while it has layers run past its top or base (job 28.32, piece A254).".to_owned())
+    );
 }

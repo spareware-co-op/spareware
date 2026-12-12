@@ -174,6 +174,7 @@ impl<E: Engine> Kernel<E> {
                     material: plan.material.clone(),
                     function: piece.part.clone(),
                     triangles: appended.triangles,
+                    top: Vec::new(),
                     outline: piece_outline,
                 });
             }

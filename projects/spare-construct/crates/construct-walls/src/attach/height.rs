@@ -164,6 +164,22 @@ impl Height {
             }
         }
     }
+
+    /// The same height `by` higher everywhere (a layer extended past its wall's top or base by
+    /// an extension distance); `None` beyond the integers.
+    #[must_use]
+    pub fn raised(self, by: i64) -> Option<Self> {
+        match self {
+            Self::Flat(h) => h.checked_add(by).map(Self::Flat),
+            Self::Plane(points) => {
+                let mut out = points;
+                for point in &mut out {
+                    point[2] = point[2].checked_add(by)?;
+                }
+                Some(Self::Plane(out))
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -237,5 +253,18 @@ mod tests {
         assert_eq!(halved.corner([0, -5825 * MM / 2]), Some(3587 * MM / 2 + MM / 4));
         assert_eq!(Height::Flat(10).map(|v| v.checked_mul(3)), Some(Height::Flat(30)));
         assert_eq!(roof.map(|_| None), None);
+    }
+
+    #[test]
+    fn a_raised_height_is_higher_everywhere() {
+        assert_eq!(Height::Flat(10).raised(-25), Some(Height::Flat(-15)));
+        assert_eq!(Height::Flat(i64::MAX).raised(1), None);
+        let roof = Height::plane([mm3(0, 0, 3000), mm3(6000, 0, 3000), mm3(0, 2000, 4000)]).unwrap();
+        let up = roof.raised(400 * MM).unwrap();
+        for at in [[0, 0], [6000 * MM, 1000 * MM], [-3000 * MM, 2000 * MM]] {
+            assert_eq!(up.corner(at), roof.corner(at).map(|h| h + 400 * MM));
+        }
+        let top = Height::Plane([[0, 0, i64::MAX], [1, 0, 0], [0, 1, 0]]);
+        assert_eq!(top.raised(1), None);
     }
 }

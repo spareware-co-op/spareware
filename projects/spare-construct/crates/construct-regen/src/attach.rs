@@ -127,7 +127,8 @@ pub async fn fill<R: Reader>(
             };
             let mut target = None;
             for kind in TARGET_KINDS {
-                target = parameters::read_at(reader, project, document, kind, &target_id, at).await?;
+                target =
+                    parameters::read_at(reader, project, document, kind, &target_id, at).await?;
                 if target.is_some() {
                     break;
                 }
@@ -171,7 +172,11 @@ async fn roof_reaches<R: Reader>(
     let named = |why: &str| {
         failure(
             "BadAttached",
-            format!("its {} is attached to {}, which {why}", end.word(), target.id),
+            format!(
+                "its {} is attached to {}, which {why}",
+                end.word(),
+                target.id
+            ),
         )
     };
     let placed = match levels::placed(reader, project, document, target, at).await? {
@@ -306,7 +311,11 @@ async fn reach_of<R: Reader>(
     let named = |why: &str| {
         failure(
             "BadAttached",
-            format!("its {} is attached to {}, which {why}", end.word(), target.id),
+            format!(
+                "its {} is attached to {}, which {why}",
+                end.word(),
+                target.id
+            ),
         )
     };
     let placed = match levels::placed(reader, project, document, target, at).await? {
@@ -353,7 +362,10 @@ async fn reach_of<R: Reader>(
     };
     let ring = |corners: &[crate::floor_plan::PlanCorner]| -> Option<Json> {
         Some(Json::Array(
-            corners.iter().map(|c| shift(c.at)).collect::<Option<Vec<_>>>()?,
+            corners
+                .iter()
+                .map(|c| shift(c.at))
+                .collect::<Option<Vec<_>>>()?,
         ))
     };
     let (Some(outline), Some(holes)) = (

@@ -90,6 +90,7 @@ pub mod loading;
 pub mod modify;
 pub mod openings;
 pub mod params;
+pub mod plan_cuts;
 pub mod profiles;
 pub mod railings;
 pub mod roofs;

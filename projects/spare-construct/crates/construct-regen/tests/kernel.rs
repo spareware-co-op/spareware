@@ -505,6 +505,68 @@ fn a_door_is_cut_from_each_layer_of_a_layered_wall() {
     assert_eq!(roles.len(), 6 + 3 + 3, "{roles:?}");
 }
 
+/// A wall whose layers run past its top or base (job 28.35), on prisms: each extending layer from
+/// its own base to its own top; a curved wall's the same.
+#[test]
+fn an_extending_layers_top_and_base_move_with_the_walls_distances() {
+    kernel_suite::extended::an_extending_layers_top_and_base_move_with_the_walls_distances(|| {
+        Prisms
+    });
+}
+
+#[test]
+fn a_curved_walls_extending_layers_move_with_its_distances() {
+    kernel_suite::extended::a_curved_walls_extending_layers_move_with_its_distances(|| Prisms);
+}
+
+/// An extending layer's drawing solid (job 28.35) stands from its own base to its own top, and a
+/// door to the floor is cut from it from its own foot (the interior finish run 300 mm under the
+/// base is cut from 0, not from 100 mm under it), its sill then named; the layers that do not
+/// extend are cut as before, by the one cutter from 100 mm under the base.
+#[test]
+fn an_extending_layers_drawing_solid_stands_from_its_own_base_to_its_own_top() {
+    use construct_model::element::Placement;
+    use construct_model::geometry::Hosted;
+    use construct_regen::kernel::Kernel;
+    let engine = Recording::default();
+    let tools = engine.tools.clone();
+    let k = Kernel::new(engine).unwrap();
+    let mm = |v: i64| v * 6400;
+    let wall = kernel_suite::extended::extended([Some("top"), None, Some("bottom")], -300, 400);
+    let whole = k.layers(&wall).unwrap();
+    let rises: Vec<[i64; 2]> = whole
+        .iter()
+        .map(|layer| [layer.solid.solid.lo[2], layer.solid.solid.hi[2]])
+        .collect();
+    assert_eq!(rises, [[0, mm(3100)], [0, mm(2700)], [mm(-300), mm(2700)]]);
+    let gone = kernel_suite::extended::extended([Some("top"), None, None], 0, -2700);
+    assert_eq!(k.layers(&gone).unwrap().len(), 2);
+    let door = kernel_suite::door_of(900, 2100, "x");
+    let hosted = [Hosted {
+        key: "D-1",
+        recipe: &door,
+        at: Placement {
+            x: 2500,
+            y: -150,
+            z: 0,
+        },
+    }];
+    let cut = k.layers_hosting(&wall, &hosted).unwrap();
+    let feet: Vec<i64> = tools.lock().unwrap().iter().map(|lo| lo[2]).collect();
+    assert_eq!(feet, [mm(-100), mm(-100), 0]);
+    let sill = "tool(D-1).sill".to_owned();
+    let roles = |at: usize| -> Vec<String> {
+        cut[at]
+            .solid
+            .faces
+            .iter()
+            .map(|f| f.name.role.clone())
+            .collect()
+    };
+    assert!(roles(2).contains(&sill), "{:?}", roles(2));
+    assert!(!roles(0).contains(&sill));
+}
+
 #[test]
 fn a_layered_wall_at_an_angle_is_its_strips_extruded() {
     kernel_suite::a_layered_wall_at_an_angle_is_its_strips_extruded(|| Prisms);

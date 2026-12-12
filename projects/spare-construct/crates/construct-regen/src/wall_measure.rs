@@ -532,13 +532,18 @@ pub fn read_only(q: &Quantities) -> Vec<(Definition, Option<Value>)> {
 /// only, Yes or No. A record whose attachments do not read shows neither.
 #[must_use]
 pub fn attached_rows(wall: &Element) -> Vec<(Definition, Option<Value>)> {
-    let Ok(attached) = construct_walls::Attached::of(wall.recipe.args.get(construct_walls::ATTACHED))
+    let Ok(attached) =
+        construct_walls::Attached::of(wall.recipe.args.get(construct_walls::ATTACHED))
     else {
         return Vec::new();
     };
     [
         (TOP_ATTACHED, "Top is Attached", construct_walls::End::Top),
-        (BASE_ATTACHED, "Base is Attached", construct_walls::End::Base),
+        (
+            BASE_ATTACHED,
+            "Base is Attached",
+            construct_walls::End::Base,
+        ),
     ]
     .into_iter()
     .filter_map(|(id, name, end)| {

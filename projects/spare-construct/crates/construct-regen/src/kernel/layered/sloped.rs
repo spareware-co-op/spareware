@@ -19,8 +19,8 @@
     reason = "arbitrary-precision whole numbers for the one plane test, which never overflow"
 )]
 
-use super::point;
 use super::super::fault;
+use super::point;
 use construct_model::geometry::GeometryError;
 use engine_geometry::value::engine::Facet;
 use engine_geometry::value::grid::P3;
@@ -36,7 +36,10 @@ use num_traits::Zero;
 /// whose corners give no triangles with an area from any one of them; a corner beyond the grid.
 pub(super) fn facets(part: &construct_walls::Part) -> Result<Vec<Facet>, GeometryError> {
     let beyond = || fault("BadAttached", "a part's corner is beyond the grid");
-    let (bases, tops) = (part.bases().ok_or_else(beyond)?, part.tops().ok_or_else(beyond)?);
+    let (bases, tops) = (
+        part.bases().ok_or_else(beyond)?,
+        part.tops().ok_or_else(beyond)?,
+    );
     let through = || {
         fault(
             "AttachedThrough",
@@ -111,7 +114,13 @@ fn cap(corners: &[P3], apex: usize, below: bool) -> Vec<Facet> {
 /// Whether every corner lies exactly on the plane of the three from `apex` (their plan points are
 /// not in line, so that plane is not upright).
 fn flat(corners: &[P3], apex: usize) -> bool {
-    let big = |p: P3| [BigInt::from(p.x.get()), BigInt::from(p.y.get()), BigInt::from(p.z.get())];
+    let big = |p: P3| {
+        [
+            BigInt::from(p.x.get()),
+            BigInt::from(p.y.get()),
+            BigInt::from(p.z.get()),
+        ]
+    };
     let less = |p: &[BigInt; 3], q: &[BigInt; 3]| [&p[0] - &q[0], &p[1] - &q[1], &p[2] - &q[2]];
     let count = corners.len().max(1);
     let at = |j: usize| corners.get((apex + j) % count).copied();
@@ -132,13 +141,21 @@ fn flat(corners: &[P3], apex: usize) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "tests, on small known numbers")]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "tests, on small known numbers"
+)]
 mod tests {
     use super::*;
     use construct_walls::{Height, Part};
 
     fn heights(facet: &Facet) -> Vec<[i64; 3]> {
-        facet.corners.iter().map(|p| [p.x.get(), p.y.get(), p.z.get()]).collect()
+        facet
+            .corners
+            .iter()
+            .map(|p| [p.x.get(), p.y.get(), p.z.get()])
+            .collect()
     }
 
     /// The signed volume the faces enclose, six times over (each face fanned from its first
@@ -148,7 +165,11 @@ mod tests {
         for face in faces {
             let c = heights(face);
             for i in 1..c.len() - 1 {
-                let (a, b, d) = (c[0].map(i128::from), c[i].map(i128::from), c[i + 1].map(i128::from));
+                let (a, b, d) = (
+                    c[0].map(i128::from),
+                    c[i].map(i128::from),
+                    c[i + 1].map(i128::from),
+                );
                 sum += a[0] * (b[1] * d[2] - b[2] * d[1]) - a[1] * (b[0] * d[2] - b[2] * d[0])
                     + a[2] * (b[0] * d[1] - b[1] * d[0]);
             }
@@ -181,9 +202,18 @@ mod tests {
         };
         let faces = facets(&part).unwrap();
         assert_eq!(faces.len(), 6);
-        assert_eq!(heights(&faces[0]), vec![[0, 0, 20], [10, 0, 30], [10, 4, 30], [0, 4, 20]]);
-        assert_eq!(heights(&faces[1]), vec![[0, 4, 3], [10, 4, 3], [10, 0, 3], [0, 0, 3]]);
-        assert_eq!(heights(&faces[2]), vec![[0, 0, 3], [10, 0, 3], [10, 0, 30], [0, 0, 20]]);
+        assert_eq!(
+            heights(&faces[0]),
+            vec![[0, 0, 20], [10, 0, 30], [10, 4, 30], [0, 4, 20]]
+        );
+        assert_eq!(
+            heights(&faces[1]),
+            vec![[0, 4, 3], [10, 4, 3], [10, 0, 3], [0, 0, 3]]
+        );
+        assert_eq!(
+            heights(&faces[2]),
+            vec![[0, 0, 3], [10, 0, 3], [10, 0, 30], [0, 0, 20]]
+        );
         assert!(closed(&faces));
         // Its volume: 40 of plan times 22 on average, six times over.
         assert_eq!(six_volume(&faces), 6 * 40 * 22);
@@ -199,9 +229,18 @@ mod tests {
             top: Height::plane([[0, 0, 30], [3, 0, 31], [0, 3, 31]]).unwrap(),
         };
         let faces = facets(&part).unwrap();
-        assert_eq!(heights(&faces[0]), vec![[0, 0, 30], [10, 0, 33], [10, 4, 35]]);
-        assert_eq!(heights(&faces[1]), vec![[0, 0, 30], [10, 4, 35], [0, 4, 31]]);
-        assert_eq!(heights(&faces[2]), vec![[0, 4, 0], [10, 4, 0], [10, 0, 0], [0, 0, 0]]);
+        assert_eq!(
+            heights(&faces[0]),
+            vec![[0, 0, 30], [10, 0, 33], [10, 4, 35]]
+        );
+        assert_eq!(
+            heights(&faces[1]),
+            vec![[0, 0, 30], [10, 4, 35], [0, 4, 31]]
+        );
+        assert_eq!(
+            heights(&faces[2]),
+            vec![[0, 4, 0], [10, 4, 0], [10, 0, 0], [0, 0, 0]]
+        );
         assert_eq!(faces.len(), 2 + 1 + 4);
         assert!(closed(&faces));
         assert!(six_volume(&faces) > 0);
@@ -220,7 +259,10 @@ mod tests {
         // Top, underside, two triangles along y and the end at x = 10; none at x = 0.
         assert_eq!(faces.len(), 5);
         assert_eq!(heights(&faces[2]), vec![[0, 0, 0], [10, 0, 0], [10, 0, 10]]);
-        assert_eq!(heights(&faces[3]), vec![[10, 0, 0], [10, 4, 0], [10, 4, 10], [10, 0, 10]]);
+        assert_eq!(
+            heights(&faces[3]),
+            vec![[10, 0, 0], [10, 4, 0], [10, 4, 10], [10, 0, 10]]
+        );
         assert!(closed(&faces));
         assert_eq!(six_volume(&faces), 6 * 40 * 5);
     }
