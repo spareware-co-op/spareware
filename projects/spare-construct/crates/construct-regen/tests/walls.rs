@@ -26,14 +26,14 @@ use construct_model::keys::Place;
 use construct_model::rows::{BuiltElement, BuiltResult, Model, Reads};
 use construct_params::{Choice, Definition, Holder, Kind, Length, ProjectParams, Value};
 use construct_regen::hosting;
-use construct_regen::parameters::{self, Context, TYPE_KEY};
+use construct_regen::parameters::{self, At, Context, TYPE_KEY};
 use construct_regen::regenerator::Regenerator;
 use construct_regen::stand_in::Boxes;
 use construct_regen::walls::{self, type_arg};
 use construct_types::ElementType;
 use construct_walls::{
-    FLIPPED, LOCATION_LINE, LocationLine, assembly_of, default_wall_types, location_line_value,
-    with_assembly,
+    FLIPPED, LOCATION_LINE, LocationLine, Meeting, assembly_of, default_wall_types,
+    location_line_value, with_assembly,
 };
 use kit_core::Id;
 use kit_ops::{Change, Edit};
@@ -929,6 +929,56 @@ async fn walls_drawn_to_meet_are_joined_and_a_change_to_one_rebuilds_the_other()
         stack.joins("W-3").await,
     ];
     assert_eq!(after, before, "a rebuild from empty gives the same joints");
+}
+
+/// How two stored walls meet, as a command checks a joint's choice against it (construct-regen's
+/// `joins::meeting_of`, which `wall.join` reads): a corner, a T naming the wall that runs through,
+/// a cross, or none where they do not meet.
+#[tokio::test]
+async fn how_two_walls_meet_is_read_from_their_lines() {
+    let stack = Stack::new().await;
+    let context = context();
+    stack
+        .put(&parameters::table_record(&i(DOCUMENT), &table()).unwrap())
+        .await;
+    stack
+        .put(&wall_type(&context, PARTITION).to_record(&i(DOCUMENT)))
+        .await;
+    let walls = [
+        wall("W-1", PARTITION, [0, 0], [4000, 0]),
+        wall("W-2", PARTITION, [4000, 0], [4000, 3000]),
+        wall("W-3", PARTITION, [2000, 0], [2000, -3000]),
+        wall("W-4", PARTITION, [3000, 1500], [5000, 1500]),
+        wall("W-9", PARTITION, [10_000, 10_000], [12_000, 10_000]),
+    ];
+    for one in &walls {
+        stack.put(one).await;
+    }
+    let [w1, w2, w3, w4, w9] = &walls;
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    for ((a, b), want) in [
+        ((w1, w2), Some(Meeting::Corner)),
+        ((w2, w1), Some(Meeting::Corner)),
+        (
+            (w1, w3),
+            Some(Meeting::Tee {
+                through: "W-1".to_owned(),
+            }),
+        ),
+        ((w2, w4), Some(Meeting::Cross)),
+        ((w1, w9), None),
+    ] {
+        let met = construct_regen::joins::meeting_of(
+            &mut snapshot,
+            &i(PROJECT),
+            &i(DOCUMENT),
+            (a, b),
+            At::Now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(met, want, "{} and {}", a.id, b.id);
+    }
 }
 
 /// Every stroke of a wall's plan lines (`joins.lines`): each layer's pieces' and the outline's.
