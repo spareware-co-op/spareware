@@ -1636,13 +1636,16 @@ async fn walls_are_trimmed_extended_and_split() {
     // A 25 mm gap at 6 m, on the new piece: joins disallowed at the two ends at it.
     let gap = json!({ "element": "W-4", "at": ["7 m", "5 m"], "gap": "25 mm", "piece": "W-5" });
     stack.edit("modify.split", gap).await.unwrap();
+    // Each end's arrival (piece A259): the log's entry it came where it is. W-4's start came with
+    // the first split (13), its end with this one (14); W-5's start came now and its end is W-3's
+    // drawn end handed on, which came when W-3 was drawn (7).
     assert_eq!(
         stack.record("W-4").await.unwrap().recipe.args["joining"],
         json!({ "arrived": [13, 14], "disallow": ["end"] })
     );
     assert_eq!(
         stack.record("W-5").await.unwrap().recipe.args["joining"],
-        json!({ "disallow": ["start"] })
+        json!({ "arrived": [14, 7], "disallow": ["start"] })
     );
 
     // Split through a door: as in the other program (read 7 Dec), the door stays on the piece its
