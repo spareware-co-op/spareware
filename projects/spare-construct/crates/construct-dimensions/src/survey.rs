@@ -14,7 +14,8 @@
 //! whole number of quarter turns is exact; at any other angle they are worked out to within 2^-72
 //! of a step of the true values ([`crate::trig::turned`]) and kept so, unrounded: a spot's words
 //! round them once, to the places the person's units show, and [`Coordinates`] also gives the
-//! nearest step to each.
+//! nearest step to each. [`SurveyPoint::place_of`] goes the other way, from a survey's north and
+//! east to the nearest point of the plan (job 14.16: a site's points read from a survey file).
 //!
 //! Not here, with its place kept: the project base point, the coordinate systems of a country
 //! (NZTM2000 and others, CON-A2-F3-P3) and the vertical datum (NZVD2016, CON-A2-F3-P4). They are
@@ -194,6 +195,42 @@ impl SurveyPoint {
             exact,
             worked: [north, east],
         })
+    }
+
+    /// The point of the plan whose coordinates on the land are `north` and `east`: their offset
+    /// from the place's coordinates, turned anticlockwise by the angle (from true north's frame
+    /// back to the plan's), added to the place, each part the nearest step (a half up), with
+    /// whether both are whole steps, so the point is the true one. It undoes
+    /// [`SurveyPoint::coordinates`]: a whole number of quarter turns is exact, and at any other
+    /// angle the point is the nearest step to one worked out within 2^-72 of a step of the true
+    /// one ([`crate::trig::turned`]).
+    ///
+    /// # Errors
+    /// [`DimensionError::OutOfRange`] when that point is beyond the kernel's grid.
+    pub fn place_of(&self, north: Length, east: Length) -> Result<(Point, bool), DimensionError> {
+        let beyond = || {
+            DimensionError::OutOfRange(
+                "the coordinates' point is beyond the kernel's grid".to_owned(),
+            )
+        };
+        let offset = [
+            east.steps()
+                .checked_sub(self.east.steps())
+                .ok_or_else(beyond)?,
+            north
+                .steps()
+                .checked_sub(self.north.steps())
+                .ok_or_else(beyond)?,
+        ];
+        let from = [self.at.x.steps(), self.at.y.steps()];
+        let ([x, y], exact) = turned(from, offset, self.angle.units()).ok_or_else(beyond)?;
+        let step = |value: &Frac| {
+            nearest(value)
+                .map(Length::from_steps)
+                .filter(|length| within(*length))
+                .ok_or_else(beyond)
+        };
+        Ok((Point::new(step(&x)?, step(&y)?), exact))
     }
 
     /// The survey point as the element record of `document` (FORMAT.md beside this crate).
