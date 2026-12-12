@@ -2076,3 +2076,16 @@ async fn a_ceiling_is_made_and_changed_from_sketch_modes_loose_lines() {
     }
     assert_eq!(stack.rows("piece").await, before);
 }
+
+/// A structural deck is a floor type's own (piece A300): a ceiling type's layers refuse one.
+#[tokio::test]
+async fn a_ceiling_type_has_no_structural_deck() {
+    let stack = Stack::new().await;
+    let deck = json!({ "type": "ct-deck", "name": "Deck", "layers": [
+        { "function": "finish", "thickness": "16 mm", "material": "plaster-gypsum" },
+        { "function": "structural_deck", "thickness": "0 mm", "material": "plaster-gypsum" }] });
+    assert_eq!(
+        stack.edit("ceiling.type.create", deck).await.unwrap_err(),
+        "layer 1 is a structural deck, which only a floor type has"
+    );
+}

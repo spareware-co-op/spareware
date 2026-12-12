@@ -49,7 +49,13 @@
 //!
 //! `layers` is the layers from the top face down, as construct-slabs takes them:
 //! `[{"function":"finish","thickness":"50 mm","material":"screed-cement"}, ...]`; `function` is one
-//! of construct-slabs' stored names, `thickness` typed text.
+//! of construct-slabs' stored names, `thickness` typed text. A floor type's layer may also say
+//! `"wraps":true` (its Wraps tick: a layer above or below the core) and `"structural"` (its
+//! Structural Material tick, `true` on one core layer at most; sent on any layer, the ticks say
+//! which layer gives the type's structural material, none when none is ticked; sent on none, the
+//! core's first structure layer gives it), and a floor type's layer may be a `structural_deck`,
+//! which may be 0 thick (piece A300); a roof or ceiling type's may not. The floor types' listing
+//! gives each layer back the same way, `"structural":true` on the layer that gives it.
 //!
 //! `boundary` is the floor's outer loop and its holes in the model's plan, each a list of corners:
 //! `{"outer":[{"id":"e0","at":["0","0"]}, ...],"holes":[[...], ...]}`, each corner's `at` an
@@ -247,6 +253,14 @@ pub(super) struct LayerArgs {
     /// Whether it is the floor type's variable layer (job 14.15); a roof type has none.
     #[serde(default)]
     pub(super) variable: bool,
+    /// Its Wraps tick (piece A300): a layer above or below the core only.
+    #[serde(default)]
+    pub(super) wraps: bool,
+    /// Its Structural Material tick (piece A300): at most one layer, a core one. Sent on any
+    /// layer, the ticks say which layer gives the structural material, none when none is ticked;
+    /// sent on none (a script, an older page), the type keeps the layer its core gives.
+    #[serde(default)]
+    pub(super) structural: Option<bool>,
 }
 
 /// A boundary as a person sends it: its outer loop and its holes, each a list of corners.
@@ -300,13 +314,19 @@ pub(super) fn length(text: &str) -> Result<Length, String> {
     parse_length(text, &units()).map_err(why)
 }
 
-/// A roof type's layers from what a person sent, checked by construct-slabs: a variable layer is
-/// refused (only a floor's top is shape-edited).
+/// A roof or ceiling type's layers from what a person sent, checked by construct-slabs: a variable
+/// layer is refused (only a floor's top is shape-edited), and so is a structural deck (a floor's
+/// own, piece A300).
 pub(super) fn layers(sent: Vec<LayerArgs>) -> Result<Layers, String> {
     if sent.iter().any(|layer| layer.variable) {
         return Err(
             "A roof type has no variable layer: only a floor's top is shape-edited.".to_owned(),
         );
+    }
+    if let Some(at) = sent.iter().position(|layer| layer.function == Function::StructuralDeck) {
+        return Err(format!(
+            "layer {at} is a structural deck, which only a floor type has"
+        ));
     }
     floor_layers(sent, None)
 }
@@ -325,18 +345,41 @@ fn floor_layers(sent: Vec<LayerArgs>, core: Option<CoreArgs>) -> Result<Layers, 
         [one] => Some(*one),
         _ => return Err("A floor type has at most one variable layer.".to_owned()),
     };
+    let ticked: Vec<usize> = sent
+        .iter()
+        .enumerate()
+        .filter(|(_, layer)| layer.structural == Some(true))
+        .map(|(at, _)| at)
+        .collect();
+    let structural = match ticked.as_slice() {
+        [] => None,
+        [one] => Some(*one),
+        [first, second, ..] => {
+            return Err(format!(
+                "layers {first} and {second} both give the structural material; one at most may"
+            ));
+        }
+    };
+    let flagged = sent.iter().any(|layer| layer.structural.is_some());
     let mut layers = Vec::with_capacity(sent.len());
     for (at, layer) in sent.into_iter().enumerate() {
         let thickness = parse_length(&layer.thickness, &units())
             .map_err(|e| format!("layer {at}'s thickness: {e}"))?;
         let material = MaterialId::parse(&layer.material).map_err(|e| why(SlabError::from(e)))?;
-        layers.push(FloorLayer::new(layer.function, thickness, material));
+        layers.push(FloorLayer::new(layer.function, thickness, material).with_wraps(layer.wraps));
     }
     Layers::new(layers)
         .and_then(|layers| layers.with_variable(variable))
         .and_then(|layers| match core {
             Some(core) => layers.with_core(core.top, core.bottom),
             None => Ok(layers),
+        })
+        .and_then(|layers| {
+            if flagged {
+                layers.with_structural(structural)
+            } else {
+                Ok(layers)
+            }
         })
         .map_err(why)
 }
@@ -1170,10 +1213,16 @@ pub fn layers_args(layers: &Layers) -> Json {
                 let mut sent = json!({ "function": layer.function,
                         "thickness": layer.thickness.to_string(),
                         "material": layer.material.as_str() });
-                if layers.variable() == Some(at)
-                    && let Some(object) = sent.as_object_mut()
-                {
-                    object.insert("variable".to_owned(), Json::Bool(true));
+                if let Some(object) = sent.as_object_mut() {
+                    if layers.variable() == Some(at) {
+                        object.insert("variable".to_owned(), Json::Bool(true));
+                    }
+                    if layer.wraps {
+                        object.insert("wraps".to_owned(), Json::Bool(true));
+                    }
+                    if layers.structural() == Some(at) {
+                        object.insert("structural".to_owned(), Json::Bool(true));
+                    }
                 }
                 sent
             })

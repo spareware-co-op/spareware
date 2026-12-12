@@ -1764,3 +1764,108 @@ async fn a_floor_types_core_is_read_and_moved() {
             .is_err()
     );
 }
+
+/// A floor type's layer flags and its structural deck (piece A300): `floor.type.layers` keeps each
+/// layer's Wraps tick and which layer gives the structural material (one undo step), the listing
+/// gives them back, and the rules are construct-slabs' words: a core layer cannot wrap, a layer
+/// outside the core cannot give the structural material, two cannot. A type sent with no
+/// Structural Material tick keeps the layer its core gives; one sent with every tick off gives
+/// none. A structural deck may be 0 thick.
+#[tokio::test]
+async fn a_floor_layers_own_flags_and_a_structural_deck() {
+    let stack = Stack::new().await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let listed = |stack: &Stack, id: &'static str| {
+        let store = stack.store.clone();
+        async move {
+            let mut snapshot = store.snapshot().await.unwrap();
+            construct_api::cloud::floors::read_floor_types(&mut snapshot, &i("p"), &i(DOCUMENT))
+                .await
+                .unwrap()
+                .unwrap()
+                .types
+                .into_iter()
+                .find(|ty| ty.id == id)
+                .unwrap()
+                .layers
+        }
+    };
+    let ty = "floor-concrete-150-screed-50";
+    // The default: its one structure layer gives the structural material; nothing wraps.
+    assert_eq!(
+        listed(&stack, ty).await,
+        json!([
+            { "function": "finish", "thickness": "50 mm", "material": "screed-cement" },
+            { "function": "structure", "thickness": "150 mm", "material": "concrete-regular", "structural": true }
+        ])
+    );
+    let three = |wraps: bool, structural: [bool; 3]| {
+        json!({ "type": ty, "layers": [
+            { "function": "finish", "thickness": "50 mm", "material": "screed-cement", "wraps": wraps, "structural": structural[0] },
+            { "function": "structure", "thickness": "100 mm", "material": "concrete-regular", "structural": structural[1] },
+            { "function": "structure", "thickness": "50 mm", "material": "concrete-regular", "structural": structural[2] }
+        ] })
+    };
+    // The finish above the core wraps and the second core layer gives the structural material.
+    undone_and_redone(&stack, "floor.type.layers", three(true, [false, false, true])).await;
+    assert_eq!(
+        listed(&stack, ty).await,
+        json!([
+            { "function": "finish", "thickness": "50 mm", "material": "screed-cement", "wraps": true },
+            { "function": "structure", "thickness": "100 mm", "material": "concrete-regular" },
+            { "function": "structure", "thickness": "50 mm", "material": "concrete-regular", "structural": true }
+        ])
+    );
+    // Every tick off: no layer gives it.
+    stack.edit("floor.type.layers", three(false, [false; 3])).await.unwrap();
+    let none = listed(&stack, ty).await;
+    assert!(
+        none.as_array().unwrap().iter().all(|layer| layer.get("structural").is_none()),
+        "{none}"
+    );
+    // No tick sent at all: the core's first structure layer gives it.
+    stack
+        .edit(
+            "floor.type.layers",
+            json!({ "type": ty, "layers": [
+                { "function": "finish", "thickness": "50 mm", "material": "screed-cement" },
+                { "function": "structure", "thickness": "150 mm", "material": "concrete-regular" }
+            ] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed(&stack, ty).await[1]["structural"], json!(true));
+    // The refusals.
+    let core_wraps = json!({ "type": ty, "layers": [
+        { "function": "finish", "thickness": "50 mm", "material": "screed-cement" },
+        { "function": "structure", "thickness": "150 mm", "material": "concrete-regular", "wraps": true }
+    ] });
+    assert_eq!(
+        stack.edit("floor.type.layers", core_wraps).await.unwrap_err(),
+        "layer 1 is in the core and so cannot wrap"
+    );
+    assert_eq!(
+        stack
+            .edit("floor.type.layers", three(false, [true, false, false]))
+            .await
+            .unwrap_err(),
+        "layer 0 is outside the core and so cannot give the structural material"
+    );
+    assert_eq!(
+        stack
+            .edit("floor.type.layers", three(false, [false, true, true]))
+            .await
+            .unwrap_err(),
+        "layers 1 and 2 both give the structural material; one at most may"
+    );
+    // A deck at 0 under the concrete, in the core, as the default deck type's.
+    let deck = json!({ "type": "ft-deck", "name": "Concrete on deck", "layers": [
+        { "function": "structure", "thickness": "210 mm", "material": "concrete-regular" },
+        { "function": "structural_deck", "thickness": "0 mm", "material": "concrete-regular" }
+    ] });
+    stack.edit("floor.type.create", deck).await.unwrap();
+    assert_eq!(
+        listed(&stack, "ft-deck").await[1],
+        json!({ "function": "structural_deck", "thickness": "0 mm", "material": "concrete-regular" })
+    );
+}
