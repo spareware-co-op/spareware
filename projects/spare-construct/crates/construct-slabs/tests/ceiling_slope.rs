@@ -102,12 +102,18 @@ fn a_sloped_ceilings_exposed_face_runs_between_the_arrows_heights() {
             .find(|(def, _)| def.id().as_str() == key)
             .and_then(|(_, value)| value.clone())
     };
-    assert_eq!(value(CEILING_HIGHEST), Some(Value::Length(Length::from_mm(300))));
-    assert_eq!(value(CEILING_LOWEST), Some(Value::Length(Length::from_mm(0))));
+    assert_eq!(
+        value(CEILING_HIGHEST),
+        Some(Value::Length(Length::from_mm(300)))
+    );
+    assert_eq!(
+        value(CEILING_LOWEST),
+        Some(Value::Length(Length::from_mm(0)))
+    );
     // A flat ceiling's exposed face is at its tie: no range, no rows.
     let flat = ceiling_shape_of(&ceiling().recipe).unwrap();
     assert_eq!(underside_range(&flat, &plaster()).unwrap(), None);
-    assert!(ceiling_shape_read_only(&flat, &plaster()).unwrap().is_empty());
+    assert_eq!(ceiling_shape_read_only(&flat, &plaster()).unwrap().len(), 0);
 }
 
 #[test]

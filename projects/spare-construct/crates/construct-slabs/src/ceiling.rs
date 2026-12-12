@@ -212,8 +212,8 @@ pub fn with_ceiling_slope(
     }
     let old = ceiling_shape_of(&record.recipe)?;
     let grid = grid_of(&record.recipe)?;
-    let shape = Shape::new(old.boundary().clone(), slope, Vec::new())?
-        .with_edits(old.edits().cloned())?;
+    let shape =
+        Shape::new(old.boundary().clone(), slope, Vec::new())?.with_edits(old.edits().cloned())?;
     record.recipe = ceiling_shaped_recipe(&shape, grid.as_ref());
     Ok(record)
 }

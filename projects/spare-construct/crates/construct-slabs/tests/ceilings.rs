@@ -223,11 +223,16 @@ fn a_ceiling_record_holds_its_boundary_and_grid_and_builds_like_a_floor() {
     assert!(ceiling_boundary(&construct_slabs::floor_recipe(&l_with_hole())).is_err());
 }
 
+/// A ceiling's recipe of version 2 holds a slope arrow (piece A172): one with none is refused, and
+/// so is one with slab edges, which a ceiling never has.
 #[test]
-fn a_ceiling_recipe_of_version_two_is_refused() {
+fn a_ceiling_recipe_of_version_two_without_a_slope_or_with_slab_edges_is_refused() {
     let mut recipe = construct_slabs::ceiling_recipe(&l_with_hole(), None);
     recipe.op_version = construct_slabs::SHAPED_VERSION;
     assert!(shape_of(&recipe).is_err());
+    let edges = serde_json::json!([{ "edge": "e1", "kind": "downturn", "width": "length:q0:1920000", "depth": "length:q0:2560000" }]);
+    recipe.args.insert(construct_slabs::EDGES_ARG.to_owned(), edges);
+    assert!(matches!(shape_of(&recipe), Err(SlabError::NotAFloor(why)) if why == "a ceiling has no slab edges"));
 }
 
 /// The L outline with its opening is 48 m2 less 4 m2 = 44 m2; 13 mm of plaster over it is

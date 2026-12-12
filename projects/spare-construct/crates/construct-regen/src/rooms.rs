@@ -115,8 +115,8 @@ use construct_params::{Definition, Holder, Kind, Length, Units, Value};
 use construct_rooms::{
     AREA_KIND, AREA_LINE_KIND, Bound, Bounds, Flat, Found, HEIGHT_ARG, LIMIT, LOOPS_ARG, Measures,
     Neighbour, Outcome, Outline, ROOM_KIND, ROOM_LINE_KIND, RoomError, Setting, Sloping, Span,
-    area_at_of,
-    assess, assess_flat, at_of, ends_of, find, own_of, reads_lines, reads_walls, scheme_of,
+    area_at_of, assess, assess_flat, at_of, ends_of, find, own_of, reads_lines, reads_walls,
+    scheme_of,
 };
 use construct_slabs::{Boundary, CEILING_KIND, ceiling_shape_of, contains};
 use kit_core::Id;

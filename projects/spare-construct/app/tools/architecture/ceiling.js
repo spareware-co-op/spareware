@@ -469,6 +469,8 @@ function ceilingProperties(piece) {
   html += gridHtml(e);
   // Its top face shape-edited, for a sloped or warped ceiling: the ceiling-shape module's part (piece A121).
   html += late.ceilingTopHtml?.(piece) ?? '';
+  // Its slope arrow, as a floor's (piece A172): the ceiling-slope module's part.
+  html += late.ceilingSlopeHtml?.(piece) ?? '';
   if (view?.parameters.some((p) => p.from !== READ_ONLY)) html += parametersTable(view);
   if (view) {
     html += readOnlyTable(view);

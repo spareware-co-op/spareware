@@ -2003,7 +2003,10 @@ async fn a_ceiling_sloped_by_an_arrow_stands_on_its_tie_at_the_tail_and_refuses_
         .await
         .unwrap();
     let area = 3885 * 2885_i64;
-    assert_eq!(volume_of(&stack, "R-1").await, Volume::from_mm3(area * 2700));
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2700)
+    );
     stack.edit("ceiling.slope", rising("C-1")).await.unwrap();
     let record = stack.record("C-1").await.unwrap();
     assert_eq!(record.recipe.op_version, 2);
@@ -2024,7 +2027,10 @@ async fn a_ceiling_sloped_by_an_arrow_stands_on_its_tie_at_the_tail_and_refuses_
     // One undo takes the slope back, and the room is capped again.
     stack.edit("edit.undo", json!({})).await.unwrap();
     assert_eq!(stack.record("C-1").await.unwrap().recipe.op_version, 1);
-    assert_eq!(volume_of(&stack, "R-1").await, Volume::from_mm3(area * 2700));
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2700)
+    );
     // Sloped again, then taken off by its own command.
     stack.edit("ceiling.slope", rising("C-1")).await.unwrap();
     stack
@@ -2033,7 +2039,10 @@ async fn a_ceiling_sloped_by_an_arrow_stands_on_its_tie_at_the_tail_and_refuses_
         .unwrap();
     assert_eq!(stack.record("C-1").await.unwrap().recipe.op_version, 1);
     assert_eq!(stack.built("C-1").await.elevation, Some(length_text(2713)));
-    assert_eq!(volume_of(&stack, "R-1").await, Volume::from_mm3(area * 2700));
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2700)
+    );
     // A slope with no direction, and one on a shape-edited ceiling, are refused in words.
     let flat_arrow = json!({ "element": "C-1", "slope": { "tail": ["1 m", "1 m"],
             "head": ["1 m", "1 m"], "at_tail": "0 mm", "at_head": "300 mm" } });
@@ -2046,7 +2055,10 @@ async fn a_ceiling_sloped_by_an_arrow_stands_on_its_tie_at_the_tail_and_refuses_
         )
         .await
         .unwrap();
-    let edited = stack.edit("ceiling.slope", rising("C-1")).await.unwrap_err();
+    let edited = stack
+        .edit("ceiling.slope", rising("C-1"))
+        .await
+        .unwrap_err();
     assert!(edited.starts_with("C-1's slope: "), "{edited}");
     assert_eq!(stack.record("C-1").await.unwrap().recipe.op_version, 3);
 }

@@ -180,19 +180,31 @@ mod tests {
 
     #[test]
     fn a_ceiling_sloped_by_an_arrow_is_named_as_one_and_how_to_flatten_it() {
-        let arrow = RoomError::SlopedCeiling { ceiling: "C-1".to_owned(), by: Sloping::Arrow };
+        let arrow = RoomError::SlopedCeiling {
+            ceiling: "C-1".to_owned(),
+            by: Sloping::Arrow,
+        };
         assert_eq!(arrow.code(), "SlopedCeiling");
         assert_eq!(
             arrow.to_string(),
             "Ceiling C-1 over the room slopes by a slope arrow, so its underside is not flat, and a room is not capped by a sloped ceiling yet: take the ceiling's slope arrow off, or set the ceiling not to bound rooms."
         );
-        let edited = RoomError::SlopedCeiling { ceiling: "C-1".to_owned(), by: Sloping::Edited };
+        let edited = RoomError::SlopedCeiling {
+            ceiling: "C-1".to_owned(),
+            by: Sloping::Edited,
+        };
         assert_eq!(
             edited.to_string(),
             "Ceiling C-1 over the room has its shape edited, so its underside is not flat, and a room is not capped by a sloped ceiling yet: reset the ceiling's shape, or set the ceiling not to bound rooms."
         );
-        let unread = RoomError::UnreadableCeiling { ceiling: "C-1".to_owned(), by: Sloping::Arrow, what: "its height".to_owned() };
+        let unread = RoomError::UnreadableCeiling {
+            ceiling: "C-1".to_owned(),
+            by: Sloping::Arrow,
+            what: "its height".to_owned(),
+        };
         assert_eq!(unread.code(), "UnreadableCeiling");
-        assert!(unread.to_string().starts_with("Ceiling C-1 over the room slopes by a slope arrow, and its height could not be read"));
+        assert!(unread.to_string().starts_with(
+            "Ceiling C-1 over the room slopes by a slope arrow, and its height could not be read"
+        ));
     }
 }
