@@ -30,6 +30,7 @@ use crate::boundary::Boundary;
 use crate::error::SlabError;
 use crate::floor::{edited, shape_of, shaped_recipe};
 use crate::shape::Shape;
+use crate::ties::{TIES_ARG, kept_on, ties_of, ties_value};
 use crate::tiles::Grid;
 use crate::top::Edits;
 use construct_categories::CEILINGS;
@@ -168,7 +169,9 @@ pub fn with_ceiling_boundary(
         .ok()
         .and_then(|shape| shape.edits().cloned());
     let shape = Shape::flat(boundary.clone()).with_edits(kept)?;
+    let ties = kept_on(&ties_of(&record.recipe.args)?, shape.boundary());
     record.recipe = ceiling_shaped_recipe(&shape, grid.as_ref());
+    put_ties(&mut record.recipe, ties_value(&ties));
     Ok(record)
 }
 
@@ -183,7 +186,9 @@ pub fn with_grid(mut record: Element, grid: Option<&Grid>) -> Result<Element, Sl
         return Err(not_a_ceiling(&record));
     }
     let shape = ceiling_shape_of(&record.recipe)?;
+    let ties = record.recipe.args.get(TIES_ARG).cloned();
     record.recipe = ceiling_shaped_recipe(&shape, grid);
+    put_ties(&mut record.recipe, ties);
     Ok(record)
 }
 
@@ -200,6 +205,41 @@ pub fn with_ceiling_top(mut record: Element, edits: Option<Edits>) -> Result<Ele
     }
     let old = ceiling_shape_of(&record.recipe)?;
     let grid = grid_of(&record.recipe)?;
+    let ties = record.recipe.args.get(TIES_ARG).cloned();
     record.recipe = ceiling_shaped_recipe(&edited(&old, edits)?, grid.as_ref());
+    put_ties(&mut record.recipe, ties);
+    Ok(record)
+}
+
+/// `recipe` with its edges' wall ties (piece A173, [`crate::ties`]) put back, or none.
+fn put_ties(recipe: &mut Recipe, ties: Option<serde_json::Value>) {
+    match ties {
+        Some(value) => {
+            recipe.args.insert(TIES_ARG.to_owned(), value);
+        }
+        None => {
+            recipe.args.remove(TIES_ARG);
+        }
+    }
+}
+
+/// A ceiling's record with its edges tied to walls by `ties` (piece A173): its recipe changes,
+/// nothing else. A tie of an edge the ceiling has not is dropped.
+///
+/// # Errors
+/// [`SlabError::NotACeiling`] for a record that is not a ceiling's; any refusal of
+/// [`ceiling_shape_of`].
+pub fn with_ceiling_ties(
+    mut record: Element,
+    ties: &crate::ties::Ties,
+) -> Result<Element, SlabError> {
+    if !is_ceiling(&record) {
+        return Err(not_a_ceiling(&record));
+    }
+    let shape = ceiling_shape_of(&record.recipe)?;
+    put_ties(
+        &mut record.recipe,
+        ties_value(&kept_on(ties, shape.boundary())),
+    );
     Ok(record)
 }

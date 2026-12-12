@@ -35,7 +35,7 @@ use kit_store::memory::{Memory, MemoryFiles};
 use kit_store::{Kv, Reader, Scope, Txn, read_row, to_row};
 use kit_sync::{Clock, Orderers, Reply, read_log};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -2075,4 +2075,184 @@ async fn a_ceiling_is_made_and_changed_from_sketch_modes_loose_lines() {
         assert_eq!(stack.edit(cmd, args).await.unwrap_err(), words);
     }
     assert_eq!(stack.rows("piece").await, before);
+}
+
+// ---- a ceiling's edges tied to its walls (piece A173) ----
+
+/// A ceiling record's outer loop, each corner in grid steps, with its edge.
+fn corners_of(record: &construct_model::element::Element) -> Vec<(String, i64, i64)> {
+    let boundary = ceiling_boundary(&record.recipe).unwrap();
+    boundary
+        .corners(construct_slabs::Ring::Outer)
+        .unwrap()
+        .into_iter()
+        .map(|(edge, p)| (edge.to_string(), p.x, p.y))
+        .collect()
+}
+
+/// Its outer corners alone, in grid steps, as a sorted list.
+fn points_of(record: &construct_model::element::Element) -> Vec<(i64, i64)> {
+    let mut points: Vec<(i64, i64)> = corners_of(record)
+        .into_iter()
+        .map(|(_, x, y)| (x, y))
+        .collect();
+    points.sort_unstable();
+    points
+}
+
+/// Tenths of a millimetre in grid steps (640 to the tenth).
+const fn tenths(t: i64) -> i64 {
+    t * 640
+}
+
+/// A length of grid steps that is a whole number of tenths of a millimetre, as typed.
+fn typed(steps: i64) -> String {
+    let t = steps / 640;
+    format!("{}.{} mm", t / 10, t % 10)
+}
+
+/// The box's clicked ceiling's corners, its east side at `east` tenths of a millimetre.
+fn box_corners(east: i64) -> Vec<(i64, i64)> {
+    let (w, s, n) = (tenths(575), tenths(575), tenths(29_425));
+    vec![(w, s), (w, n), (tenths(east), s), (tenths(east), n)]
+}
+
+/// The walls its edges are tied to, by edge.
+fn tied_walls(record: &construct_model::element::Element) -> BTreeMap<String, String> {
+    construct_slabs::ties_of(&record.recipe.args)
+        .unwrap()
+        .into_iter()
+        .map(|(edge, tie)| (edge.to_string(), tie.wall.to_string()))
+        .collect()
+}
+
+/// A ceiling placed by a click in the 4 m by 3 m box (its four 115 mm partitions on its edges) has
+/// each of its four edges tied to the wall it runs along, on that wall's finish face toward the
+/// room: its corners at 57.5 and 3942.5 across, 57.5 and 2942.5 up.
+#[tokio::test]
+async fn a_clicked_ceiling_has_each_edge_tied_to_its_wall() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    let record = stack.record("C-1").await.unwrap();
+    assert_eq!(points_of(&record), box_corners(39_425));
+    let walls: BTreeSet<String> = tied_walls(&record).into_values().collect();
+    assert_eq!(
+        walls,
+        ["W-e", "W-n", "W-s", "W-w"].map(str::to_owned).into()
+    );
+    // A sketched ceiling is tied to nothing.
+    stack
+        .edit(
+            "ceiling.create",
+            sketched("C-2", PLASTER, "2700 mm", rect(10_000, 10_000, 2000, 2000)),
+        )
+        .await
+        .unwrap();
+    assert!(tied_walls(&stack.record("C-2").await.unwrap()).is_empty());
+}
+
+/// The east wall moved 500 mm east: the clicked ceiling follows it in the same entry, its east edge
+/// on the wall's inner face at 4442.5 and its north and south edges run on to meet it; one undo
+/// puts both back. The sketched ceiling, tied to nothing, stays.
+#[tokio::test]
+async fn a_tied_ceiling_follows_its_wall_and_one_undo_takes_both_back() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "ceiling.create",
+            sketched("C-2", PLASTER, "2700 mm", rect(10_000, 10_000, 2000, 2000)),
+        )
+        .await
+        .unwrap();
+    let sketched_before = stack.record("C-2").await.unwrap();
+    stack
+        .edit(
+            "modify.move",
+            json!({ "elements": ["W-e"], "by": ["500 mm", "0 mm"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        points_of(&stack.record("C-1").await.unwrap()),
+        box_corners(44_425)
+    );
+    assert_eq!(stack.record("C-2").await.unwrap(), sketched_before);
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(
+        points_of(&stack.record("C-1").await.unwrap()),
+        box_corners(39_425)
+    );
+}
+
+/// A wall deleted unties its edge where it is: the ceiling's outline stays as it was, and the other
+/// three edges keep their walls.
+#[tokio::test]
+async fn a_deleted_wall_unties_its_edge_where_it_is() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    let before = stack.record("C-1").await.unwrap();
+    stack
+        .edit("element.delete", json!({ "element": "W-w" }))
+        .await
+        .unwrap();
+    let after = stack.record("C-1").await.unwrap();
+    assert_eq!(points_of(&after), points_of(&before));
+    let walls: BTreeSet<String> = tied_walls(&after).into_values().collect();
+    assert_eq!(walls, ["W-e", "W-n", "W-s"].map(str::to_owned).into());
+}
+
+/// An edge moved off its wall's face by hand (`ceiling.boundary`) is untied; the edges left on
+/// their faces keep their ties, and a wall moved afterwards moves only the edge still tied to it.
+#[tokio::test]
+async fn an_edge_moved_off_its_wall_by_hand_is_untied() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    let record = stack.record("C-1").await.unwrap();
+    // The same corners, the east edge's two moved 300 mm in: its edge is off W-e's face.
+    let corners: Vec<Value> = corners_of(&record)
+        .into_iter()
+        .map(|(id, x, y)| {
+            let x = if x == tenths(39_425) {
+                tenths(36_425)
+            } else {
+                x
+            };
+            json!({ "id": id, "at": [typed(x), typed(y)] })
+        })
+        .collect();
+    stack
+        .edit(
+            "ceiling.boundary",
+            json!({ "element": "C-1", "boundary": { "outer": corners } }),
+        )
+        .await
+        .unwrap();
+    let edited = stack.record("C-1").await.unwrap();
+    let walls: BTreeSet<String> = tied_walls(&edited).into_values().collect();
+    assert_eq!(walls, ["W-n", "W-s", "W-w"].map(str::to_owned).into());
+    // W-e moved: nothing of the ceiling is tied to it any more.
+    stack
+        .edit(
+            "modify.move",
+            json!({ "elements": ["W-e"], "by": ["500 mm", "0 mm"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        points_of(&stack.record("C-1").await.unwrap()),
+        points_of(&edited)
+    );
 }

@@ -250,6 +250,15 @@ impl<K: Kv, D: Decider> Commands<K> for ProjectCommands<K, D> {
             )
             .await?;
         }
+        // Each floor or ceiling edge tied to a wall the entry changed follows it, in the same entry
+        // (piece A173); an undo or a redo puts records back as they were, ceilings and all.
+        if let Ok(applied) = &mut outcome
+            && !crate::cloud::undo::COMMANDS.contains(&edit.cmd.as_str())
+            && let Err(refused) =
+                crate::cloud::ties::follow(&mut staged, project, &mut applied.changes).await?
+        {
+            return Ok(Err(refused));
+        }
         // An element of a kind with no category is turned back whichever tool made it, and its
         // writes go with `staged`.
         if let Ok(applied) = &outcome

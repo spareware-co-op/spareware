@@ -104,6 +104,7 @@ pub mod spaces;
 pub mod spots;
 pub mod stairs;
 pub mod text;
+pub(crate) mod ties;
 pub mod tool;
 pub mod transaction;
 pub mod trimming;

@@ -72,6 +72,7 @@ pub mod overlap;
 pub mod shape;
 pub mod square;
 pub mod stored;
+pub mod ties;
 pub mod tiles;
 pub mod top;
 mod triangles;
@@ -80,7 +81,7 @@ pub use boundary::{BOUNDARY_VERSION, Boundary, Corner, Edge, Ring, Segment};
 pub use ceiling::{
     CEILING_KIND, CEILING_OP, GRID_ARG, ceiling_boundary, ceiling_recipe, ceiling_record,
     ceiling_shape_of, ceiling_shaped_recipe, grid_of, is_ceiling, with_ceiling_boundary,
-    with_ceiling_top, with_grid,
+    with_ceiling_ties, with_ceiling_top, with_grid,
 };
 pub use ceiling_measure::{
     HIGHEST as CEILING_HIGHEST, LOWEST as CEILING_LOWEST, ceiling_read_only,
@@ -113,5 +114,6 @@ pub use overlap::areas_overlap;
 pub use shape::{EdgePiece, EdgeProfile, Rise, Shape, SlabEdge, SlopeArrow, TopArea};
 pub use square::Depths;
 pub use stored::{CORE_VERSION, FORMAT_VERSION, OWNER, VARIABLE_VERSION};
+pub use ties::{TIES_ARG, Ties, WallTie, kept_on, reshaped, ties_of, ties_value};
 pub use tiles::{Grid, MOST_TILES, Tiles, contains, interior_point};
 pub use top::{EditError, Edits, Face, SplitLine, Top, TopPoint};

@@ -13,15 +13,6 @@ use construct_slabs::lines::crossing;
 use serde_json::json;
 use wasm_bindgen::prelude::wasm_bindgen;
 
-/// The face across `layers` at boundary `at` (0 the exterior finish face, `layers.len()` the
-/// interior one), as an offset from the wall's line, positive toward the exterior.
-fn boundary_face(wall: &Layered, at: usize) -> Option<i64> {
-    match wall.layers.get(at) {
-        Some(layer) => Some(layer.exterior),
-        None => wall.layers.last().map(|layer| layer.interior),
-    }
-}
-
 /// The line a picked wall gives, in the wall's frame (its placement taken off), in grid steps.
 /// `recipe` is the wall's filled recipe (a `wall.layered`), `core` its type's two core boundaries
 /// as `[exterior, interior]` (layer indices, as the wall types view gives them), `exterior` true
@@ -50,25 +41,8 @@ pub fn picked_wall_line(
         Ok(core) => core,
         Err(e) => return failed(e.to_string()),
     };
-    let (exterior_face, interior_face) = wall.outer();
-    let face = match (exterior, extend) {
-        (false, true) => boundary_face(&wall, core_interior),
-        (false, false) => Some(interior_face),
-        (true, true) => boundary_face(&wall, core_exterior),
-        (true, false) => Some(exterior_face),
-    };
-    // Into the floor is away from the wall: toward the interior (negative) on the interior side.
-    let moved = face.and_then(|at| {
-        if exterior {
-            at.checked_add(offset)
-        } else {
-            at.checked_sub(offset)
-        }
-    });
-    let Some(at) = moved else {
-        return failed("The wall has no face there.".to_owned());
-    };
-    match wall.plan.face(at) {
+    // The same face a wall tie runs along (construct-regen's `Layered::tied_face`).
+    match wall.tied_face([core_exterior, core_interior], exterior, extend, offset) {
         Ok(line) => json!({ "line": line }).to_string(),
         Err(e) => failed(e.message),
     }

@@ -1132,6 +1132,46 @@ impl Layered {
         outer_of(&self.layers)
     }
 
+    /// The line a slab's edge picked from this wall, or tied to it, runs along (Pick Walls, piece
+    /// A244; a wall tie, piece A173): on its exterior side (`exterior`) or its interior one, on the
+    /// core's face there (`on_core`, Extend into wall; `core` is its type's two core boundaries
+    /// `[exterior, interior]` as layer indices, 0 the exterior finish face) or on the finish face,
+    /// moved `offset` steps away from the wall, into the slab; from its start's end to its end's,
+    /// in its own frame.
+    ///
+    /// # Errors
+    ///
+    /// `NoFace` for a core boundary its layers do not have; [`Plan::face`]'s.
+    pub fn tied_face(
+        &self,
+        core: [usize; 2],
+        exterior: bool,
+        on_core: bool,
+        offset: i64,
+    ) -> Result<[[i64; 2]; 2], GeometryError> {
+        let boundary = |at: usize| match self.layers.get(at) {
+            Some(layer) => Some(layer.exterior),
+            None => self.layers.last().map(|layer| layer.interior),
+        };
+        let (exterior_face, interior_face) = self.outer();
+        let face = match (exterior, on_core) {
+            (false, true) => boundary(core[1]),
+            (false, false) => Some(interior_face),
+            (true, true) => boundary(core[0]),
+            (true, false) => Some(exterior_face),
+        };
+        // Away from the wall: toward the exterior (up the offsets) on the exterior side.
+        let moved = face.and_then(|at| {
+            if exterior {
+                at.checked_add(offset)
+            } else {
+                at.checked_sub(offset)
+            }
+        });
+        let at = moved.ok_or_else(|| fault("NoFace", "The wall has no face there."))?;
+        self.plan.face(at)
+    }
+
     /// The face `offset` steps to the right of its line as its joints shape it (CON-A4-F6-P2): from
     /// the first to the last corner of its joined outline within a step of that face's line, along
     /// the line, so a joint that lengthens or shortens the face at a corner does the same to it;

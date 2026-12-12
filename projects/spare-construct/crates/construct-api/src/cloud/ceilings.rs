@@ -76,6 +76,7 @@ use crate::cloud::floors::{
 };
 use crate::cloud::params::ParamTool;
 use crate::cloud::sketch_lines::{self, LineArgs};
+use crate::cloud::ties;
 use crate::cloud::tool::Tool;
 use crate::cloud::walls::{MaterialView, materials_view};
 use crate::cloud::{levels, params};
@@ -87,8 +88,8 @@ use construct_regen::levels as placing;
 use construct_regen::parameters::{self as records, At, Context, TYPE_KIND};
 use construct_slabs::{
     Boundary, Grid, Point, Ring, area, ceiling_boundary, ceiling_layers_of, ceiling_record,
-    default_ceiling_types, grid_of, is_ceiling, new_ceiling_type, with_ceiling_boundary,
-    with_ceiling_layers, with_grid,
+    default_ceiling_types, grid_of, is_ceiling, new_ceiling_type, ties_of, with_ceiling_boundary,
+    with_ceiling_layers, with_ceiling_ties, with_grid,
 };
 use construct_types::{ElementType, TypeError, Types};
 use kit_core::Id;
@@ -97,6 +98,7 @@ use kit_store::{Place, Reader, StoreError, Txn, to_row};
 use kit_sync::{Applied, Context as Ordered, Outcome};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
+use std::collections::BTreeMap;
 
 /// Every command here.
 pub const COMMANDS: [&str; 10] = [
@@ -409,9 +411,11 @@ async fn outline<T: Txn>(
         Option<Vec<LineArgs>>,
         Option<[String; 2]>,
     ),
-) -> Result<Result<Boundary, String>, StoreError> {
+) -> Result<Result<(Boundary, BTreeMap<Id, Id>), String>, StoreError> {
     let plain = match sent {
-        (None, Some(lines), None) => return Ok(sketch_lines::boundary(&lines, name)),
+        (None, Some(lines), None) => {
+            return Ok(sketch_lines::boundary(&lines, name).map(|b| (b, BTreeMap::new())));
+        }
         (None, None, None) => {
             return Ok(Err(
                 "This command needs a boundary, a sketch's lines or a point in a room.".to_owned(),
@@ -441,10 +445,32 @@ async fn outline<T: Txn>(
                     let ring = |corners: &[construct_rooms::Corner]| -> Vec<Json> {
                         corners.iter().map(|c| json!({ "at": c.at })).collect()
                     };
-                    json!({
+                    let plain = json!({
                         "outer": ring(&found.outer),
                         "holes": found.holes.iter().map(|h| ring(h)).collect::<Vec<_>>(),
-                    })
+                    });
+                    let checked = Boundary::from_plain(&plain).and_then(|b| area(&b).map(|_| b));
+                    let boundary = match checked {
+                        Ok(boundary) => boundary,
+                        Err(e) => return Ok(Err(format!("{name}'s boundary: {e}"))),
+                    };
+                    // Each edge's wall (piece A173): the edge from corner k runs along corner k's
+                    // wall, the boundary keeping the search's corners in their order.
+                    let mut walls = BTreeMap::new();
+                    let found_rings = std::iter::once(&found.outer).chain(found.holes.iter());
+                    let rings = std::iter::once(Ring::Outer)
+                        .chain((0..boundary.holes().len()).map(Ring::Hole));
+                    for (ring, corners) in rings.zip(found_rings) {
+                        for ((edge, _), corner) in boundary
+                            .corners(ring)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .zip(corners)
+                        {
+                            walls.insert(edge, corner.wall.clone());
+                        }
+                    }
+                    return Ok(Ok((boundary, walls)));
                 }
                 Ok(None) => {
                     return Ok(Err(
@@ -462,7 +488,9 @@ async fn outline<T: Txn>(
         }
     };
     let checked = Boundary::from_plain(&plain).and_then(|b| area(&b).map(|_| b));
-    Ok(checked.map_err(|e| format!("{name}'s boundary: {e}")))
+    Ok(checked
+        .map(|b| (b, BTreeMap::new()))
+        .map_err(|e| format!("{name}'s boundary: {e}")))
 }
 
 /// A grid from what a person sent, its origin at the lower left of `boundary`'s bounding box when
@@ -518,8 +546,8 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> 
         Err(refusal) => return Ok(Err(refusal)),
     };
     let sent = (args.boundary, args.lines, args.at);
-    let boundary = match outline(run, &name, &tie.level, sent).await? {
-        Ok(boundary) => boundary,
+    let (boundary, walls) = match outline(run, &name, &tie.level, sent).await? {
+        Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
     let grid = match args
@@ -539,6 +567,12 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> 
         &boundary,
         grid.as_ref(),
     );
+    // Placed by a click in a room, each edge is tied to the wall it runs along (piece A173).
+    let ties = ties::tied_outline(run.txn, run.project, run.document, &boundary, &walls).await?;
+    let record = match with_ceiling_ties(record, &ties) {
+        Ok(record) => record,
+        Err(e) => return Ok(Err(why(e))),
+    };
     if let Err(refusal) = buildable(run, &record).await? {
         return Ok(Err(refusal));
     }
@@ -612,11 +646,21 @@ async fn set_boundary<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Err(e) => return Ok(Err(format!("{name}: {e}"))),
     };
     let sent = (args.boundary, args.lines, args.at);
-    let boundary = match outline(run, &name, &level, sent).await? {
-        Ok(boundary) => boundary,
+    let (boundary, walls) = match outline(run, &name, &level, sent).await? {
+        Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let record = match with_ceiling_boundary(before, &boundary) {
+    // Its ties (piece A173): found again from a room's walls, or kept for each edge that still
+    // lies on its wall's face (an edge moved off it by hand is untied).
+    let ties = if walls.is_empty() {
+        let held = ties_of(&before.recipe.args).unwrap_or_default();
+        ties::still_on(run.txn, run.project, run.document, &boundary, &held).await?
+    } else {
+        ties::tied_outline(run.txn, run.project, run.document, &boundary, &walls).await?
+    };
+    let record = match with_ceiling_boundary(before, &boundary)
+        .and_then(|record| with_ceiling_ties(record, &ties))
+    {
         Ok(record) => record,
         Err(e) => return Ok(Err(e.in_words("ceiling"))),
     };
