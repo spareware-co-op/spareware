@@ -23,6 +23,8 @@ const freeEnd = await filledByServer(layeredId);
 check((await filledOnPage(ben, layeredId)) === freeEnd, "the first wall's end is free, and both pages hold the server's filling of it");
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+// This section draws its walls one at a time: Chain, on by default (piece A243), is turned off.
+await anna.evaluate(() => { window.spare.wallTool.chain = false; });
 await anna.waitForSelector(wallTypeField);
 await anna.locator(wallTypeField).selectOption({ label: 'Concrete 200' });
 const cornerStart = await onPlan(anna, 5000, 9500);

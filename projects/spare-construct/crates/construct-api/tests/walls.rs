@@ -1489,3 +1489,43 @@ async fn walls_are_trimmed_extended_and_split() {
     )
     .await;
 }
+
+/// Join Status while drawing (piece A243): a wall drawn with `joins` `disallow` from W-1's end
+/// holds joins disallowed at both its ends and is joined with nothing; one drawn there with the
+/// default is joined with W-1. A status that is neither is refused in words, and nothing is drawn.
+#[tokio::test]
+async fn a_wall_drawn_with_joins_disallowed_joins_nothing() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    let mut apart = draw("W-2", PARTITION, ["4 m", "0"], ["4 m", "3 m"]);
+    apart["joins"] = json!("disallow");
+    stack.edit("wall.draw", apart).await.unwrap();
+    let w2 = stack.record("W-2").await.unwrap();
+    assert_eq!(
+        w2.recipe.args.get("joining"),
+        Some(&json!({ "disallow": ["start", "end"] }))
+    );
+    assert_eq!(trim_joins_of(&stack, "W-2").await, json!([]));
+    let mut joined = draw("W-3", PARTITION, ["0", "0"], ["0", "3 m"]);
+    joined["joins"] = json!("allow");
+    stack.edit("wall.draw", joined).await.unwrap();
+    assert_eq!(
+        stack
+            .record("W-3")
+            .await
+            .unwrap()
+            .recipe
+            .args
+            .get("joining"),
+        None
+    );
+    assert_eq!(trim_joins_of(&stack, "W-3").await, json!(["W-1"]));
+    let mut odd = draw("W-4", PARTITION, ["0", "5 m"], ["4 m", "5 m"]);
+    odd["joins"] = json!("sometimes");
+    let refused = stack.edit("wall.draw", odd).await.unwrap_err();
+    assert_eq!(
+        refused,
+        "\"sometimes\" is not a join status: allow or disallow."
+    );
+    assert!(stack.record("W-4").await.is_none());
+}

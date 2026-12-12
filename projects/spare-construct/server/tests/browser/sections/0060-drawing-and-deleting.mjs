@@ -9,6 +9,8 @@ const newWall = () =>
   [...document.querySelectorAll('g.element')].find((g) => /^W-[0-9a-f]{8}$/.test(g.dataset.id))
     ?.dataset.id;
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+// This section draws its walls one at a time: Chain, on by default (piece A243), is turned off.
+await anna.evaluate(() => { window.spare.wallTool.chain = false; });
 const area = await anna.locator('#pv-canvas').boundingBox();
 await anna.mouse.click(area.x + area.width * 0.3, area.y + area.height * 0.55);
 await anna.mouse.click(area.x + area.width * 0.6, area.y + area.height * 0.55);

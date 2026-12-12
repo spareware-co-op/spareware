@@ -20,6 +20,8 @@ const famKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+// This section draws its walls one at a time: Chain, on by default (piece A243), is turned off.
+await anna.evaluate(() => { window.spare.wallTool.chain = false; });
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const famWallFrom = await onPlan(anna, 6500, -1200);
 const famWallTo = await onPlan(anna, 11000, -1200);

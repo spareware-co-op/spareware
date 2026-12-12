@@ -115,6 +115,8 @@ const oeWallAlong = async (page, name, known, want) => {
 };
 const oeDraw = async (y, height, known) => {
   await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+  // This section draws its walls one at a time: Chain, on by default (piece A243), is turned off.
+  await anna.evaluate(() => { window.spare.wallTool.chain = false; });
   await anna.waitForSelector(wallTopField);
   // No first point is held from before: the wall runs from Anna's first click.
   await anna.waitForFunction(() => S.tool === 'wall' && !S.pend);

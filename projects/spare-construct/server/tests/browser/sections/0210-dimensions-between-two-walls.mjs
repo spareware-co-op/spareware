@@ -66,6 +66,8 @@ await anna.evaluate(() => {
 });
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+// This section draws its walls one at a time: Chain, on by default (piece A243), is turned off.
+await anna.evaluate(() => { window.spare.wallTool.chain = false; });
 // Each point is clicked on the plan itself, so the click waits until nothing else is over it. For
 // 3.8 s after the floors section turns Anna's crossing boundary back, its notice is over the plan's
 // lower middle with a "Send a report" button that takes clicks. On a fast run the second wall's end

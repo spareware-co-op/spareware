@@ -23,6 +23,8 @@ const arcKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+// This section draws its walls one at a time: Chain, on by default (piece A243), is turned off.
+await anna.evaluate(() => { window.spare.wallTool.chain = false; });
 await anna.waitForSelector('#pv-side select[data-key="wall-shape"]');
 await anna.locator('#pv-side select[data-key="wall-shape"]').selectOption('three');
 await anna.waitForSelector('#hint:has-text("Curved wall")');
