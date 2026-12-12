@@ -61,13 +61,13 @@ await anna.evaluate((grids) => {
 }, mdGrids);
 for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), mdGrids);
 await anna.waitForFunction(() => window.spare.pending.length === 0);
-for (const [x, y] of [[12600, 2000], [14400, 2000]]) {
-  const at = await onPlan(anna, x, y);
-  await anna.mouse.move(at.x, at.y, { steps: 3 });
-  await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
-  await anna.mouse.click(at.x, at.y);
-}
+// Zoomed in about each end (the curtain walls section's helper): fitted, the plan shows things far
+// off (earlier sections draw tens of metres away), so the snaps' ten pixels reach over a metre and a
+// click takes whatever point is there. Zoomed in, only the grid line's middle under it is in reach.
+for (const end of [[12600, 2000], [14400, 2000]]) await cwClickZoomed(end);
 await anna.keyboard.press('Escape');
+await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForTimeout(300);
 await anna.waitForFunction(() => window.spare.pending.length === 0);
 await anna.evaluate((grids) => {
   for (const [grid] of grids) window.spare.edit('grid.delete', { grid });
