@@ -550,19 +550,19 @@ async fn what_cannot_be_hosted_is_refused_in_words() {
 async fn a_kind_no_category_holds_is_refused_in_words() {
     let stack = Stack::new(Arc::new(Boxes)).await;
     stack.edit("element.create", wall("W-1")).await.unwrap();
-    let beam = recipe(
-        "beam",
+    let mystery = recipe(
+        "mystery",
         json!({ "width": 200, "thickness": 100, "height": 300 }),
     );
-    let alone = json!({ "element": "B-1", "kind": "beam", "level": 1,
-                        "placement": { "x": 0, "y": 0, "z": 0 }, "recipe": beam.clone() });
+    let alone = json!({ "element": "B-1", "kind": "mystery", "level": 1,
+                        "placement": { "x": 0, "y": 0, "z": 0 }, "recipe": mystery.clone() });
     let mut hosted = place("B-2", "W-1", "exterior", "1200 mm");
-    hosted["kind"] = json!("beam");
-    hosted["recipe"] = beam;
+    hosted["kind"] = json!("mystery");
+    hosted["recipe"] = mystery;
     for (cmd, args) in [("element.create", alone), ("hosted.place", hosted)] {
         assert_eq!(
             stack.edit(cmd, args).await.unwrap_err(),
-            "no element kind is named \"beam\"",
+            "no element kind is named \"mystery\"",
             "{cmd}"
         );
     }

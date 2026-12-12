@@ -686,6 +686,7 @@ checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
 name = "construct-api"
 version = "0.0.0"
 dependencies = [
+ "construct-beams",
  "construct-categories",
  "construct-clash",
  "construct-columns",
@@ -731,6 +732,26 @@ dependencies = [
  "kit-plugin",
  "kit-store",
  "kit-sync",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "construct-beams"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-grids",
+ "construct-levels",
+ "construct-materials",
+ "construct-model",
+ "construct-params",
+ "construct-profiles",
+ "construct-types",
+ "kit-core",
+ "num-bigint",
+ "num-rational",
+ "num-traits",
  "serde",
  "serde_json",
 ]
@@ -1046,6 +1067,7 @@ dependencies = [
 name = "construct-regen"
 version = "0.0.0"
 dependencies = [
+ "construct-beams",
  "construct-categories",
  "construct-columns",
  "construct-curtain",

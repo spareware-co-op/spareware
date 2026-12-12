@@ -855,7 +855,8 @@ pub async fn read_document<R: Reader>(
 /// argument that names a parameter filled ([`filled`]), every argument that reads its wall type's
 /// layers ([`crate::walls::filled`]), a floor's layers and loops from its floor type
 /// ([`crate::slabs::filled`]), a roof's layers and shape from its roof type
-/// ([`crate::roofs::filled`]), a curtain wall's grid and parts from its curtain wall type
+/// ([`crate::roofs::filled`]), a column's or a beam's section from its type
+/// ([`crate::columns::filled`], [`crate::beams::filled`]), a curtain wall's grid and parts from its curtain wall type
 /// ([`crate::curtains::filled`]), and a stacked wall's parts from its stacked wall type and its
 /// parts' types ([`crate::stack::fill`]), and a member made from the document's profiles with
 /// them ([`crate::profiles::filled`]). A site's tile is worked out from its site's record and the
@@ -910,6 +911,7 @@ pub async fn recipe_at<R: Reader>(
     .and_then(|recipe| crate::slabs::filled(&recipe, ty.as_ref()))
     .and_then(|recipe| crate::roofs::filled(&recipe, ty.as_ref()))
     .and_then(|recipe| crate::columns::filled(&recipe, ty.as_ref()))
+    .and_then(|recipe| crate::beams::filled(&recipe, ty.as_ref()))
     .and_then(|recipe| crate::curtains::filled(&recipe, ty.as_ref()));
     // A stacked wall's parts are read from their own types.
     let parts = crate::stack::fill::Parts {
@@ -958,7 +960,8 @@ pub async fn read_family_at<R: Reader>(
 /// Whether a recipe reads the document's parameter table and the element's type: it names a
 /// parameter ([`reads_parameters`]), reads its wall type's layers ([`crate::walls::reads_type`]),
 /// its floor type's ([`crate::slabs::reads_type`]) or its roof type's
-/// ([`crate::roofs::reads_type`]), or reads its parts from its stacked wall type
+/// ([`crate::roofs::reads_type`]), its column or beam type's section ([`crate::columns::reads_type`],
+/// [`crate::beams::reads_type`]), or reads its parts from its stacked wall type
 /// ([`crate::stack::reads_stack`]). Its `reads` row lists both, so a change to either builds it
 /// again.
 #[must_use]
@@ -968,6 +971,7 @@ pub fn reads_records(recipe: &Recipe) -> bool {
         || crate::slabs::reads_type(recipe)
         || crate::roofs::reads_type(recipe)
         || crate::columns::reads_type(recipe)
+        || crate::beams::reads_type(recipe)
         || crate::curtains::reads_type(recipe)
         || crate::stack::reads_stack(recipe)
 }

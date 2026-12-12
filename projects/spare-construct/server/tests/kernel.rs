@@ -11,8 +11,9 @@
 //! a family the document holds and no library does built and reloaded (job 7.6), doors, windows
 //! and openings in walls at any angle (piece A83), such a wall joined to the walls it meets with
 //! its openings in it (piece A110), a railing's posts extruded up and its rails
-//! lofted along their pieces (job 14.2), and a document of one edition reported, not rebuilt, by a
-//! server of another. Built and run only with `--features kernel`.
+//! lofted along their pieces (job 14.2), a beam's section swept along its line, level, sloped and
+//! hollow (job 18.1), and a document of one edition reported, not rebuilt, by a server of another.
+//! Built and run only with `--features kernel`.
 
 #![cfg(feature = "kernel")]
 // The server denies these outside tests (Cargo.toml). Tests may use them, as the geometry kernel's
@@ -192,6 +193,40 @@ fn a_column_is_its_ring_extruded() {
 #[test]
 fn a_round_column_is_a_polygon_solid() {
     kernel_suite::a_round_column_is_a_polygon_solid(engine);
+}
+
+#[test]
+fn a_beam_is_its_section_swept() {
+    kernel_suite::a_beam_is_its_section_swept(engine);
+}
+
+/// A rising beam of a hollow box on the server's engine (job 18.1): its section lofted along the
+/// run, less its hole lofted the same way from a run before the start to a run past the end, one
+/// closed solid. A box 200 by 400 mm with 8 mm walls rising 3 m over 4 m in plan stands plumb 500
+/// mm deep (400 mm times 5/4) and holds 9,344 mm2 by 5 m, 46,720,000 mm3.
+#[test]
+fn a_rising_hollow_beam_is_lofted_less_its_hole() {
+    let k = construct_regen::kernel::Kernel::new(engine()).unwrap();
+    let hollow = kernel_suite::profile_text(&format!(
+        r#"{{"shape":"box","width":"{}","depth":"{}","wall":"{}"}}"#,
+        kernel_suite::q0(200 * 6400),
+        kernel_suite::q0(400 * 6400),
+        kernel_suite::q0(8 * 6400)
+    ));
+    let mut beam = kernel_suite::beam_of(
+        [0, 0, 0],
+        [4000, 0, 3000],
+        &json!({ "shape": "profile", "profile": "box-200" }),
+    );
+    beam.args
+        .insert("profiles".to_owned(), json!({ "box-200": hollow }));
+    let b = k.build(&beam).unwrap();
+    assert_eq!(b.bounds.min, [0, -100, -500]);
+    assert_eq!(b.bounds.max, [4000, 100, 3000]);
+    assert_eq!(kernel_suite::closed_six_volume(&b), 6 * 9_344 * 5000);
+    let body: serde_json::Value = serde_json::from_slice(&b.body).unwrap();
+    assert_eq!(body["lofted"], json!(true));
+    assert_eq!(body["holes"].as_array().map(Vec::len), Some(1));
 }
 
 #[test]

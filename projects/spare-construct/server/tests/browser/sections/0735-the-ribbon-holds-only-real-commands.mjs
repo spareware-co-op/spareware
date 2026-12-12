@@ -82,7 +82,18 @@ check(ribbonSwept.out.length === 0, `with each tool taken up, its tab runs only 
 // spot deck plan.
 const ribbonPicked = async (id, tab, what) => {
   await anna.evaluate((one) => select(one), id);
-  await anna.waitForFunction(([one, label]) => S.sel === one && RB.cfg.contextual.some((t) => t.id === 'sel' && t.label === label), [id, tab]);
+  // Diagnostic (main, 7 Dec, A132's red): on a timeout, print what the page holds, then fail as before.
+  try {
+    await anna.waitForFunction(([one, label]) => S.sel === one && RB.cfg.contextual.some((t) => t.id === 'sel' && t.label === label), [id, tab]);
+  } catch (err) {
+    const seen = await anna.evaluate((one) => ({
+      sel: S.sel, tool: S.tool ?? null, openView: window.spare.openView, level: window.spare.planLevel?.id ?? null,
+      contextual: RB.cfg.contextual.map((t) => [t.id, t.label]), drawn: !!document.querySelector(`#pv-canvas [data-id="${one}"]`),
+      held: typeof C !== 'undefined' && C.elements ? C.elements.has(one) : 'no C', pending: window.spare.pending.length,
+    }), id);
+    console.log(`      DIAGNOSTIC ${what}: ${JSON.stringify(seen)}`);
+    throw err;
+  }
   await ribbonSays(anna, `with ${what} selected`);
   await anna.evaluate(() => select(null));
 };

@@ -21,6 +21,9 @@
 //!   log.
 //! - [`columns`]: column types and columns (at a point or where grid lines cross, by level and
 //!   height), placed, retyped, moved, turned and deleted, through the same log.
+//! - [`beams`]: beam types and beams (between two points or grid crossings, by level, offset and
+//!   rise, cut back where they meet columns and beams), placed, retyped, moved and deleted, through
+//!   the same log.
 //! - [`floors`]: floor types and their layers, and floors drawn from a boundary, through the same
 //!   log.
 //! - [`ceilings`]: ceiling types and their layers, and ceilings placed by clicking inside a room's
@@ -69,6 +72,7 @@
 
 pub mod access;
 pub mod areas;
+pub mod beams;
 pub mod bounding;
 pub mod ceilings;
 pub mod columns;
@@ -151,6 +155,7 @@ tool::tools! {
     spots::SpotTool,
     site::SiteTool,
     dimensions::AutoDimensionTool,
+    beams::BeamTool,
     deleting::DeleteTool,
     trimming::TrimTool,
 }

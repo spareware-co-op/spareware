@@ -2,8 +2,8 @@
 //! lowered 20 mm, built 20 mm deeper; the screed made the type's variable layer, the bottom flat
 //! again and the screed's volume less the waste's pyramid, worked by hand; a point too deep for the
 //! variable layer refused; a split line and its height making a valley; a wall picked as a
-//! support; a point removed with its lines; a reset back to the plain floor's bytes; a slope and
-//! shape edits kept apart in words; and undo and redo of every shape command.
+//! support, and a beam; a point removed with its lines; a reset back to the plain floor's bytes; a
+//! slope and shape edits kept apart in words; and undo and redo of every shape command.
 
 // The crate denies these outside tests (Cargo.toml); clippy.toml's allow-*-in-tests settings don't
 // reach helpers outside `#[test]` functions, and a broken helper must stop the test loudly.
@@ -451,7 +451,28 @@ async fn split_lines_supports_and_slopes() {
             .edit("floor.shape.support", not_a_wall)
             .await
             .unwrap_err()
-            .contains("only a wall is picked as a support (beams are not in the model yet)")
+            .contains(
+                "is neither a layered wall nor a beam: only a wall or a beam is picked as a support"
+            )
+    );
+
+    // A beam across the floor, from (3 m, -1 m) to (3 m, 5 m) under First: the support runs along
+    // its line in plan, from (3 m, 0) to (3 m, 4 m), as a wall's does (job 18.1).
+    stack.edit("beam.defaults", json!({})).await.unwrap();
+    let beam = json!({ "element": "B-1", "type": "beam-concrete-300x600", "level": "L-1",
+                       "start": ["3 m", "-1 m"], "end": ["3 m", "5 m"] });
+    stack.edit("beam.place", beam).await.unwrap();
+    let support = json!({ "element": "F-2", "wall": "B-1" });
+    stack
+        .undone_and_redone("floor.shape.support", support)
+        .await;
+    let shape = shape_of(&stack.record("F-2").await.recipe).unwrap();
+    let edits = shape.edits().unwrap();
+    let held = edits.splits().last().unwrap();
+    let at = |id: &Id| edits.point(id).unwrap().at;
+    assert_eq!(
+        (at(&held.from), at(&held.to)),
+        (Point::mm(3000, 0), Point::mm(3000, 4000))
     );
 
     // A slope on it, and a shape on a sloped floor: one or the other.

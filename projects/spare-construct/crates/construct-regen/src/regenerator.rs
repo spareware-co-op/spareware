@@ -1005,7 +1005,8 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                     let made = made
                         .next()
                         .unwrap_or_else(|| build(geometry, &pending.edition, &pending.inputs));
-                    self.end(txn, project, document, *pending, made).await?
+                    self.end(txn, project, document, *pending, made, walls)
+                        .await?
                 }
             });
         }
@@ -1244,7 +1245,8 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             Begun::Building(pending) => pending,
         };
         let made = self.make(&pending.edition, &pending.inputs);
-        self.end(txn, project, document, *pending, made).await
+        self.end(txn, project, document, *pending, made, walls)
+            .await
     }
 
     /// [`Regenerator::regenerate`] after the build: the element's body, its plan cells, built row
@@ -1256,6 +1258,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         document: &Id,
         pending: Pending,
         made: Result<(Built, Vec<(i64, i64)>), GeometryError>,
+        walls: &mut Documents,
     ) -> Result<(Option<Id>, Option<Fed>), StoreError> {
         let Pending {
             element_id,
@@ -1267,6 +1270,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             was,
             was_shaft,
             was_grid,
+            was_member,
             mut spaces,
             areas,
             hosted,
@@ -1328,9 +1332,17 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         if was_shaft || is_shaft_record(&element) {
             hosts.extend(of_kind(txn, project, document, construct_slabs::FLOOR_KIND).await?);
         }
-        // The columns that stand on a grid line that changed build again, one step deep.
-        if was_grid || element.kind == construct_grids::GRID_KIND {
-            hosts.extend(readers_of(txn, project, document, element_id).await?);
+        // The columns and beams that stand on a grid line that changed build again, one step
+        // deep, with the beams whose ends they now stand at; a column or a beam made, moved or
+        // changed builds again the beams whose ends stood within its reach before and stand
+        // within it now, so their cut-backs follow it.
+        let grid = was_grid || element.kind == construct_grids::GRID_KIND;
+        let readers = grid_read(txn, project, document, element_id, grid).await?;
+        let stood = was_member.filter(|before| **before != element);
+        if grid || stood.is_some() || is_member(&element) {
+            let plan = Box::pin(walls.plan(txn, project, document)).await?;
+            hosts.extend(beams_again(plan, &readers, stood.as_deref(), &element));
+            hosts.extend(readers);
             hosts.sort();
             hosts.dedup();
         }
@@ -1922,6 +1934,10 @@ async fn begin<T: Txn>(
     let mut was_read = None;
     let mut was_shaft = false;
     let mut was_grid = false;
+    // A column or a beam as it stood before: the beams it met had an end within its reach. Kept
+    // on the heap, as it is carried to the build's end; so is the reading of the document's plan
+    // the beams it met are found in (`Box::pin` below).
+    let mut was_member: Option<Box<Element>> = None;
     let mut spaces: Vec<Id> = Vec::new();
     // Nothing stood here before: no outline, no point.
     let mut was = Was::Nothing;
@@ -1943,6 +1959,7 @@ async fn begin<T: Txn>(
         was = Was::of(&before, held);
         areas = rooms::is_area_spatial(&before.kind);
         was_grid = before.kind == construct_grids::GRID_KIND;
+        was_member = is_member(&before).then(|| Box::new(before.clone()));
         if rooms::is_spatial(&before.kind)
             && let Some(level) = old.as_ref().and_then(|old| old.level.clone())
         {
@@ -1981,6 +1998,11 @@ async fn begin<T: Txn>(
         // A column on a grid line that is gone builds again and says so.
         if was_grid {
             hosts.extend(readers_of(txn, project, document, element_id).await?);
+        }
+        // A beam cut back where it met a column or a beam that is gone runs on to its end.
+        if let Some(before) = &was_member {
+            let plan = Box::pin(walls.plan(txn, project, document)).await?;
+            hosts.extend(crate::beams::meeting(plan, before));
         }
         return Ok(Begun::Done((
             None,
@@ -2041,6 +2063,12 @@ async fn begin<T: Txn>(
     // A column reads the grid lines it stands on, from its own recipe, so that it builds
     // again when one is made or moved even if it failed to build before.
     records.extend(crate::columns::grids_read(&element.recipe));
+    // A beam reads the grid lines its ends stand on, from its own recipe for the same reason,
+    // and once built the grid lines the columns and beams its ends met stand on.
+    records.extend(crate::beams::reads(
+        &element.recipe,
+        inputs.recipe.as_ref().ok(),
+    ));
     // A room reads the walls its loop runs along, as its filled recipe names them; a member
     // made from the document's profiles reads them, missing ones too.
     if let Ok(recipe) = &inputs.recipe {
@@ -2103,6 +2131,7 @@ async fn begin<T: Txn>(
         was,
         was_shaft,
         was_grid,
+        was_member,
         spaces,
         areas,
         hosted,
@@ -2142,6 +2171,8 @@ struct Pending {
     was_shaft: bool,
     /// Whether it was a grid line.
     was_grid: bool,
+    /// The column or beam it was, if it was one (job 18.1).
+    was_member: Option<Box<Element>>,
     /// The levels whose rooms or areas it was on.
     spaces: Vec<Id>,
     /// Whether it was an area or an area boundary line.
@@ -2537,6 +2568,50 @@ async fn readers_of<R: Reader>(
     Ok(found)
 }
 
+/// The columns and beams that read grid line `grid`, one step deep, when it `changed`; else none.
+async fn grid_read<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    grid: &Id,
+    changed: bool,
+) -> Result<Vec<Id>, StoreError> {
+    if !changed {
+        return Ok(Vec::new());
+    }
+    readers_of(txn, project, document, grid).await
+}
+
+/// The beams to build again when an element is written (job 18.1), in the document's plan as the
+/// pass holds it: those whose ends stand at the columns and beams `readers` names, and, when it is
+/// or was a column or a beam, those whose ends stood within reach of what it was (`stood`) or
+/// stand within reach of it now.
+fn beams_again(
+    plan: &crate::pass_plan::Plan,
+    readers: &[Id],
+    stood: Option<&Element>,
+    element: &Element,
+) -> Vec<Id> {
+    let read = readers.iter().filter_map(|reader| {
+        plan.columns
+            .get(reader)
+            .or_else(|| plan.framing.beams.get(reader))
+    });
+    let mut again: Vec<Id> = read
+        .flat_map(|member| crate::beams::meeting(plan, member))
+        .collect();
+    if stood.is_some() || is_member(element) {
+        let members = stood.into_iter().chain([element]);
+        again.extend(members.flat_map(|member| crate::beams::meeting(plan, member)));
+    }
+    again
+}
+
+/// Whether a record is one a beam's end can meet: a column or a beam (job 18.1).
+fn is_member(record: &Element) -> bool {
+    construct_columns::is_column(record) || construct_beams::is_beam(record)
+}
+
 /// A height a built row holds in stored length text.
 fn stored_length(text: Option<&String>) -> Option<Length> {
     match ParamValue::from_stored(text?) {
@@ -2696,8 +2771,25 @@ async fn input_of<R: Reader>(
                 }
                 Err(e) => Err(e),
             };
-            // A room's loop is found from the walls of its level once its height is read.
+            // A room's loop is found from the walls of its level once its height is read. A beam's
+            // line is worked out here too, in an arm of its own (neither rooms nor columns change a
+            // beam's recipe): asking for `element` and `walls` in this match alone, and awaiting
+            // its own future on the heap, keeps this future, which every pass awaits, the size it
+            // was without beams.
             let recipe = match recipe {
+                Ok(recipe) if construct_beams::is_beam_recipe(&recipe) => {
+                    Box::pin(beam_finished(
+                        reader,
+                        project,
+                        document,
+                        element,
+                        walls,
+                        recipe,
+                        placed.elevation,
+                        at,
+                    ))
+                    .await?
+                }
                 Ok(recipe) if construct_rooms::reads_walls(&recipe) => {
                     let plan = walls.plan(reader, project, document).await?;
                     rooms::filled_among(
@@ -2767,6 +2859,38 @@ async fn recipe_of<R: Reader>(
     element: &Element,
 ) -> Result<Result<Recipe, GeometryError>, StoreError> {
     parameters::recipe_at(reader, project, document, element, At::Regenerated).await
+}
+
+/// A beam's recipe once its height is read: its line worked out from its section and the grid
+/// lines its ends stand on, and cut back where its ends meet the columns and beams of the
+/// document's plan as this pass holds it ([`crate::beams::finished`]). Its own future, which
+/// [`input_of`] keeps on the heap.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "finished's arguments, with the pass's plans in place of the plan read from them"
+)]
+async fn beam_finished<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    element: &Element,
+    walls: &mut Documents,
+    recipe: Recipe,
+    elevation: Option<Length>,
+    at: At,
+) -> Result<Result<Recipe, GeometryError>, StoreError> {
+    let plan = walls.plan(reader, project, document).await?;
+    crate::beams::finished(
+        reader,
+        project,
+        document,
+        &element.id,
+        recipe,
+        elevation,
+        plan,
+        at,
+    )
+    .await
 }
 
 /// The edition a document records.
