@@ -838,6 +838,64 @@ async fn a_wall_is_aligned_onto_a_grid_line_with_what_it_hosts() {
     assert_eq!(stack.rows("piece").await, pieces);
 }
 
+/// A wall's end aligned on its own (piece A212): onto a grid line across the wall at 7.5 m, only the
+/// end moves, the 6 m wall grows to 7.5 m, and the door and the opening it hosts keep their places
+/// from its start, unwritten; one undo takes it back. Refused in words: an end that is not start or
+/// end, two walls, a line or a copy with it, and a reference not square to the wall.
+#[tokio::test]
+async fn a_walls_end_is_aligned_on_its_own() {
+    let stack = Stack::new().await;
+    a_house(&stack).await;
+    let door = stack.record("F-1").await.unwrap();
+    let opening = stack.record("O-1").await.unwrap();
+    let pieces = stack.rows("piece").await;
+    let across = json!([["7.5 m", "-1 m"], ["7.5 m", "5 m"]]);
+    stack
+        .edit(
+            "modify.align",
+            json!({ "elements": ["W-1"], "reference": across, "end": "end" }),
+        )
+        .await
+        .unwrap();
+    let grown = stack.record("W-1").await.unwrap();
+    assert_eq!(point_of(&grown, "start"), [0, 0]);
+    assert_eq!(point_of(&grown, "end"), [7500 * MM, 0]);
+    assert_eq!(stack.record("F-1").await.unwrap(), door);
+    assert_eq!(stack.record("O-1").await.unwrap(), opening);
+    assert_eq!(
+        stack.state("anna").await.undo.map(|step| step.cmd),
+        Some("modify.align".to_owned())
+    );
+    let aligned = stack.rows("piece").await;
+    for (args, refusal) in [
+        (
+            json!({ "elements": ["W-1"], "reference": across, "end": "middle" }),
+            "A wall's end is its start or its end, not \"middle\".",
+        ),
+        (
+            json!({ "elements": ["W-1", "W-2"], "reference": across, "end": "end" }),
+            "modify.align aligns one wall's end at a time: name one wall.",
+        ),
+        (
+            json!({ "elements": ["W-1"], "reference": across, "end": "end",
+                    "line": [["0", "0"], ["0", "1 m"]] }),
+            "modify.align of a wall's end aligns the end's own face and makes no copy: give no \
+             line and no copy.",
+        ),
+        (
+            json!({ "elements": ["W-1"], "reference": [["0", "1 m"], ["9 m", "1 m"]],
+                    "end": "start" }),
+            "The line to align is not parallel to the reference: align lines that run the same \
+             way.",
+        ),
+    ] {
+        assert_eq!(stack.edit("modify.align", args).await.unwrap_err(), refusal);
+    }
+    assert_eq!(stack.rows("piece").await, aligned);
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(stack.rows("piece").await, pieces);
+}
+
 /// An offset moves an element square to a line by a distance, to the side a point is on: a wall
 /// 500 mm on, and a grid line copied 3 m across under the next free name; a 3:4:5 line moves
 /// exactly; each one undo step.
@@ -922,6 +980,17 @@ async fn a_modify_is_refused_in_words() {
             "modify.move",
             json!({ "elements": ["W-1"], "by": ["1 m", "0"], "copy": "C" }),
             "modify.move moves: modify.copy copies.",
+        ),
+        (
+            "modify.move",
+            json!({ "elements": ["W-1"], "by": ["1 m", "0"], "end": "start" }),
+            "modify.move takes no end: only modify.align moves a wall's end on its own.",
+        ),
+        (
+            "modify.offset",
+            json!({ "elements": ["W-1"], "line": [["0", "0"], ["6 m", "0"]],
+                    "distance": "500 mm", "toward": ["3 m", "1 m"], "end": "end" }),
+            "modify.offset takes no end: only modify.align moves a wall's end on its own.",
         ),
         (
             "modify.copy",
