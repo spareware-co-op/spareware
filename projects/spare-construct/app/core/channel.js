@@ -142,6 +142,8 @@ function apply(entry, sent, got) {
     });
   // This page drew its own edits ahead of the log, but not an undo: the server works that out.
   const drawn = mine && !UNDOING.has(entry.cmd);
+  // The loads of the pieces this entry changed, which go ahead of its asks again (`fillAgain`).
+  const loads = [];
   for (const change of entry.changes) {
     if (entry.target === C.model?.id && late.WS.elements.has(change.piece)) {
       late.workshopEntry(entry, change, drawn);
@@ -180,7 +182,9 @@ function apply(entry, sent, got) {
       }
     } else {
       if (piece) piece.stale = true;
-      loadPiece(entry.target, change.piece, change.after, entry.seq, into, drawn)
+      const load = loadPiece(entry.target, change.piece, change.after, entry.seq, into, drawn);
+      loads.push(load.catch(() => undefined));
+      load
         .then(() => (cuts ? again() : undefined))
         .then(() => {
           queueDraw();
@@ -189,8 +193,10 @@ function apply(entry, sent, got) {
         .finally(applying(entry.target, entry.seq));
     }
   }
-  late.roomsAgain(entry.target, into, entry);
-  late.areasAgain(entry.target, into, entry);
+  // What this entry changed is loaded ahead of every ask again below (`fillAgain`).
+  const first = loads.length ? Promise.all(loads) : null;
+  late.roomsAgain(entry.target, into, entry, first);
+  late.areasAgain(entry.target, into, entry, first);
   // A type, a parameter or a level changed, or may have: what the selected element reads may have
   // too, and so may what a recipe that reads records is filled with.
   const reads = READ_BY_RECIPES.test(entry.cmd) || UNDOING.has(entry.cmd);
@@ -198,7 +204,9 @@ function apply(entry, sent, got) {
   // their own records stay as they are: the log names only the wall that changed, so every wall
   // that reads records is asked of the server again (its `filled` holds the joints; this page
   // never works a join out), and the ones the change did not touch come back the same.
-  if (reads || (MEETS_WALLS.test(entry.cmd) && !movedNoWall)) fillAgain(entry.target, into, entry.seq);
+  if (reads || (MEETS_WALLS.test(entry.cmd) && !movedNoWall)) {
+    fillAgain(entry.target, into, entry.seq, undefined, first);
+  }
   if (reads && entry.target === C.model?.id) {
     C.paramsEpoch += 1;
     refreshSide();
