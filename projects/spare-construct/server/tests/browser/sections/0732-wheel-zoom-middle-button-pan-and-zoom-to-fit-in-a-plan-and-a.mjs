@@ -721,6 +721,16 @@ check(
 );
 await nvFrame(anna);
 const nvWallTo = await nvOnPlan(anna, 5500, 2500);
+// What Anna's page asks the server for, in order, from the click that ends the wall.
+await anna.evaluate(() => {
+  const asks = (window.nvAsks = []);
+  const was = window.fetch;
+  window.nvFetchWas = was;
+  window.fetch = (...args) => {
+    asks.push(String(args[0]?.url ?? args[0]));
+    return was(...args);
+  };
+});
 await anna.mouse.click(nvWallTo.x, nvWallTo.y);
 // What the wall tool holds once the click is heard: the wall is sent, or why not.
 let nvEnded = null;
@@ -744,6 +754,24 @@ const nvWallId = await until(
   () => anna.evaluate((before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && window.spare.elements.get(id).el.kind === 'wall') ?? null, nvWallsBefore),
   (id) => id !== null,
   'the wall finished after the pan is made',
+);
+// A wall drawn has every wall that reads records filled again (fifty in this model), and the browser
+// sends a few asks at a time: the new wall's own filling is asked first, so it does not wait behind
+// them (it reached the page about 6 s after the server took it on a shared runner).
+const nvAsked = await anna.evaluate(() => {
+  window.fetch = window.nvFetchWas;
+  return window.nvAsks.map((url) => url.match(/\/filled\/([^/?]+)/)?.[1]).filter(Boolean);
+});
+check(
+  nvAsked[0] === nvWallId && nvAsked.length > 1,
+  `Anna's page asks for the new wall's filling before it asks again for the other walls' (${nvAsked.indexOf(nvWallId)} of ${nvAsked.length} asks before it)`,
+);
+// The loads those asks waited for are let go once in: one kept would hold every later ask behind
+// it, and the list would grow with each entry.
+await until(
+  () => anna.evaluate(() => window.spare.loadsAhead.size),
+  (held) => held === 0,
+  "the loads Anna's asks waited for are let go once they are in",
 );
 const nvWallEnds = await anna.evaluate(
   (id) => ['start', 'end'].map((end) => window.spare.elements.get(id).el.recipe.args[end].map((v) => Number(String(v).split(':').pop()) / 6400)),

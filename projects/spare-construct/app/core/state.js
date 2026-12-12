@@ -42,6 +42,7 @@ const C = {
   checked: 0, // bodies compared with the server's
   mismatches: [], // and any that differed
   applying: new Map(), // document -> the entries (by seq) this page is still applying: loads, hosts built again
+  askedFor: new Map(), // element ID -> the entry (seq) that set off the ask again of its filling now out
   waitingCheckpoints: [], // checkpoints that wait for those entries, in the order they came
   steps: { undo: null, redo: null }, // what this person can undo and redo in the open model
   views: null, // the open model's views as the server lists them, by name; null until they come
