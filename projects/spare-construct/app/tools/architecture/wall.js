@@ -144,9 +144,14 @@ function wallToolHtml() {
   if (shapeOf()[0] === 'line') {
     html += prow('Chain', `<input type="checkbox" data-chg="stackwallchain" data-key="wall-chain" aria-label="Chain"${C.wallTool.chain ? ' checked' : ''}>`);
   }
+  // Offset from the picked points and the corner Radius: greyed until the other program's reading
+  // of them is in (construct-standard 02-walls.md part B), so nothing here guesses their sides.
+  html += prow('Offset', '<input class="inp" data-key="wall-pick-offset" value="0 mm" aria-label="Offset from the picked points" disabled>');
+  html += prow('Radius', '<input type="checkbox" data-key="wall-radius" aria-label="Radius" disabled> <input class="inp" data-key="wall-radius-value" value="1000 mm" aria-label="Corner radius" disabled>');
   const joins = [['allow', 'Allow'], ['disallow', 'Disallow']].map(([key, label]) => `<option value="${key}"${key === C.wallTool.joins ? ' selected' : ''}>${label}</option>`);
   html += prow('Join status', `<select class="inp" data-chg="stackwalljoins" data-key="wall-joins" aria-label="Join status">${joins.join('')}</select>`);
   html += '</table>';
+  html += `<p class="pad small faint" data-wall-tool="not-yet">Offset and Radius are not built yet: they wait for the other program's reading of which side each goes.</p>`;
   html += `<span class="lbl">Layers, exterior first</span><table class="props" data-layers="${esc(chosen.id)}">`;
   for (const layer of chosen.assembly.layers) {
     const wraps = layer.wraps ? ' · wraps' : '';

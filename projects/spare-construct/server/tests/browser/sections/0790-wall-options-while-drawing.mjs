@@ -125,6 +125,10 @@ await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 // turned it off, so Anna ticks it.
 await anna.locator('#pv-side [data-key="wall-chain"]').check();
 check(await anna.evaluate(() => window.spare.wallTool.chain === true), 'Anna ticks Chain');
+check(
+  await anna.evaluate(() => ['wall-pick-offset', 'wall-radius', 'wall-radius-value'].every((key) => document.querySelector(`#pv-side [data-key="${key}"]`)?.disabled)),
+  'Offset and Radius are shown greyed: not built until the other program is read',
+);
 await woClick(anna, woX, woY);
 await woClick(anna, woX + 3000, woY);
 await woClick(anna, woX + 3000, woY + 2000);
