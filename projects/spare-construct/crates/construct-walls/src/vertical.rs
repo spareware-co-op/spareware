@@ -46,7 +46,8 @@ pub const CUTOFF: Length = Length::from_mm(3000);
 /// Half a Sample Height, the cut-off height a type takes when its layers are set anew: down to the
 /// length grid's step (1/6400 mm) where the half falls between two. It only sorts boundaries, each
 /// on a step, so no boundary sorts otherwise than by the exact half.
-pub(crate) fn half(sample: Length) -> Length {
+#[must_use]
+pub fn half(sample: Length) -> Length {
     Length::from_steps(sample.steps().div_euclid(2))
 }
 

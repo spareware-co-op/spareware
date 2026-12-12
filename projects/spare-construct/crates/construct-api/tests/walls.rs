@@ -2453,3 +2453,162 @@ async fn a_walls_cross_section_slants_it_by_its_angle_from_vertical() {
     );
     assert_eq!(kept().await, None);
 }
+
+/// A two-layer type, a 20 finish over a 200 structure, with `vertical` when given.
+fn finish_over_structure(finish: &str, vertical: Option<Value>) -> Value {
+    let mut assembly = json!({
+        "core": { "exterior": 1, "interior": 2 },
+        "layers": [
+            { "function": "finish", "thickness": finish, "material": "plasterboard-gypsum", "wraps": false },
+            { "function": "structure", "thickness": "200 mm", "material": "concrete-regular", "wraps": false },
+        ],
+    });
+    if let Some(vertical) = vertical {
+        assembly["vertical"] = vertical;
+    }
+    assembly
+}
+
+/// A wall type's vertical structure (job 28.35) goes through the log as the other program's Edit
+/// Assembly makes it: the structure's middle, from 2000 up to 1500 down, given to the finish, the
+/// type drawn at 8000 with its cut-off at 6500 (read 12 Dec 2026). It is listed as it was sent;
+/// layers sent without it keep it, unless a thickness changes; a cut-off its boundaries do not
+/// keep is refused in words; a plain type's new Sample Height moves its cut-off to its top, and
+/// its layers set anew put it back at half.
+#[tokio::test]
+async fn a_wall_types_vertical_structure_is_sent_kept_and_listed() {
+    let stack = Stack::new().await;
+    let listed = || async {
+        let mut snapshot = stack.store.snapshot().await.unwrap();
+        let view = walls::read_wall_types(&mut snapshot, &i("p"), &i(DOCUMENT))
+            .await
+            .unwrap()
+            .unwrap();
+        view.types
+            .iter()
+            .find(|t| t.id == "T-split")
+            .map(|t| t.assembly.clone())
+            .unwrap()
+    };
+    let vertical = json!({
+        "sample": "8000 mm",
+        "cutoff": "6500 mm",
+        "regions": [
+            { "layer": 0, "across": ["0 mm", "20 mm"], "up": [{ "base": "0 mm" }, { "top": "0 mm" }] },
+            { "layer": 0, "across": ["20 mm", "220 mm"], "up": [{ "base": "2000 mm" }, { "top": "1500 mm" }] },
+            { "layer": 1, "across": ["20 mm", "220 mm"], "up": [{ "base": "0 mm" }, { "base": "2000 mm" }] },
+            { "layer": 1, "across": ["20 mm", "220 mm"], "up": [{ "top": "1500 mm" }, { "top": "0 mm" }] },
+        ],
+    });
+    let split = finish_over_structure("20 mm", Some(vertical.clone()));
+    stack
+        .edit(
+            "wall.type.create",
+            json!({ "type": "T-split", "name": "Split", "assembly": split }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed().await, split);
+    let ty = assembly_of(&stack.wall_type("T-split").await).unwrap();
+    assert_eq!(ty.regions().len(), 4);
+    assert_eq!(ty.least_height(), construct_params::Length::from_mm(3500));
+
+    // A change of a layer's material, sent without the vertical structure, keeps it.
+    let mut painted = finish_over_structure("20 mm", None);
+    painted["layers"][0]["material"] = json!("timber-douglas-fir");
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": "T-split", "assembly": painted }),
+        )
+        .await
+        .unwrap();
+    let mut expected = painted.clone();
+    expected["vertical"] = vertical.clone();
+    assert_eq!(listed().await, expected);
+
+    // A thickness changed without the regions is refused; so is a cut-off at a boundary kept
+    // from the base, and a Sample Height no taller than the least a wall may be.
+    let thicker = finish_over_structure("25 mm", None);
+    assert_eq!(
+        stack
+            .edit(
+                "wall.type.layers",
+                json!({ "type": "T-split", "assembly": thicker }),
+            )
+            .await
+            .unwrap_err(),
+        "a type whose layers change up its height takes a change of its layers' thicknesses with its regions"
+    );
+    let mut low = vertical.clone();
+    low["cutoff"] = json!("2000 mm");
+    assert_eq!(
+        stack
+            .edit(
+                "wall.type.layers",
+                json!({ "type": "T-split", "assembly": finish_over_structure("20 mm", Some(low)) }),
+            )
+            .await
+            .unwrap_err(),
+        "a cut-off height of 2000 mm is not between 0 and the Sample Height 8000 mm, above every boundary kept from the wall's base and at or below every boundary kept from its top"
+    );
+    let mut short = vertical.clone();
+    short["sample"] = json!("3500 mm");
+    short["cutoff"] = json!("2000 mm");
+    assert_eq!(
+        stack
+            .edit(
+                "wall.type.layers",
+                json!({ "type": "T-split", "assembly": finish_over_structure("20 mm", Some(short)) }),
+            )
+            .await
+            .unwrap_err(),
+        "a Sample Height of 3500 mm is not above 3500 mm, the least a wall of this type may be"
+    );
+
+    // An empty vertical structure is the plain type at 6000: nothing is listed.
+    let plain = finish_over_structure("20 mm", Some(json!({})));
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": "T-split", "assembly": plain }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed().await, finish_over_structure("20 mm", None));
+    // A cut-off left out is half the Sample Height. A plain type drawn at 8000 with its cut-off at
+    // its top, as the other program's moves it there: layers set anew keep the Sample Height and
+    // put the cut-off back at half.
+    let halved = finish_over_structure("20 mm", Some(json!({ "sample": "8000 mm" })));
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": "T-split", "assembly": halved }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed().await["vertical"], json!({ "sample": "8000 mm" }));
+    let tall = finish_over_structure(
+        "20 mm",
+        Some(json!({ "sample": "8000 mm", "cutoff": "8000 mm" })),
+    );
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": "T-split", "assembly": tall }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        listed().await["vertical"],
+        json!({ "sample": "8000 mm", "cutoff": "8000 mm" })
+    );
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": "T-split", "assembly": finish_over_structure("20 mm", None) }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed().await["vertical"], json!({ "sample": "8000 mm" }));
+}

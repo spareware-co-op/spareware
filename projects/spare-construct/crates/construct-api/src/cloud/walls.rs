@@ -130,10 +130,10 @@ use construct_regen::wall_plan::{self, Layered};
 use construct_regen::walls::type_arg;
 use construct_types::{ElementType, Instance, SYSTEM_KEY_PREFIX, TypeError, Types};
 use construct_walls::{
-    Assembly, AtEnds, AtInserts, Choice, Extends, FLIPPED, Function, JOINING, JoinKind, Joining,
-    LOCATION_LINE, Layer, LocationLine, Meeting, OwnWrap, Side, WRAPPING, WallEnd, WallError,
-    Wrapping, assembly_of, default_walls, is_stacked_type, keeper, location_line_value,
-    new_wall_type, parameter_definitions, with_assembly,
+    Assembly, AtEnds, AtInserts, Choice, Edge, Extends, FLIPPED, Function, JOINING, JoinKind,
+    Joining, LOCATION_LINE, Layer, LocationLine, Meeting, OwnWrap, Region, Rise, SAMPLE, Side,
+    WRAPPING, WallEnd, WallError, Wrapping, assembly_of, default_walls, is_stacked_type, keeper,
+    location_line_value, new_wall_type, parameter_definitions, vertical, with_assembly,
 };
 use kit_core::Id;
 use kit_ops::{Change, Claim, ClaimChange, Edit};
@@ -291,6 +291,43 @@ struct AssemblyArgs {
     core: CoreArgs,
     layers: Vec<LayerArgs>,
     wrap: Option<WrapArgs>,
+    /// Its vertical structure (job 28.35); layers sent without it keep the type's.
+    vertical: Option<VerticalArgs>,
+}
+
+/// A wall type's vertical structure as a person sends it: its Sample Height (6000 mm left out),
+/// its cut-off height (half the Sample Height left out) and its regions (none: each layer its own
+/// thickness from base to top), each length as typed text.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerticalArgs {
+    #[serde(default)]
+    sample: Option<String>,
+    #[serde(default)]
+    cutoff: Option<String>,
+    #[serde(default)]
+    regions: Vec<RegionArgs>,
+}
+
+/// One region as a person sends it: its layer, its two depths from the exterior face, its bottom
+/// and top, and where it extends.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegionArgs {
+    layer: usize,
+    across: [String; 2],
+    up: [RiseArgs; 2],
+    #[serde(default)]
+    extends: Extends,
+}
+
+/// A rise as a person sends it: `{"base": "1000 mm"}` up from the wall's base, `{"top": ...}` down
+/// from its top.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum RiseArgs {
+    Base(String),
+    Top(String),
 }
 
 /// A wall type's wrapping as a person sends it.
@@ -402,10 +439,74 @@ fn assembly(sent: AssemblyArgs) -> Result<Assembly, String> {
         );
     }
     let made = Assembly::new(layers, sent.core.exterior, sent.core.interior).map_err(why)?;
-    Ok(match wrap {
+    let made = match wrap {
         Some(wrap) => made.with_wrapping(wrap),
         None => made,
-    })
+    };
+    match &sent.vertical {
+        Some(sent) => with_vertical(made, sent),
+        None => Ok(made),
+    }
+}
+
+/// `made` with the vertical structure a person sent, checked by construct-walls: the Sample
+/// Height, then the cut-off height, then the regions.
+fn with_vertical(made: Assembly, sent: &VerticalArgs) -> Result<Assembly, String> {
+    let made = match &sent.sample {
+        Some(sample) => made
+            .with_sample(length(sample).map_err(|e| format!("the Sample Height: {e}"))?)
+            .map_err(why)?,
+        None => made,
+    };
+    let cutoff = match &sent.cutoff {
+        Some(cutoff) => length(cutoff).map_err(|e| format!("the cut-off height: {e}"))?,
+        None => vertical::half(made.sample()),
+    };
+    let made = made.with_cutoff(cutoff).map_err(why)?;
+    let mut regions = Vec::with_capacity(sent.regions.len());
+    for (at, region) in sent.regions.iter().enumerate() {
+        let read =
+            |text: &str, what: &str| length(text).map_err(|e| format!("region {at}'s {what}: {e}"));
+        let rise = |sent: &RiseArgs, what: &str| -> Result<Rise, String> {
+            Ok(match sent {
+                RiseArgs::Base(by) => Rise {
+                    from: Edge::Base,
+                    by: read(by, what)?,
+                },
+                RiseArgs::Top(by) => Rise {
+                    from: Edge::Top,
+                    by: read(by, what)?,
+                },
+            })
+        };
+        let [near, far] = &region.across;
+        let [bottom, top] = &region.up;
+        regions.push(Region {
+            layer: region.layer,
+            across: [read(near, "depth")?, read(far, "depth")?],
+            up: [rise(bottom, "bottom")?, rise(top, "top")?],
+            extends: region.extends,
+        });
+    }
+    made.with_regions(regions).map_err(why)
+}
+
+/// `made` with the vertical structure of the type it replaces, `before`: its Sample Height, and
+/// its cut-off height and regions where it has regions (a plain type's layers set anew put the
+/// cut-off at half the Sample Height, as the other program's do). Regions a change of the layers'
+/// thicknesses no longer fits are refused: the layers and regions are then sent together.
+fn keeping_vertical(made: &Assembly, before: &Assembly) -> Result<Assembly, String> {
+    let made = made.with_sample(before.sample()).map_err(why)?;
+    if before.regions().is_empty() {
+        return made
+            .with_cutoff(vertical::half(before.sample()))
+            .map_err(why);
+    }
+    made.with_cutoff(before.cutoff())
+        .and_then(|made| made.with_regions(before.regions().to_vec()))
+        .map_err(|_| {
+            "a type whose layers change up its height takes a change of its layers' thicknesses with its regions".to_owned()
+        })
 }
 
 /// The document's parameter table with the two wall instance parameters defined and bound to
@@ -756,10 +857,10 @@ async fn set_layers<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args)
     let sent = (|| {
         let id = need(args.type_id, "a wall type")?;
         let sent = need(args.assembly, "the layers and core")?;
-        let keeps = sent.wrap.is_none();
+        let keeps = (sent.wrap.is_none(), sent.vertical.is_none());
         Ok::<_, String>((id, assembly(sent)?, keeps))
     })();
-    let (id, assembly, keeps_wrap) = match sent {
+    let (id, assembly, (keeps_wrap, keeps_vertical)) = match sent {
         Ok(sent) => sent,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -767,9 +868,18 @@ async fn set_layers<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args)
         Ok(ty) => ty,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    // Layers sent without a wrap keep the type's wrapping.
-    let assembly = match (keeps_wrap, assembly_of(&ty)) {
-        (true, Ok(before)) => assembly.with_wrapping(before.wrap()),
+    // Layers sent without a wrap keep the type's wrapping, and without a vertical structure its
+    // vertical structure.
+    let before = assembly_of(&ty).ok();
+    let assembly = match (keeps_wrap, &before) {
+        (true, Some(before)) => assembly.with_wrapping(before.wrap()),
+        _ => assembly,
+    };
+    let assembly = match (keeps_vertical, &before) {
+        (true, Some(before)) => match keeping_vertical(&assembly, before) {
+            Ok(kept) => kept,
+            Err(refusal) => return Ok(Err(refusal)),
+        },
         _ => assembly,
     };
     let changed = match with_assembly(ty, &assembly) {
@@ -1329,7 +1439,50 @@ pub fn assembly_args(assembly: &Assembly) -> serde_json::Value {
             json!({ "ends": wrap.ends.key(), "inserts": wrap.inserts.key() }),
         );
     }
+    if let Some(sent) = vertical_args(assembly)
+        && let Some(object) = args.as_object_mut()
+    {
+        object.insert("vertical".to_owned(), sent);
+    }
     args
+}
+
+/// A type's vertical structure as `wall.type.layers` takes it, only what is not its default: its
+/// Sample Height where it is not 6000 mm, its cut-off height where it is not half that, its
+/// regions where its layers change up its height. `None` when all three are their defaults.
+fn vertical_args(assembly: &Assembly) -> Option<serde_json::Value> {
+    let mut sent = serde_json::Map::new();
+    if assembly.sample() != SAMPLE {
+        sent.insert("sample".to_owned(), json!(assembly.sample().to_string()));
+    }
+    if assembly.cutoff() != vertical::half(assembly.sample()) {
+        sent.insert("cutoff".to_owned(), json!(assembly.cutoff().to_string()));
+    }
+    if !assembly.regions().is_empty() {
+        let rise = |rise: &Rise| match rise.from {
+            Edge::Base => json!({ "base": rise.by.to_string() }),
+            Edge::Top => json!({ "top": rise.by.to_string() }),
+        };
+        let regions: Vec<serde_json::Value> = assembly
+            .regions()
+            .iter()
+            .map(|region| {
+                let mut one = json!({
+                    "layer": region.layer,
+                    "across": region.across.map(|depth| depth.to_string()),
+                    "up": region.up.iter().map(rise).collect::<Vec<_>>(),
+                });
+                if !region.extends.is_none()
+                    && let Some(object) = one.as_object_mut()
+                {
+                    object.insert("extends".to_owned(), json!(region.extends.key()));
+                }
+                one
+            })
+            .collect();
+        sent.insert("regions".to_owned(), json!(regions));
+    }
+    (!sent.is_empty()).then_some(serde_json::Value::Object(sent))
 }
 
 /// The `wall.type.create` arguments that make construct-walls' default wall types, in their order,
