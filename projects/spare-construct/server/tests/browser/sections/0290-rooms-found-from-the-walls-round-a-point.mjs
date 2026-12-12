@@ -61,8 +61,8 @@ pass('Anna lets go of the room, and Ben sees it free');
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await drag(ben, 'W-103', 25, 0);
 await ben.mouse.up();
-// The drag is many moves, each its own edit, and each gives the room a new area. The area the test
-// reads is the last one, once the server has taken every move; read earlier it is one on the way.
+// A wall is dragged by its body, square to its line, one edit when he lets go (piece A240); the area
+// the test reads is the server's once it has taken that edit.
 await ben.waitForFunction(() => window.spare.pending.length === 0);
 const roomMoved = await roomArea(roomFirst);
 check(roomMoved !== roomFirst, `a wall of the room moved: the server gives a new area, ${roomMoved}`);

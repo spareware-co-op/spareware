@@ -249,11 +249,23 @@ pub struct Cell {
 /// inside it the cells under its foot and over its head.
 #[must_use]
 pub fn cells(pieces: &[Vec<[i64; 2]>], openings: &[Opening], height: i64) -> Vec<Cell> {
+    cells_between(pieces, openings, 0, height)
+}
+
+/// [`cells`] for a layer that stands from `base` to `top` up the wall (an extending layer, job
+/// 28.35), `top` above `base`: each cell within them.
+#[must_use]
+pub fn cells_between(
+    pieces: &[Vec<[i64; 2]>],
+    openings: &[Opening],
+    base: i64,
+    height: i64,
+) -> Vec<Cell> {
     let mut out = Vec::new();
     let whole = |corners: Vec<[i64; 2]>, out: &mut Vec<Cell>| {
         out.push(Cell {
             corners,
-            foot: 0,
+            foot: base,
             head: height,
         });
     };
@@ -272,17 +284,17 @@ pub fn cells(pieces: &[Vec<[i64; 2]>], openings: &[Opening], height: i64) -> Vec
             };
             let (inside, beyond) = opening.after.split(&ahead);
             if let Some(inside) = inside {
-                if opening.foot > 0 {
+                if opening.foot > base {
                     out.push(Cell {
                         corners: inside.clone(),
-                        foot: 0,
+                        foot: base,
                         head: opening.foot.min(height),
                     });
                 }
                 if opening.head < height {
                     out.push(Cell {
                         corners: inside,
-                        foot: opening.head.max(0),
+                        foot: opening.head.max(base),
                         head: height,
                     });
                 }

@@ -11,6 +11,10 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 construct-model = { path = "../construct-model" }
 construct-regen = { path = "../construct-regen" }
+# Sketch mode's lines checked as the floor commands check them (piece A244). Same workspace.
+construct-slabs = { path = "../construct-slabs" }
+# A sketch line's ID. Same workspace.
+kit-core = { path = "../../../kit/crates/kit-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # The browser's way in. MIT OR Apache-2.0.

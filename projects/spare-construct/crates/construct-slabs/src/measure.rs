@@ -270,6 +270,62 @@ pub fn read_only(q: &Quantities) -> Result<Vec<(Definition, Option<Value>)>, Sla
     ])
 }
 
+/// The read-only parameter of a flat floor's top face height above the model's origin.
+pub const ELEVATION_TOP: &str = "floor.elevation-top";
+/// The read-only parameter of a flat floor's bottom face height.
+pub const ELEVATION_BOTTOM: &str = "floor.elevation-bottom";
+/// The read-only parameter of a flat floor's core's top face height.
+pub const ELEVATION_TOP_CORE: &str = "floor.elevation-top-core";
+/// The read-only parameter of a flat floor's core's bottom face height.
+pub const ELEVATION_BOTTOM_CORE: &str = "floor.elevation-bottom-core";
+
+/// A floor's four elevations, as the other program's Dimensions show them (read 12 Dec 2026 in
+/// its 2027): Elevation at Top, Elevation at Bottom, Elevation at Top Core and Elevation at Bottom
+/// Core, in that order, each a height above the model's origin: its top face at `top` (its
+/// level's elevation and its offset), the others its layers' depths below it. A sloped or
+/// shape-edited floor, `top` `None`, has the four without values, as that program leaves them
+/// empty.
+///
+/// # Errors
+/// [`SlabError::OutOfRange`] for a height beyond a length; [`SlabError::Malformed`] never, for
+/// these fixed definitions.
+pub fn elevations_read_only(
+    layers: &Layers,
+    top: Option<Length>,
+) -> Result<Vec<(Definition, Option<Value>)>, SlabError> {
+    let define = |id: &str, name: &str| {
+        Definition::new(fixed(id)?, name, Kind::Length, Holder::Instance)
+            .map_err(|e| SlabError::Malformed(e.to_string()))
+    };
+    let [core_top, core_bottom] = layers.core_depths();
+    let below = |depth: Length| -> Result<Option<Value>, SlabError> {
+        top.map(|top| {
+            top.checked_sub(depth)
+                .map(Value::Length)
+                .ok_or(SlabError::OutOfRange)
+        })
+        .transpose()
+    };
+    Ok(vec![
+        (
+            define(ELEVATION_TOP, "Elevation at Top")?,
+            below(Length::from_steps(0))?,
+        ),
+        (
+            define(ELEVATION_BOTTOM, "Elevation at Bottom")?,
+            below(layers.total())?,
+        ),
+        (
+            define(ELEVATION_TOP_CORE, "Elevation at Top Core")?,
+            below(core_top)?,
+        ),
+        (
+            define(ELEVATION_BOTTOM_CORE, "Elevation at Bottom Core")?,
+            below(core_bottom)?,
+        ),
+    ])
+}
+
 /// The read-only parameter of a sloped floor's top face area.
 pub const TOP_AREA: &str = "floor.top-area";
 /// The read-only parameter of a sloped floor's highest point, from its tied height.

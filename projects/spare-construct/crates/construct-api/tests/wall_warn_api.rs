@@ -394,18 +394,14 @@ async fn a_second_room_in_one_space_and_an_opening_across_a_joined_wall_are_warn
     );
 
     // The north wall still reads its length and face area (8000 x 3000 - 1200 x 1200 =
-    // 22,560,000 mm2); its volume says why it has none: the opening reaches into a joint.
+    // 22,560,000 mm2), and its volume: its solids run whole through the T, as the other program
+    // builds a T (piece A259), so the window cuts it alone: 22,560,000 x 250 mm.
     let rows = stack.rows("W-n").await;
     assert_eq!(stored(&rows, "wall.length"), Some(length(8000).as_str()));
     assert_eq!(stored(&rows, "wall.area"), Some(area(22_560_000).as_str()));
-    let blank = rows.iter().find(|row| row.id == "wall.volume").unwrap();
-    assert_eq!(blank.value, None);
-    assert!(
-        blank
-            .reason
-            .as_deref()
-            .unwrap()
-            .contains("reaches into a joint")
+    assert_eq!(
+        stored(&rows, "wall.volume"),
+        Some(volume(5_640_000_000).as_str())
     );
 
     // Fixing each cause removes its warning: the window moved 2 m along (x = 6000 mm, 5400 to 6600

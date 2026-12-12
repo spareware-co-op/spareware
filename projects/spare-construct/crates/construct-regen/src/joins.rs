@@ -54,7 +54,10 @@ use construct_model::element::{Element, Placement};
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{Length, Value};
 use construct_walls::joins::join;
-use construct_walls::{AtEnds, Function, JOINING, Joined, Joining, Meeting, PlanLayer, PlanWall};
+use construct_walls::{
+    AtEnds, Function, JOINING, Joined, Joining, LayerLines, Meeting, PlanLayer, PlanWall, Stroke,
+    plan_lines, sections, solids, through,
+};
 
 /// The key a curved wall's end line is listed under in a level's [`Grid`]: its ID and the end.
 fn end_key(id: &str, end: usize) -> String {
@@ -113,6 +116,8 @@ fn plan_wall_at(
             serde_json::from_value(Json::String(strip.function.clone())).ok()?;
         layers.push(PlanLayer {
             function,
+            priority: strip.priority.or(function.priority()),
+            material: strip.material.clone(),
             exterior: Length::from_steps(strip.exterior),
             interior: Length::from_steps(strip.interior),
             wraps: wall
@@ -127,9 +132,9 @@ fn plan_wall_at(
         .checked_add(Length::checked_from_mm(placement.z)?)?;
     // A wall that wraps nothing has no core to read: every layer stands in for it, and nothing
     // turns.
-    let (core, wrap_ends) = match &wall.wrap {
-        Some(wrap) => ([wrap.core.0, wrap.core.1], wrap.ends),
-        None => ([0, layers.len()], AtEnds::None),
+    let (core, wrap_ends, wrap_off) = match &wall.wrap {
+        Some(wrap) => ([wrap.core.0, wrap.core.1], wrap.ends, wrap.off),
+        None => ([0, layers.len()], AtEnds::None, [false; 2]),
     };
     let mut plan = PlanWall::new(
         id,
@@ -142,6 +147,11 @@ fn plan_wall_at(
         core,
     );
     plan.wrap_ends = wrap_ends;
+    plan.wrap_off = wrap_off;
+    // A slanted wall turns about its level (job 28.32): its joints are made where its faces
+    // stand at its base and at its top (`joins_of`).
+    plan.slant = wall.slant;
+    plan.about = elevation.unwrap_or(Length::from_mm(0));
     // A wall whose own choices do not read is joined as if it had none.
     plan.joining = Joining::from_json(recipe.args.get(JOINING)).unwrap_or_default();
     Some(plan)
@@ -158,7 +168,8 @@ fn of_wall(
         let base = elevation
             .unwrap_or(Length::from_mm(0))
             .checked_add(Length::checked_from_mm(placement.z)?)?;
-        return Curved::of(id, placed_at(placement)?, recipe, base).map(Of::Curved);
+        return Curved::of(id, placed_at(placement)?, recipe, base)
+            .map(|c| Of::Curved(Box::new(c)));
     }
     plan_wall_at(id, placement, recipe, elevation).map(Of::Straight)
 }
@@ -258,21 +269,110 @@ fn framed(polygon: &[[Length; 2]], at: [i64; 2]) -> Option<Json> {
     Some(Json::Array(out))
 }
 
+/// Each layer's pieces and the whole outline the rule gave, in the element's frame:
+/// `{"layers":[[<piece>...]...],"outline":<polygon>}`.
+fn pieces_arg(joined: &Joined, at: [i64; 2]) -> Option<Json> {
+    let mut layers = Vec::with_capacity(joined.layers.len());
+    for pieces in &joined.layers {
+        let pieces = pieces
+            .iter()
+            .map(|p| framed(p, at))
+            .collect::<Option<Vec<_>>>()?;
+        layers.push(Json::Array(pieces));
+    }
+    Some(json!({ "layers": layers, "outline": framed(&joined.outline, at)? }))
+}
+
+/// Which wall runs through each joint of wall `at` of `walls` (as construct-walls' `solids` gives
+/// them), by the other wall's ID: `{"<other>":"<through>"}`, a mitre left out.
+fn through_arg(walls: &[PlanWall], at: usize) -> serde_json::Map<String, Json> {
+    let mut out = serde_json::Map::new();
+    for (other, wall) in walls.iter().enumerate() {
+        if other != at
+            && let Some(id) = through(walls, at, other)
+        {
+            out.insert(wall.id.clone(), Json::String(id));
+        }
+    }
+    out
+}
+
+/// `arg` (a [`joins_arg`] with joints) given the plan's `lines` (construct-walls' `plan_lines`)
+/// under `lines`, in the element's frame: `{"layers":[[[<stroke>...]...]...],"outline":
+/// [<stroke>...]}`, each stroke two points; `None` only past the grid.
+fn with_lines(
+    arg: &mut Option<Json>,
+    lines: Option<(LayerLines, Vec<Stroke>)>,
+    at: [i64; 2],
+) -> Option<()> {
+    let (Some(Json::Object(out)), Some((layers, outline))) = (arg, lines) else {
+        return Some(());
+    };
+    if !out.contains_key("layers") {
+        return Some(());
+    }
+    let strokes = |list: &[Stroke]| -> Option<Json> {
+        list.iter()
+            .map(|s| framed(s, at))
+            .collect::<Option<Vec<_>>>()
+            .map(Json::Array)
+    };
+    let mut listed = Vec::with_capacity(layers.len());
+    for pieces in &layers {
+        let pieces = pieces
+            .iter()
+            .map(|p| strokes(p))
+            .collect::<Option<Vec<_>>>()?;
+        listed.push(Json::Array(pieces));
+    }
+    out.insert(
+        wall_plan::LINES.to_owned(),
+        json!({ "layers": listed, "outline": strokes(&outline)? }),
+    );
+    Some(())
+}
+
+/// `arg` (a [`joins_arg`] with joints) given [`through_arg`]'s map under `through`, when it holds
+/// anything.
+fn with_through(arg: &mut Option<Json>, runs: serde_json::Map<String, Json>) {
+    if let Some(Json::Object(out)) = arg
+        && out.contains_key("layers")
+        && !runs.is_empty()
+    {
+        out.insert("through".to_owned(), Json::Object(runs));
+    }
+}
+
+/// `arg` (a [`joins_arg`]) given its solids' joints, `base` and among slanted walls `top`, under
+/// [`wall_plan::SOLID_JOINS`], when it has joints at all; `None` only past the grid.
+fn with_solid(
+    arg: &mut Option<Json>,
+    base: &Joined,
+    top: Option<&Joined>,
+    at: [i64; 2],
+) -> Option<()> {
+    let Some(Json::Object(out)) = arg else {
+        return Some(());
+    };
+    if !out.contains_key("layers") || base.layers.is_empty() {
+        return Some(());
+    }
+    let mut solid = pieces_arg(base, at)?;
+    if let (Some(top), Json::Object(inner)) = (top.filter(|t| !t.layers.is_empty()), &mut solid) {
+        inner.insert(wall_plan::TOP_JOINS.to_owned(), pieces_arg(top, at)?);
+    }
+    out.insert(wall_plan::SOLID_JOINS.to_owned(), solid);
+    Some(())
+}
+
 /// The `joins` argument for what the rule gave, in the element's frame; `None` when nothing
 /// meets the wall.
 fn joins_arg(joined: &Joined, at: [i64; 2]) -> Option<Json> {
     let mut out = serde_json::Map::new();
     if !joined.layers.is_empty() {
-        let mut layers = Vec::with_capacity(joined.layers.len());
-        for pieces in &joined.layers {
-            let pieces = pieces
-                .iter()
-                .map(|p| framed(p, at))
-                .collect::<Option<Vec<_>>>()?;
-            layers.push(Json::Array(pieces));
+        if let Json::Object(pieces) = pieces_arg(joined, at)? {
+            out.extend(pieces);
         }
-        out.insert("layers".to_owned(), Json::Array(layers));
-        out.insert("outline".to_owned(), framed(&joined.outline, at)?);
         out.insert("with".to_owned(), json!(joined.with));
     }
     if !joined.unjoined.is_empty() {
@@ -386,7 +486,33 @@ fn joins_of(walls: &[Of], me: &Of, origin: [i64; 2]) -> Option<Json> {
             let mut list = arc_joins::rule_walls(walls, [plan.start, plan.end], None);
             list.sort_by(|a, b| a.id.cmp(&b.id));
             let at = list.iter().position(|w| w.id == plan.id)?;
-            joins_arg(&join(&list, at), origin)
+            // Its solids' joints too (piece A259): plain butts, under `solid`, and which wall runs
+            // through each, under `through`.
+            let solid = |walls: &[PlanWall]| join(&solids(walls), at);
+            let runs = through_arg(&solids(&list), at);
+            if list.iter().all(|w| w.slant == 0) {
+                // The plan's lines too, under `lines`: every wall's joints, then this one's edges
+                // less what lies on another's of its kind (piece A259).
+                let plans: Vec<Joined> = (0..list.len()).map(|k| join(&list, k)).collect();
+                let mut arg = joins_arg(plans.get(at)?, origin);
+                with_solid(&mut arg, &solid(&list), None, origin)?;
+                with_through(&mut arg, runs);
+                with_lines(&mut arg, plan_lines(&list, &plans, at), origin)?;
+                return arg;
+            }
+            // Among slanted walls (job 28.32, piece A254): its joints where the walls' faces stand
+            // at its base, and at its top under `top`, its solids' the same way.
+            let (low, high) = (sections(&list, plan.base)?, sections(&list, plan.top)?);
+            let (base, top) = (join(&low, at), join(&high, at));
+            let mut arg = joins_arg(&base, origin);
+            if !top.layers.is_empty()
+                && let Some(Json::Object(out)) = &mut arg
+            {
+                out.insert(wall_plan::TOP_JOINS.to_owned(), pieces_arg(&top, origin)?);
+            }
+            with_solid(&mut arg, &solid(&low), Some(&solid(&high)), origin)?;
+            with_through(&mut arg, runs);
+            arg
         }
         Of::Curved(c) => {
             let (joints, with, unjoined) = arc_joins::curved_joins(walls, c);
@@ -453,7 +579,12 @@ pub async fn recipe_at<R: Reader>(
         Err(e) => return Ok(Err(e)),
     };
     let (recipe, _) = fill(reader, project, document, element, &recipe, elevation, at).await?;
-    Ok(Ok(recipe))
+    if !wall_plan::is_layered(&recipe) {
+        return Ok(Ok(recipe));
+    }
+    let (recipe, _) =
+        crate::attach::fill(reader, (project, document), element, recipe, elevation, at).await?;
+    Ok(recipe)
 }
 
 /// The curtain wall `element`'s filled `recipe` with its corners among the curtain walls of its

@@ -336,6 +336,35 @@ pub fn arc_length(radius: i64, units: i64) -> Option<i64> {
     i64::try_from(&rounded).ok()
 }
 
+/// A slanted wall's two lengths for `length` steps at `units` from upright, under a quarter turn
+/// either way (job 28.32): `length` over the angle's cosine (a thickness square to the faces,
+/// measured level across them) and `length` times its tangent (how far a height of `length` leans
+/// over, signed as the angle), each the nearest whole step, a half away from zero; `None` at a
+/// quarter turn or more, or past 64 bits.
+///
+/// The bound: the sine and cosine are within 2^13 of the last of [`WORK`] bits (the module
+/// header), and either, when not zero, is above 2^-30 for a whole number of units under a quarter
+/// turn, so each is within 2^-85 of itself; each quotient, when it fits in 64 bits, is then within
+/// 2^63 x 2^-84 = 2^-21 of a step of the true one before it is rounded once. Not the 2^-70 of the
+/// rest of this module: a cosine near zero magnifies its error, and the working's bits are shared.
+#[must_use]
+pub fn slant(length: i64, units: i64) -> Option<(i64, i64)> {
+    if units.unsigned_abs() >= (HALF_TURN / 2).unsigned_abs() {
+        return None;
+    }
+    let (sin, cos) = sin_cos(&radians_of(i64::try_from(units.unsigned_abs()).ok()?)?);
+    // Quotients of numbers not below zero, so each division rounds down; each sign goes back
+    // after the one rounding, so a half rounds away from zero either way.
+    let whole = big(i64::try_from(length.unsigned_abs()).ok()?) << (2 * WORK);
+    let over = nearest(&(&whole / &cos))?;
+    let leaning = nearest(&(&whole * &sin / (&cos << WORK)))?;
+    let signed = |v: i64, negative: bool| if negative { v.checked_neg() } else { Some(v) };
+    Some((
+        signed(over, length.is_negative())?,
+        signed(leaning, length.is_negative() != units.is_negative())?,
+    ))
+}
+
 /// Half way round from the direction `from` (radians, fixed point, not below zero) by
 /// `sweep_units` angle units, anticlockwise or clockwise: the direction of an arc's middle, in
 /// `[0, 2 pi)`; `None` for a sweep below zero.

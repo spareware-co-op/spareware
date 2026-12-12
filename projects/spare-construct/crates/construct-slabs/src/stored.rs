@@ -24,11 +24,19 @@ pub const FORMAT_VERSION: u32 = 1;
 /// The version of the text this crate writes for a type with a variable layer (job 14.15).
 pub const VARIABLE_VERSION: u32 = 2;
 
+/// The version of the text this crate writes for a type whose core is not the one it has unless
+/// it says otherwise ([`Layers::core_is_structural`]): `"core":[top,bottom]` after the version,
+/// with a variable layer or none. Older text has the structural core.
+pub const CORE_VERSION: u32 = 3;
+
 /// The text, field for field, in the order it is written.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stored {
     version: u32,
+    /// Written only in [`CORE_VERSION`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    core: Option<[usize; 2]>,
     layers: Vec<StoredLayer>,
 }
 
@@ -73,12 +81,16 @@ impl Layers {
     /// # Errors
     /// [`SlabError::Malformed`] only if the JSON writer fails, which it does not for this data.
     pub fn to_text(&self) -> Result<String, SlabError> {
+        let own_core = !self.core_is_structural();
         let stored = Stored {
-            version: if self.variable().is_some() {
+            version: if own_core {
+                CORE_VERSION
+            } else if self.variable().is_some() {
                 VARIABLE_VERSION
             } else {
                 FORMAT_VERSION
             },
+            core: own_core.then(|| self.core()),
             layers: self
                 .layers()
                 .iter()
@@ -96,8 +108,9 @@ impl Layers {
 
     /// Reads the text [`Layers::to_text`] writes. Anything else is refused, never repaired: other
     /// spacing, field order, a field missing or added, a version this crate does not know, a
-    /// variable layer in version 1, none or two in version 2, or layers that [`Layers::new`] or
-    /// [`Layers::with_variable`] refuses.
+    /// variable layer in version 1, none or two in version 2, two in version 3, a core in versions
+    /// 1 and 2 or none in 3, or layers that [`Layers::new`], [`Layers::with_variable`] or
+    /// [`Layers::with_core`] refuses.
     ///
     /// # Errors
     /// [`SlabError::Malformed`] for text that is not this form in its one spelling; any refusal
@@ -106,7 +119,7 @@ impl Layers {
     pub fn from_text(text: &str) -> Result<Self, SlabError> {
         let stored: Stored =
             serde_json::from_str(text).map_err(|error| SlabError::Malformed(error.to_string()))?;
-        if stored.version != FORMAT_VERSION && stored.version != VARIABLE_VERSION {
+        if ![FORMAT_VERSION, VARIABLE_VERSION, CORE_VERSION].contains(&stored.version) {
             return Err(SlabError::Malformed(format!(
                 "version {} is not one this crate reads",
                 stored.version
@@ -120,14 +133,29 @@ impl Layers {
             .map(|(at, _)| at)
             .collect();
         let variable = match (stored.version, flagged.as_slice()) {
-            (FORMAT_VERSION, []) => None,
-            (VARIABLE_VERSION, [one]) => Some(*one),
+            (FORMAT_VERSION | CORE_VERSION, []) => None,
+            (VARIABLE_VERSION | CORE_VERSION, [one]) => Some(*one),
             _ => {
                 return Err(SlabError::Malformed(format!(
-                    "version {} has {} variable layers: version {FORMAT_VERSION} has none and \
-                     version {VARIABLE_VERSION} one",
+                    "version {} has {} variable layers: version {FORMAT_VERSION} has none, \
+                     version {VARIABLE_VERSION} one and version {CORE_VERSION} at most one",
                     stored.version,
                     flagged.len()
+                )));
+            }
+        };
+        let core = match (stored.version, stored.core) {
+            (CORE_VERSION, Some(core)) => Some(core),
+            (FORMAT_VERSION | VARIABLE_VERSION, None) => None,
+            _ => {
+                return Err(SlabError::Malformed(format!(
+                    "version {} {} a core: only version {CORE_VERSION} has one",
+                    stored.version,
+                    if stored.core.is_some() {
+                        "has"
+                    } else {
+                        "lacks"
+                    }
                 )));
             }
         };
@@ -141,7 +169,10 @@ impl Layers {
             })?;
             layers.push(FloorLayer::new(layer.function, thickness, layer.material));
         }
-        let read = Self::new(layers)?.with_variable(variable)?;
+        let mut read = Self::new(layers)?.with_variable(variable)?;
+        if let Some([top, bottom]) = core {
+            read = read.with_core(top, bottom)?;
+        }
         if read.to_text()? != text {
             return Err(SlabError::Malformed(
                 "the text is not in its one spelling".to_owned(),

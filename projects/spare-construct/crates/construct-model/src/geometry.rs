@@ -148,12 +148,29 @@ pub struct Display {
     pub mesh: Mesh,
     /// The shape's outline seen from above, as the plan draws it.
     pub outline: Vec<[i64; 2]>,
+    /// Its outline at its top, corner for corner with `outline` (at its base), where the top is
+    /// not straight above it: a slanted wall's, or a wall's joined with a slanted one (job 28.32),
+    /// which the plan cuts between the two at the view's cut plane. Empty for every other shape,
+    /// and then not written, so a record written before it reads and writes the same bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub top: Vec<[i64; 2]>,
     /// The solids a shape is made of, when it is made of more than one (a layered wall's layers):
     /// which of `mesh`'s triangles each is, what it is made of and does, and its own outline. Empty
     /// for a shape of one solid, and then not written, so a record written before parts reads and
     /// writes the same bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Part>,
+    /// Its plan's pieces where they are not its parts (job 28.1, piece A259): a joined wall's
+    /// layers cleaned by layer priority at its joints, as the other program's plan cuts them,
+    /// where its parts are its solids, plain butts (construct-standard 02-walls, "Default
+    /// corner"). Empty, and left out of its bytes, where the plan draws its parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<PlanPart>,
+    /// The lines the plan strokes of its outline where not every edge (piece A259: none between
+    /// two joined walls, as the other program draws them), each from one point to the other.
+    /// Empty, and left out of its bytes, where the plan strokes its outline whole.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<[[i64; 2]; 2]>,
 }
 
 /// One solid of a shape made of several, as a [`Display`] draws it: a layer of a wall.
@@ -167,9 +184,61 @@ pub struct Part {
     pub triangles: [u32; 2],
     /// Its outline seen from above, as the plan draws it.
     pub outline: Vec<[i64; 2]>,
+    /// Its outline at its top, corner for corner with `outline` (its base), where the top is not
+    /// straight above it: a slanted wall's layer (job 28.32), which the plan cuts between the two
+    /// at the view's cut plane, as the other program does (construct-standard 02-walls, "Slanted
+    /// wall in plan"). Empty, and left out of its bytes, for a part that rises straight up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub top: Vec<[i64; 2]>,
+}
+
+/// One piece of a shape's plan where the plan is not its parts ([`Display::plan`]): a layer of a
+/// joined wall, cleaned at its joints.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PlanPart {
+    /// What it is made of: a material's ID (construct-materials).
+    pub material: String,
+    /// What it does: a layer's function (construct-walls).
+    pub function: String,
+    /// Its outline seen from above, as the plan draws it.
+    pub outline: Vec<[i64; 2]>,
+    /// Its outline at its top, corner for corner, where the top is not straight above it, as a
+    /// [`Part`]'s.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub top: Vec<[i64; 2]>,
+    /// The lines the plan strokes of it where not every edge (piece A259: none where it meets a
+    /// joined wall's piece of its own function and material), each from one point to the other;
+    /// `None`, and left out of its bytes, where every edge is drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<[[i64; 2]; 2]>>,
+    /// Its bottom and its top in whole millimetres above the shape's base, where they are not the
+    /// shape's own: a region of a wall type whose layers change up its height (job 28.35), which a
+    /// plan draws only where its cut plane crosses it. `None`, and left out of its bytes, for a
+    /// piece that stands the shape's whole height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<[i64; 2]>,
 }
 
 impl Display {
+    /// The pieces its plan draws: its [`Display::plan`] when it has one, else its parts'.
+    #[must_use]
+    pub fn plan_pieces(&self) -> Vec<PlanPart> {
+        if !self.plan.is_empty() {
+            return self.plan.clone();
+        }
+        self.parts
+            .iter()
+            .map(|part| PlanPart {
+                material: part.material.clone(),
+                function: part.function.clone(),
+                outline: part.outline.clone(),
+                top: part.top.clone(),
+                lines: None,
+                up: None,
+            })
+            .collect()
+    }
+
     /// The record's canonical bytes.
     #[must_use]
     pub fn bytes(&self) -> Vec<u8> {
@@ -376,7 +445,10 @@ mod tests {
                 indices: vec![],
             },
             outline: vec![[0, 0]],
+            top: Vec::new(),
             parts: Vec::new(),
+            plan: Vec::new(),
+            lines: Vec::new(),
         };
         assert_eq!(
             one.bytes(),
@@ -392,6 +464,7 @@ mod tests {
                 function: "structure".to_owned(),
                 triangles: [0, 12],
                 outline: vec![[0, 0], [1, 0], [1, 1]],
+                top: Vec::new(),
             }],
             ..one.clone()
         };

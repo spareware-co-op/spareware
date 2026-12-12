@@ -171,9 +171,16 @@ fn whole(wall: &Stacked) -> Layered {
             material: String::new(),
             exterior,
             interior,
+            priority: None,
+            extends: construct_walls::Extends::None,
         }],
         joined: None,
         wrap: None,
+        attached: None,
+        extension: crate::wall_plan::Extension::default(),
+        slant: 0,
+        lift: 0,
+        regions: Vec::new(),
     }
 }
 
@@ -511,6 +518,14 @@ pub(super) fn build<E: Engine>(
                 displays.push(display);
                 continue;
             };
+            // A part whose plan is drawn apart from its solids (piece A259) makes the wall's
+            // so: every part's plan pieces then, in the parts' order.
+            let theirs =
+                (!display.plan.is_empty() || !into.plan.is_empty()).then(|| display.plan_pieces());
+            if theirs.is_some() && into.plan.is_empty() {
+                into.plan = into.plan_pieces();
+            }
+            into.plan.extend(theirs.unwrap_or_default());
             let [first, _] = layered::append(&mut into.mesh, &display.mesh)?;
             for mut drawn in display.parts {
                 drawn.triangles[0] = drawn.triangles[0]
@@ -525,6 +540,8 @@ pub(super) fn build<E: Engine>(
     let outline = outline(wall)?;
     for display in &mut displays {
         display.outline.clone_from(&outline);
+        // The wall's outline is its own, not a part's: the plan strokes it whole.
+        display.lines.clear();
     }
     let bounds = bounds.ok_or_else(|| fault("EmptyShape", "a stacked wall with no part"))?;
     let body = serde_json::to_vec(&StackBody { parts: bodies })

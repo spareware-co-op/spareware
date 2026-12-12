@@ -209,8 +209,10 @@ function sectionNote() {
 // --- The properties palette ---
 
 function palette() {
-  // While another tool is in use its own options are the palette.
+  // While another tool is in use its own options are the palette; an element chosen in the open view
+  // (a wall, tools/architecture/wall-shape.js) has its own properties.
   if (!viewing() && S.tool !== 'select') return undefined;
+  if (viewing() && C.elements.has(S.sel)) return undefined;
   const id = viewing() ? V.open.view : S.sel;
   const view = lineOf(id);
   if (!view) return undefined;
@@ -331,7 +333,7 @@ function ribbon(config) {
   for (const tool of ['section', 'elevation']) {
     if (create && !create.items.some((item) => item.a === `architecture:${tool}`)) create.items.push(DT_('architecture', tool));
   }
-  const id = viewing() ? V.open.view : S.sel;
+  const id = viewing() && !C.elements.has(S.sel) ? V.open.view : S.sel;
   const view = lineOf(id);
   if (view && S.screen === 'plan' && canEdit()) {
     const label = view.kind === 'section' ? 'Sections' : 'Elevations';
@@ -372,4 +374,7 @@ register.models({ id: 'section-view', order: 50, open: () => queueDraw(), forget
 register.logs({ id: 'section-view', order: 20, entry: (entry) => logged(entry) });
 register.picks({ id: 'section-view', order: 50, pick: 'g.secmark', key: 'section' });
 
-export { lineOf, lined, mm, viewing };
+/** The section or elevation open in the pane, or null. */
+const openLine = () => (viewing() ? V.open.view : null);
+
+export { lineOf, lined, mm, openLine, viewing };

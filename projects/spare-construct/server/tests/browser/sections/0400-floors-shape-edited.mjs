@@ -23,10 +23,8 @@ await anna.locator(floorTypeField).selectOption({ label: 'Concrete 150, 50 scree
 await anna.waitForSelector('#pv-side [data-floor-layers="floor-concrete-150-screed-50"]');
 const fsCorners = [[7000, -2300], [10000, -2300], [10000, -500], [7000, -500]];
 const fsKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
-await floorClicks(anna, [...fsCorners, fsCorners[0]]);
-await anna.waitForSelector('#pv-side [data-floor-sketch="closed"]');
-await anna.keyboard.press('Enter');
-await anna.waitForSelector('#pv-side [data-floor-sketch="empty"]');
+await sketchLoops(anna, [fsCorners]);
+await finishSketch(anna);
 const fsOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'floor' && !known.includes(p.el.id))?.el.id;
 await ben.waitForFunction(fsOf, fsKnown);
 const fsId = await ben.evaluate(fsOf, fsKnown);

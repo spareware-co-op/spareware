@@ -26,7 +26,7 @@ use construct_regen::parameters::{self as records, Context};
 use construct_regen::regenerator::Regenerator;
 use construct_regen::stand_in::Boxes;
 use construct_types::ElementType;
-use construct_walls::{Assembly, FLIPPED, LOCATION_LINE, assembly_of, default_walls};
+use construct_walls::{Assembly, Extends, FLIPPED, LOCATION_LINE, assembly_of, default_walls};
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Question, sha256_hex};
 use kit_store::memory::{Memory, MemoryFiles};
@@ -477,6 +477,9 @@ async fn a_wall_is_drawn_between_two_points_of_a_chosen_type() {
             "end": ["length:q0:25600000", "length:q0:0"],
             "height": { "tie": "top" },
             "layers": { "wall": "type" },
+            // Both ends came in the log's fifth entry (piece A259: the wall there first runs
+            // through at a corner).
+            "joining": { "arrived": [5, 5] },
         })
     );
     assert_eq!(wall.props["@type"], PARTITION);
@@ -1014,7 +1017,18 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
             .unwrap();
     }
     stack.later();
-    let joining = |record: &Element| record.recipe.args.get("joining").cloned();
+    // Each end's arrival (piece A259) is read once here; the joining's choices are what this
+    // test is about.
+    assert_eq!(
+        stack.record("W-2").await.unwrap().recipe.args["joining"]["arrived"],
+        json!([6, 6])
+    );
+    let joining = |record: &Element| {
+        let mut value = record.recipe.args.get("joining").cloned()?;
+        let choices = value.as_object_mut()?;
+        choices.remove("arrived");
+        (!choices.is_empty()).then_some(value)
+    };
     // W-1 and W-2 meet at a corner; W-1 keeps the choice, whichever is named first.
     let butt = json!({ "element": "W-2", "with": "W-1", "kind": "butt", "first": "W-2" });
     undone_and_redone(&stack, "wall.join", butt.clone()).await;
@@ -1084,34 +1098,20 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
         .await
         .unwrap_err();
     assert!(refused.contains("not an end"), "{refused}");
-    // A wall's own wrapping, and `type` to read its type's again (Ben's claim on W-1 run out).
+    // A wall's wrapping at an end is refused while its type does not wrap at ends, in the other
+    // program's words (Ben's claim on W-1 run out).
     stack.later();
-    let own = json!({ "element": "W-1", "ends": "exterior" });
-    undone_and_redone(&stack, "wall.wrap", own).await;
-    let wrapping = |record: &Element| record.recipe.args.get("wrapping").cloned();
-    assert_eq!(
-        wrapping(&stack.record("W-1").await.unwrap()),
-        Some(json!({ "ends": "exterior" }))
-    );
-    stack
-        .edit("wall.wrap", json!({ "element": "W-1", "ends": "type" }))
+    let refused = stack
+        .edit(
+            "wall.wrap",
+            json!({ "element": "W-1", "at": "start", "wrap": false }),
+        )
         .await
-        .unwrap();
-    assert_eq!(wrapping(&stack.record("W-1").await.unwrap()), None);
-    for (args, words) in [
-        (
-            json!({ "element": "W-1", "ends": "both" }),
-            "not a wrapping at ends",
-        ),
-        (json!({ "element": "W-1" }), "needs a wrapping"),
-        (
-            json!({ "element": PARTITION, "ends": "none" }),
-            "not a layered wall",
-        ),
-    ] {
-        let refused = stack.edit("wall.wrap", args.clone()).await.unwrap_err();
-        assert!(refused.contains(words), "{args}: {refused}");
-    }
+        .unwrap_err();
+    assert!(
+        refused.contains("End wrapping is disabled in wall type."),
+        "{refused}"
+    );
     // A wall type's wrapping: version 2 of its text, listed with its layers, kept by an edit of
     // its layers that sends none.
     let wrap = json!({ "type": PARTITION, "ends": "exterior", "inserts": "both" });
@@ -1143,11 +1143,166 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
         listed.assembly["wrap"],
         json!({ "ends": "exterior", "inserts": "both" })
     );
+    // Its type wrapping at ends now, W-1's wrapping is switched off at its start: one entry, kept
+    // as the end it names; at its end too, both kept; switched on again at both, nothing kept.
+    let off = json!({ "element": "W-1", "at": "start", "wrap": false });
+    undone_and_redone(&stack, "wall.wrap", off).await;
+    let wrapping = |record: &Element| record.recipe.args.get("wrapping").cloned();
+    assert_eq!(
+        wrapping(&stack.record("W-1").await.unwrap()),
+        Some(json!({ "off": ["start"] }))
+    );
+    stack
+        .edit(
+            "wall.wrap",
+            json!({ "element": "W-1", "at": "end", "wrap": false }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        wrapping(&stack.record("W-1").await.unwrap()),
+        Some(json!({ "off": ["start", "end"] }))
+    );
+    assert!(stack.bounds("W-1").await.is_ok());
+    for at in ["start", "end"] {
+        stack
+            .edit(
+                "wall.wrap",
+                json!({ "element": "W-1", "at": at, "wrap": true }),
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(wrapping(&stack.record("W-1").await.unwrap()), None);
+    for (args, words) in [
+        (
+            json!({ "element": "W-1", "at": "middle", "wrap": false }),
+            "not an end",
+        ),
+        (
+            json!({ "element": "W-1", "wrap": false }),
+            "an end: start or end",
+        ),
+        (
+            json!({ "element": "W-1", "at": "start" }),
+            "whether that end wraps",
+        ),
+        (
+            json!({ "element": PARTITION, "at": "start", "wrap": false }),
+            "not a layered wall",
+        ),
+    ] {
+        let refused = stack.edit("wall.wrap", args.clone()).await.unwrap_err();
+        assert!(refused.contains(words), "{args}: {refused}");
+    }
     // A wall of it is filled with the wrapping, and builds.
     assert!(stack.bounds("W-1").await.is_ok());
 }
 
 /// A point as a wall's recipe holds it: two stored lengths, from millimetres.
+/// The walls `id`'s filled recipe's joints, as construct-regen's joins build them.
+async fn filled_joins(stack: &Stack, id: &str) -> Value {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let record = stack.record(id).await.unwrap();
+    let filled = construct_regen::joins::recipe_at(
+        &mut snapshot,
+        &i("p"),
+        &i(DOCUMENT),
+        &record,
+        construct_regen::parameters::At::Now,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    filled.args["joins"].clone()
+}
+
+/// The wall at a corner first runs through it (job 28.1, piece A259), as the other program's
+/// does (read in its 2027, 12 Dec 2026): a wall drawn from another's end butts it, whatever their
+/// IDs, and so does a wall whose end is moved there on its own. Each end is stamped with the entry
+/// that brought it ([`construct_walls::Joining::arrived`]); an end carried along by the joint it
+/// is in keeps its stamp, and an undo or a redo puts the stamps back with the ends.
+#[tokio::test]
+async fn the_wall_at_a_corner_first_runs_through_it() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    let arrived = |record: &Element| record.recipe.args["joining"]["arrived"].clone();
+    let first = stack.record("W-1").await.unwrap();
+    let [drawn, again] = [0, 1].map(|end| arrived(&first)[end].as_u64().unwrap());
+    assert!(drawn > 0 && drawn == again, "{first:?}");
+
+    // A-0, of the lower ID, drawn from W-1's end: W-1 was there first and runs through.
+    let late = stack
+        .edit(
+            "wall.draw",
+            draw("A-0", PARTITION, ["4 m", "0"], ["4 m", "3 m"]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        arrived(&stack.record("A-0").await.unwrap()),
+        json!([late, late])
+    );
+    assert_eq!(
+        filled_joins(&stack, "W-1").await["through"],
+        json!({ "A-0": "W-1" })
+    );
+    assert_eq!(
+        filled_joins(&stack, "A-0").await["through"],
+        json!({ "W-1": "W-1" })
+    );
+
+    // A-2 drawn apart, then its end moved on its own onto W-1's start: W-1 runs through there.
+    stack
+        .edit(
+            "wall.draw",
+            draw("A-2", PARTITION, ["-3 m", "-3 m"], ["-1 m", "-3 m"]),
+        )
+        .await
+        .unwrap();
+    let apart = stack.record("A-2").await.unwrap();
+    let moved = stack
+        .edit("wall.ends", json!({ "element": "A-2", "end": ["0", "0"] }))
+        .await
+        .unwrap();
+    let there = stack.record("A-2").await.unwrap();
+    assert_eq!(arrived(&there)[0], arrived(&apart)[0], "its start stayed");
+    assert_eq!(arrived(&there)[1], json!(moved));
+    assert_eq!(
+        filled_joins(&stack, "A-2").await["through"],
+        json!({ "W-1": "W-1" })
+    );
+
+    // W-1's end dragged a metre on takes A-0's start with it: the joint is carried, and neither
+    // end's stamp changes, so W-1 still runs through.
+    stack
+        .edit(
+            "wall.ends",
+            json!({ "element": "W-1", "end": ["5 m", "0"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        arrived(&stack.record("W-1").await.unwrap()),
+        json!([drawn, drawn])
+    );
+    assert_eq!(
+        arrived(&stack.record("A-0").await.unwrap()),
+        json!([late, late])
+    );
+    assert_eq!(
+        filled_joins(&stack, "W-1").await["through"]["A-0"],
+        json!("W-1")
+    );
+
+    // Undone, both moves put back exactly, stamps and all; redone, the same again.
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(stack.record("A-2").await.unwrap(), apart);
+    stack.edit("edit.redo", json!({})).await.unwrap();
+    assert_eq!(stack.record("A-2").await.unwrap(), there);
+}
+
 fn stored_at(x: i64, y: i64) -> Value {
     let length = |mm: i64| {
         let steps = mm * construct_params::Length::STEPS_PER_MM;
@@ -1299,6 +1454,96 @@ async fn a_walls_handles_move_its_ends_and_flip_it() {
     .await;
 }
 
+/// A wall dragged by its body (piece A240), as the other program drags one (construct-standard
+/// 02-walls, read 12 Dec 2026): of a pull 500 mm along it and a metre across, only the metre
+/// counts; the wall at its corner goes with it and one abutting it at a T keeps abutting it, each
+/// far end staying; its door keeps its place along it. A pull along its line, and none, are refused
+/// in words and write nothing; the drag is one entry, undone and redone.
+#[tokio::test]
+async fn a_wall_dragged_moves_square_to_its_line_with_the_walls_joined_to_it() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    for (id, from, to) in [
+        ("W-2", ["4 m", "0"], ["4 m", "3 m"]),
+        ("W-3", ["2 m", "3 m"], ["2 m", "0"]),
+    ] {
+        stack
+            .edit("wall.draw", draw(id, PARTITION, from, to))
+            .await
+            .unwrap();
+    }
+    let door = json!({ "element": "D-1", "host": "W-1", "face": "box.exterior", "along": "1200 mm",
+                       "recipe": { "owner": "construct", "schema": 1, "op": "door.single",
+                                   "op_version": 1,
+                                   "args": { "width": 900, "thickness": 100, "height": 2100 } } });
+    stack.edit("hosted.place", door).await.unwrap();
+    let along = stack.record("D-1").await.unwrap().props["@host.along"].clone();
+    let ends = |record: &Element| {
+        [
+            record.recipe.args["start"].clone(),
+            record.recipe.args["end"].clone(),
+        ]
+    };
+    let before = stack.record("W-1").await.unwrap();
+    for (args, words) in [
+        (
+            json!({ "element": "W-1", "by": ["700 mm", "0"] }),
+            "W-1: the pull is along its line, and a wall dragged moves only square to its line",
+        ),
+        (json!({ "element": "W-1" }), "This command needs a pull."),
+        (
+            json!({ "element": "D-1", "by": ["0", "1 m"] }),
+            "D-1: it is not a straight wall, which is what a drag of a wall moves",
+        ),
+    ] {
+        assert_eq!(
+            stack.edit("wall.drag", args.clone()).await,
+            Err(words.to_owned()),
+            "{args}"
+        );
+    }
+    assert_eq!(
+        stack.record("W-1").await.unwrap(),
+        before,
+        "nothing was written"
+    );
+
+    stack
+        .edit(
+            "wall.drag",
+            json!({ "element": "W-1", "by": ["500 mm", "1 m"] }),
+        )
+        .await
+        .unwrap();
+    let wall = |id: &str| {
+        let stack = &stack;
+        let id = id.to_owned();
+        async move { ends(&stack.record(&id).await.unwrap()) }
+    };
+    assert_eq!(
+        wall("W-1").await,
+        [stored_at(0, 1000), stored_at(4000, 1000)]
+    );
+    assert_eq!(
+        wall("W-2").await,
+        [stored_at(4000, 1000), stored_at(4000, 3000)]
+    );
+    assert_eq!(
+        wall("W-3").await,
+        [stored_at(2000, 3000), stored_at(2000, 1000)]
+    );
+    assert_eq!(
+        stack.record("D-1").await.unwrap().props["@host.along"],
+        along
+    );
+    undone_and_redone(
+        &stack,
+        "wall.drag",
+        json!({ "element": "W-1", "by": ["0", "-500 mm"] }),
+    )
+    .await;
+}
+
 /// The walls `id`'s filled recipe says it is joined with, as construct-regen's joins build it.
 async fn trim_joins_of(stack: &Stack, id: &str) -> Value {
     let mut snapshot = stack.store.snapshot().await.unwrap();
@@ -1391,13 +1636,16 @@ async fn walls_are_trimmed_extended_and_split() {
     // A 25 mm gap at 6 m, on the new piece: joins disallowed at the two ends at it.
     let gap = json!({ "element": "W-4", "at": ["7 m", "5 m"], "gap": "25 mm", "piece": "W-5" });
     stack.edit("modify.split", gap).await.unwrap();
+    // Each end's arrival (piece A259): the log's entry it came where it is. W-4's start came with
+    // the first split (13), its end with this one (14); W-5's start came now and its end is W-3's
+    // drawn end handed on, which came when W-3 was drawn (7).
     assert_eq!(
         stack.record("W-4").await.unwrap().recipe.args["joining"],
-        json!({ "disallow": ["end"] })
+        json!({ "arrived": [13, 14], "disallow": ["end"] })
     );
     assert_eq!(
         stack.record("W-5").await.unwrap().recipe.args["joining"],
-        json!({ "disallow": ["start"] })
+        json!({ "arrived": [14, 7], "disallow": ["start"] })
     );
 
     // Split through a door: as in the other program (read 7 Dec), the door stays on the piece its
@@ -1488,4 +1736,946 @@ async fn walls_are_trimmed_extended_and_split() {
                 "walls": [{ "element": "W-6", "keep": ["-2 m", "8 m"] }] }),
     )
     .await;
+}
+
+/// A wall's top attached to a pitched roof is one sloped face in the roof's underside plane, as
+/// the other program's is (construct-standard 02-walls, read in it, 2027, 12 Dec 2026): a
+/// mono-pitch roof on First (3 m), 30 degrees, rising from its edge at y -7 m, over a wall across
+/// its eave along y from -6.8 m to -4.7 m on Ground. The regenerator fills the roof's underside as
+/// one plane through three points (`through`) over its footprint; the plane gives the wall's top
+/// 3115.47 mm and 4327.91 mm at its ends, the other program's own heights there, to a hundredth of
+/// a millimetre. Its face on its line is the trapezoid between them, 2.1 m long. A roof is named
+/// in the refusal for a target that is not one.
+#[tokio::test]
+async fn a_walls_top_attached_to_a_pitched_roof_is_one_sloped_face_in_its_underside() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    stack
+        .edit(
+            "wall.draw",
+            draw("W-2", PARTITION, ["7.5 m", "-6.8 m"], ["7.5 m", "-4.7 m"]),
+        )
+        .await
+        .unwrap();
+    stack.edit("roof.defaults", json!({})).await.unwrap();
+    let corner = |id: &str, x: &str, y: &str| json!({ "id": id, "at": [x, y] });
+    let footprint = json!({ "outer": [corner("e0", "-0.5 m", "-7 m"), corner("e1", "8 m", "-7 m"),
+                                      corner("e2", "8 m", "-4.5 m"), corner("e3", "-0.5 m", "-4.5 m")] });
+    stack
+        .edit(
+            "roof.create",
+            json!({ "element": "R-1", "type": "roof-concrete-200-insulated", "level": "L-1",
+                    "footprint": footprint, "form": "mono", "pitch": "30°", "eaves": ["e0"] }),
+        )
+        .await
+        .unwrap();
+    undone_and_redone(
+        &stack,
+        "wall.attach",
+        json!({ "element": "W-2", "attach": "top", "to": "R-1" }),
+    )
+    .await;
+    let wall = stack.record("W-2").await.unwrap();
+    assert_eq!(wall.recipe.args["attached"], json!({ "top": ["R-1"] }));
+    let mut reader = stack.store.begin().await.unwrap();
+    let filled = construct_regen::joins::recipe_at(
+        &mut reader,
+        &i("p"),
+        &i(DOCUMENT),
+        &wall,
+        construct_regen::parameters::At::Now,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let tops = filled.args["tops"].as_array().unwrap();
+    assert_eq!(tops.len(), 1, "one plane, one flat piece: {tops:?}");
+    let steps = |v: &Value| match construct_params::Value::from_stored(v.as_str().unwrap()) {
+        Some(construct_params::Value::Length(l)) => l.steps(),
+        other => panic!("not a length: {other:?}"),
+    };
+    let through: Vec<[i64; 3]> = tops[0]["through"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            let p = p.as_array().unwrap();
+            [steps(&p[0]), steps(&p[1]), steps(&p[2])]
+        })
+        .collect();
+    let plane = construct_walls::Height::plane([through[0], through[1], through[2]]).unwrap();
+    // The wall's line ends, in its frame (its placement taken off), in steps.
+    let mm = construct_params::Length::from_mm(1).steps();
+    let frame = |x: i64, y: i64| [(x - wall.placement.x) * mm, (y - wall.placement.y) * mm];
+    // In hundredths of a millimetre, each within one hundredth of the other program's.
+    let near = |got: i64, hundredths: i64| (got * 100 - hundredths * mm).abs() <= mm;
+    let (low, high) = (
+        plane.corner(frame(7500, -6800)).unwrap(),
+        plane.corner(frame(7500, -4700)).unwrap(),
+    );
+    assert!(near(low, 311_547), "{low} steps");
+    assert!(near(high, 432_791), "{high} steps");
+    // Its face: 2100 mm long, from 3115.47 to 4327.91 mm high.
+    let units = construct_params::Units::default();
+    let rows = construct_regen::wall_measure::read_only_view(
+        &mut reader,
+        &i("p"),
+        &i(DOCUMENT),
+        &wall,
+        &units,
+    )
+    .await
+    .unwrap();
+    let value = |id: &str| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .and_then(|row| row.value.clone())
+            .unwrap_or_else(|| panic!("no {id}"))
+    };
+    assert_eq!(value("wall.top-attached"), "yesno:yes");
+    let Some(construct_params::Value::Area(area)) =
+        construct_params::Value::from_stored(&value("wall.area"))
+    else {
+        panic!("the area is an area");
+    };
+    // 2100 x (3115.47 + 4327.91) / 2 mm², in half square steps (two to a square step), within 25 mm².
+    let square_mm = i128::from(mm) * i128::from(mm);
+    let expected = 2100 * (311_547 + 432_791) * square_mm / 100;
+    let face = area.half_square_steps();
+    assert!(
+        (face - expected).abs() < 25 * 2 * square_mm,
+        "{face} half square steps against {expected}"
+    );
+}
+
+/// A floor `id` of the default concrete 200 type on First, a rectangle from (`x0`, `y0`) to
+/// (`x1`, `y1`) mm, its edges named after it.
+fn floor_on_first(id: &str, [x0, y0]: [i64; 2], [x1, y1]: [i64; 2]) -> Value {
+    let at = |edge: &str, x: i64, y: i64| json!({ "id": format!("{id}-{edge}"), "at": [x.to_string(), y.to_string()] });
+    json!({ "element": id, "type": "floor-concrete-200", "level": "L-1",
+            "boundary": { "outer": [at("a", x0, y0), at("b", x1, y0), at("c", x1, y1),
+                                    at("d", x0, y1)] } })
+}
+
+/// A wall's top is attached to a floor over part of it and kept in its recipe's `attached`; the
+/// regenerator's filled recipe gives the floor's underside (First's 3 m less the floor's 200 mm)
+/// over the floor's outline in the wall's frame, and the builder parts the wall there (job 28.4).
+/// An attachment the wall already has, a level, a wall and an element not in the model are
+/// refused in words; a base attached where it would meet the top is refused in the other
+/// program's words, and nothing is written. Detach takes one element at both ends, or all;
+/// detaching what is not attached is refused. Each is one step of undo.
+#[tokio::test]
+async fn a_walls_top_and_base_are_attached_to_floors_and_detached() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    stack
+        .edit(
+            "floor.create",
+            floor_on_first("F-1", [-1000, -1000], [2000, 1000]),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "floor.create",
+            floor_on_first("F-2", [3000, -1000], [5000, 1000]),
+        )
+        .await
+        .unwrap();
+    let top = json!({ "element": "W-1", "attach": "top", "to": "F-1" });
+
+    undone_and_redone(&stack, "wall.attach", top.clone()).await;
+    let wall = stack.record("W-1").await.unwrap();
+    assert_eq!(wall.recipe.args["attached"], json!({ "top": ["F-1"] }));
+    let mut reader = stack.store.begin().await.unwrap();
+    let filled = construct_regen::joins::recipe_at(
+        &mut reader,
+        &i("p"),
+        &i(DOCUMENT),
+        &wall,
+        construct_regen::parameters::At::Now,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let mm = |v: i32| {
+        Value::String(
+            construct_params::Value::Length(construct_params::Length::from_mm(v)).stored(),
+        )
+    };
+    let corner = |x: i32, y: i32| json!([mm(x), mm(y)]);
+    assert_eq!(
+        filled.args["tops"],
+        json!([{ "at": mm(2800), "outline": [corner(-1000, -1000), corner(2000, -1000),
+                                             corner(2000, 1000), corner(-1000, 1000)] }])
+    );
+    assert!(!filled.args.contains_key("bases"));
+    // The palette reads Top is Attached Yes and Base is Attached No, read only.
+    let units = construct_params::Units::default();
+    let rows = construct_regen::wall_measure::read_only_view(
+        &mut reader,
+        &i("p"),
+        &i(DOCUMENT),
+        &wall,
+        &units,
+    )
+    .await
+    .unwrap();
+    let value = |id: &str| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .and_then(|row| row.value.clone())
+    };
+    assert_eq!(value("wall.top-attached").as_deref(), Some("yesno:yes"));
+    assert_eq!(value("wall.base-attached").as_deref(), Some("yesno:no"));
+    let top_row = rows
+        .iter()
+        .find(|row| row.id == "wall.top-attached")
+        .unwrap();
+    assert_eq!(top_row.name, "Top is Attached");
+    assert_eq!(top_row.from, "read-only");
+
+    let again = stack.edit("wall.attach", top.clone()).await.unwrap_err();
+    assert_eq!(again, "W-1's top is already attached to F-1.");
+    for (to, refusal) in [
+        (
+            "L-1",
+            "A wall's top or base is attached to a floor, a ceiling or a roof; First is not one.",
+        ),
+        (
+            "W-1",
+            "A wall's top or base is attached to a floor, a ceiling or a roof; W-1 is not one.",
+        ),
+        ("F-9", "F-9 is not in this model."),
+    ] {
+        let args = json!({ "element": "W-1", "attach": "top", "to": to });
+        assert_eq!(stack.edit("wall.attach", args).await.unwrap_err(), refusal);
+    }
+    let side = json!({ "element": "W-1", "attach": "side", "to": "F-2" });
+    assert_eq!(
+        stack.edit("wall.attach", side).await.unwrap_err(),
+        "A wall is attached at its top or its base, not side."
+    );
+
+    // F-2's top is First, 3 m: the wall's base there would be at its top.
+    let before = stack.rows("piece").await;
+    let base = json!({ "element": "W-1", "attach": "base", "to": "F-2" });
+    assert_eq!(
+        stack.edit("wall.attach", base).await.unwrap_err(),
+        "Joining the highlighted wall to the highlighted element moves the wall's top below its bottom or its bottom above its top, or interferes with wall joins or holes in the wall."
+    );
+    assert_eq!(stack.rows("piece").await, before, "nothing written");
+
+    stack
+        .edit(
+            "wall.attach",
+            json!({ "element": "W-1", "attach": "top", "to": "F-2" }),
+        )
+        .await
+        .unwrap();
+    let wall = stack.record("W-1").await.unwrap();
+    assert_eq!(
+        wall.recipe.args["attached"],
+        json!({ "top": ["F-1", "F-2"] })
+    );
+
+    undone_and_redone(
+        &stack,
+        "wall.detach",
+        json!({ "element": "W-1", "to": "F-1" }),
+    )
+    .await;
+    let wall = stack.record("W-1").await.unwrap();
+    assert_eq!(wall.recipe.args["attached"], json!({ "top": ["F-2"] }));
+    let missing = json!({ "element": "W-1", "to": "F-1" });
+    assert_eq!(
+        stack.edit("wall.detach", missing).await.unwrap_err(),
+        "W-1 is not attached to F-1."
+    );
+    undone_and_redone(&stack, "wall.detach", json!({ "element": "W-1" })).await;
+    let wall = stack.record("W-1").await.unwrap();
+    assert!(!wall.recipe.args.contains_key("attached"));
+    assert_eq!(
+        stack
+            .edit("wall.detach", json!({ "element": "W-1" }))
+            .await
+            .unwrap_err(),
+        "W-1 is not attached to anything."
+    );
+}
+
+/// A wall's Base and Top Extension Distance (job 28.35), as the other program's 2027 has them
+/// (construct-standard 02-walls, read 12 Dec 2026): each is refused in words while the wall's type
+/// has no layer unlocked at that edge; with the exterior finish unlocked at its top and the
+/// interior finish at its bottom, 400 mm and -300 mm take the wall's bounds from -300 to 3400 mm;
+/// each is kept in the wall's recipe and left out at 0; the type locked again keeps them and they
+/// do nothing; one entry, undone and redone. The type gives each layer's `extends` back, and a
+/// membrane's is refused, writing nothing.
+#[tokio::test]
+async fn a_walls_extension_distances_move_its_unlocked_layers() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    let set = |args: Value| {
+        let stack = &stack;
+        let mut args = args;
+        args["element"] = json!("W-1");
+        async move { stack.edit("wall.levels", args).await }
+    };
+    for (args, words) in [
+        (
+            json!({ "top_extension": "400 mm" }),
+            "W-1's type has no layer unlocked at its top, so its Top Extension Distance cannot be set.",
+        ),
+        (
+            json!({ "base_extension": "-300 mm" }),
+            "W-1's type has no layer unlocked at its bottom, so its Base Extension Distance cannot be set.",
+        ),
+    ] {
+        assert_eq!(set(args.clone()).await, Err(words.to_owned()), "{args}");
+    }
+    let mut unlocked = layers_of(PARTITION);
+    let last = unlocked["layers"].as_array().unwrap().len() - 1;
+    unlocked["layers"][0]["extends"] = json!("top");
+    unlocked["layers"][last]["extends"] = json!("bottom");
+    let unlock = json!({ "type": PARTITION, "assembly": unlocked });
+    stack
+        .edit("wall.type.layers", unlock.clone())
+        .await
+        .unwrap();
+    let extends: Vec<Extends> = assembly_of(&stack.wall_type(PARTITION).await)
+        .unwrap()
+        .layers()
+        .iter()
+        .map(|layer| layer.extends)
+        .collect();
+    assert_eq!(extends, [Extends::Top, Extends::None, Extends::Bottom]);
+    let listed = walls::assembly_args(&assembly_of(&stack.wall_type(PARTITION).await).unwrap());
+    assert_eq!(listed["layers"][0]["extends"], "top");
+    assert!(listed["layers"][1].get("extends").is_none());
+    assert_eq!(
+        set(json!({ "top_extension": "a lot" })).await,
+        Err("Elevation: \"a lot\" is not a number".to_owned())
+    );
+
+    set(json!({ "top_extension": "400 mm" })).await.unwrap();
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -58, 0], [4000, 58, 3400]))
+    );
+    set(json!({ "base_extension": "-300 mm" })).await.unwrap();
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -58, -300], [4000, 58, 3400]))
+    );
+    let kept = || async {
+        stack
+            .record("W-1")
+            .await
+            .unwrap()
+            .recipe
+            .args
+            .get("extension")
+            .cloned()
+    };
+    let stored = |mm: i64| json!(format!("length:q0:{}", mm * 6400));
+    assert_eq!(
+        kept().await,
+        Some(json!({ "base": stored(-300), "top": stored(400) }))
+    );
+    set(json!({ "base_extension": "0" })).await.unwrap();
+    assert_eq!(kept().await, Some(json!({ "top": stored(400) })));
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -58, 0], [4000, 58, 3400]))
+    );
+
+    // Locked again: the wall keeps its distance, and it does nothing.
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": PARTITION, "assembly": layers_of(PARTITION) }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kept().await, Some(json!({ "top": stored(400) })));
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -58, 0], [4000, 58, 3000]))
+    );
+    stack.edit("wall.type.layers", unlock).await.unwrap();
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -58, 0], [4000, 58, 3400]))
+    );
+    set(json!({ "top_extension": "0 mm" })).await.unwrap();
+    assert_eq!(kept().await, None);
+
+    let mut membrane = layers_of(PARTITION);
+    membrane["layers"].as_array_mut().unwrap().insert(
+        1,
+        json!({ "function": "membrane", "thickness": "0", "material": "membrane-polyethylene",
+                "wraps": false, "extends": "both" }),
+    );
+    membrane["core"]["exterior"] = json!(2);
+    membrane["core"]["interior"] = json!(3);
+    let before = stack.record(PARTITION).await.unwrap();
+    assert_eq!(
+        stack
+            .edit(
+                "wall.type.layers",
+                json!({ "type": PARTITION, "assembly": membrane })
+            )
+            .await,
+        Err(
+            "layer 1 is 0 thick and so has no region to extend past the wall's top or base"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        stack.record(PARTITION).await.unwrap(),
+        before,
+        "nothing was written"
+    );
+    undone_and_redone(
+        &stack,
+        "wall.levels",
+        json!({ "element": "W-1", "top_extension": "250 mm", "base_extension": "-50 mm" }),
+    )
+    .await;
+}
+
+/// A wall's base and top are set after it is drawn, as the other program's Constraints and its
+/// shape arrows set them (piece A243, construct-standard 02-walls, read in its 2027 on 12 Dec
+/// 2026): the top's offset on its level, the base's offset with the top staying on its level, an
+/// unconnected height, the base arrow keeping an unconnected top where it was (offset and height
+/// together), the base moved to another level keeping its offset, and the top tied again; each
+/// one entry, undone and redone; every refusal in words, writing nothing.
+#[tokio::test]
+async fn a_walls_base_and_top_are_set_as_its_constraints_and_its_shape_arrows_set_them() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    let set = |args: Value| {
+        let stack = &stack;
+        let mut args = args;
+        args["element"] = json!("W-1");
+        async move { stack.edit("wall.levels", args).await }
+    };
+    let props = |key: &str| {
+        let stack = &stack;
+        let key = key.to_owned();
+        async move { stack.record("W-1").await.unwrap().props.get(&key).cloned() }
+    };
+    // Where its base stands on its level, and how high it is built: its bounds are its own, from
+    // its base up.
+    let span = || async {
+        let base = props("@level.offset").await;
+        let steps = |text: String| text.rsplit(':').next().unwrap().parse::<i64>().unwrap();
+        let base = base.map_or(0, |text| steps(text) / 6400);
+        stack
+            .bounds("W-1")
+            .await
+            .map(|(lo, hi)| [base, hi[2] - lo[2]])
+    };
+    assert_eq!(span().await, Ok([0, 3000]));
+
+    // The top arrow of a wall up to a level: its top offset, the level kept.
+    set(json!({ "top_offset": "450 mm" })).await.unwrap();
+    assert_eq!(span().await, Ok([0, 3450]));
+    assert_eq!(props("@top.level").await.as_deref(), Some("L-1"));
+    // Its base arrow: the base offset alone, the top staying on its level.
+    set(json!({ "offset": "250 mm" })).await.unwrap();
+    assert_eq!(span().await, Ok([250, 3200]));
+    // Unconnected Height: the top unconnected at that height above the base.
+    set(json!({ "height": "2500 mm" })).await.unwrap();
+    assert_eq!(span().await, Ok([250, 2500]));
+    assert_eq!(props("@top.level").await, None);
+    // The base arrow of an unconnected wall keeps its top: offset and height together.
+    set(json!({ "offset": "-350 mm", "height": "3100 mm" }))
+        .await
+        .unwrap();
+    assert_eq!(span().await, Ok([-350, 3100]));
+    // Its top arrow: the height alone.
+    set(json!({ "height": "2900 mm" })).await.unwrap();
+    assert_eq!(span().await, Ok([-350, 2900]));
+    // The base on another level keeps its offset, and an unconnected top its height.
+    set(json!({ "level": "L-1" })).await.unwrap();
+    assert_eq!(span().await, Ok([-350, 2900]));
+    assert_eq!(props("@level").await.as_deref(), Some("L-1"));
+    // Back on Ground, its top tied to First again, at a top offset given.
+    set(json!({ "level": "L-g", "top": "L-1", "top_offset": "100 mm" }))
+        .await
+        .unwrap();
+    assert_eq!(span().await, Ok([-350, 3450]));
+    // A top tied again with no offset given keeps the one it has.
+    set(json!({ "top": "L-1" })).await.unwrap();
+    assert_eq!(span().await, Ok([-350, 3450]));
+
+    let before = stack.record("W-1").await.unwrap();
+    for (args, words) in [
+        (
+            json!({}),
+            "This command needs a base (`level`, `offset`), a top (`top`, `top_offset`, `height`) or an extension distance (`base_extension`, `top_extension`).",
+        ),
+        (
+            json!({ "top": "L-1", "height": "2 m" }),
+            "A wall's top is tied to a level or given as a height, not both.",
+        ),
+        (
+            json!({ "height": "2 m", "top_offset": "100 mm" }),
+            "A top offset is measured from a top level; an unconnected top has none.",
+        ),
+        (
+            json!({ "height": "0" }),
+            "W-1 would be 0 mm high: a top is above its base.",
+        ),
+        (
+            json!({ "offset": "a lot" }),
+            "Elevation: \"a lot\" is not a number",
+        ),
+        (
+            json!({ "offset": "4 m" }),
+            "W-1's top would be -900 mm from its base: a top is above its base.",
+        ),
+        (
+            json!({ "level": "L-9" }),
+            "There is no level L-9 in this model.",
+        ),
+    ] {
+        assert_eq!(set(args.clone()).await, Err(words.to_owned()), "{args}");
+    }
+    assert_eq!(
+        stack
+            .edit("wall.levels", json!({ "element": "L-g", "offset": "1 m" }))
+            .await,
+        Err("Ground is not a wall with a top, so it has no base and top to set.".to_owned())
+    );
+    assert_eq!(
+        stack
+            .edit("wall.levels", json!({ "element": "W-9", "offset": "1 m" }))
+            .await,
+        Err("W-9 is not in this model.".to_owned())
+    );
+    assert_eq!(
+        stack.record("W-1").await.unwrap(),
+        before,
+        "nothing was written"
+    );
+    // An unconnected top has no top offset to change.
+    set(json!({ "height": "2 m" })).await.unwrap();
+    assert_eq!(
+        set(json!({ "top_offset": "100 mm" })).await,
+        Err(
+            "W-1's top is unconnected, so it has no top offset: tie it to a level first."
+                .to_owned()
+        )
+    );
+    undone_and_redone(
+        &stack,
+        "wall.levels",
+        json!({ "element": "W-1", "offset": "-100 mm", "height": "1850 mm" }),
+    )
+    .await;
+}
+
+/// Job 28.32, piece A253: a wall's Cross-Section Definition, as the other program's (read in its
+/// 2027, 12 Dec 2026): Slanted starts at 0, an angle leans its top toward its interior for a
+/// positive value, its base widened across by 1/cos about its line; Vertical removes the angle,
+/// and Slanted again starts at 0 again; out of range is refused in the other program's words.
+#[tokio::test]
+async fn a_walls_cross_section_slants_it_by_its_angle_from_vertical() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    let set = |args: Value| {
+        let stack = &stack;
+        let mut args = args;
+        args["element"] = json!("W-1");
+        async move { stack.edit("wall.slant", args).await }
+    };
+    let kept = || async {
+        stack
+            .record("W-1")
+            .await
+            .unwrap()
+            .recipe
+            .args
+            .get("slant")
+            .cloned()
+    };
+    let upright = Ok(([0, -58, 0], [4000, 58, 3000]));
+    assert_eq!(
+        set(json!({ "angle": "10" })).await,
+        Err("W-1 is vertical, so it has no Angle From Vertical: make its Cross-Section Slanted first.".to_owned())
+    );
+    assert_eq!(
+        set(json!({})).await,
+        Err("This command needs a Cross-Section (`cross_section`) or an Angle From Vertical (`angle`).".to_owned())
+    );
+    assert_eq!(
+        set(json!({ "cross_section": "tapered" })).await,
+        Err("Cross-Section is vertical or slanted, not tapered.".to_owned())
+    );
+
+    set(json!({ "cross_section": "slanted" })).await.unwrap();
+    assert_eq!(kept().await, Some(json!("angle:0")));
+    assert_eq!(stack.bounds("W-1").await, upright);
+    // 10 degrees: each face 58 mm from the line becomes 58 / cos 10 = 58.894 mm at the base, and
+    // the top leans 3000 tan 10 = 528.98 mm toward the interior (+y): 587.88 mm on that side.
+    set(json!({ "angle": "10°" })).await.unwrap();
+    assert_eq!(kept().await, Some(json!("angle:90000000")));
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -59, 0], [4000, 588, 3000]))
+    );
+    // It turns about its base level: lifted 500 by its Base Offset, its base moves 500 tan 10 =
+    // 88.16 mm across toward the interior, as the other program's (88.2, read 12 Dec 2026).
+    stack
+        .edit(
+            "wall.levels",
+            json!({ "element": "W-1", "offset": "500 mm" }),
+        )
+        .await
+        .unwrap();
+    // Its top stays on the level above, so it is 2500 high: the base 29.27..147.05 across, the top
+    // that and 2500 tan 10 = 440.82 more, 470.09..587.87.
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, 29, 0], [4000, 588, 2500]))
+    );
+    stack
+        .edit("wall.levels", json!({ "element": "W-1", "offset": "0" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -59, 0], [4000, 588, 3000]))
+    );
+    set(json!({ "angle": "-10" })).await.unwrap();
+    assert_eq!(
+        stack.bounds("W-1").await,
+        Ok(([0, -588, 0], [4000, 59, 3000]))
+    );
+    for out in ["90", "-90", "135"] {
+        assert_eq!(
+            set(json!({ "angle": out })).await,
+            Err("Please enter a value between -90.0° and 90.0°.".to_owned()),
+            "{out}"
+        );
+    }
+    assert_eq!(kept().await, Some(json!("angle:-90000000")));
+    // Kept Slanted with no angle given, it keeps its angle.
+    set(json!({ "cross_section": "slanted" })).await.unwrap();
+    assert_eq!(kept().await, Some(json!("angle:-90000000")));
+
+    set(json!({ "cross_section": "vertical" })).await.unwrap();
+    assert_eq!(kept().await, None);
+    assert_eq!(stack.bounds("W-1").await, upright);
+    set(json!({ "cross_section": "slanted" })).await.unwrap();
+    assert_eq!(kept().await, Some(json!("angle:0")));
+
+    // Joined with another wall at an end, it is slanted and both build (piece A254: the other
+    // program keeps a slanted wall joined, each cut by the other's faces where they stand).
+    set(json!({ "cross_section": "vertical" })).await.unwrap();
+    stack
+        .edit(
+            "wall.draw",
+            draw("W-2", PARTITION, ["4 m", "0"], ["4 m", "3 m"]),
+        )
+        .await
+        .unwrap();
+    set(json!({ "cross_section": "slanted" })).await.unwrap();
+    set(json!({ "angle": "10°" })).await.unwrap();
+    assert_eq!(kept().await, Some(json!("angle:90000000")));
+    assert!(stack.bounds("W-2").await.is_ok());
+    // Undone, the slant, the angle and the other wall go, and the joint with it.
+    for _ in 0..3 {
+        stack.edit("edit.undo", json!({})).await.unwrap();
+    }
+    assert_eq!(kept().await, None);
+    // What a slanted wall cannot have yet is refused, naming the piece that builds it.
+    let mut unlocked = layers_of(PARTITION);
+    unlocked["layers"][0]["extends"] = json!("top");
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": PARTITION, "assembly": unlocked }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "wall.levels",
+            json!({ "element": "W-1", "top_extension": "400 mm" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        set(json!({ "cross_section": "slanted" })).await,
+        Err("W-1 cannot be slanted yet while it has layers run past its top or base (job 28.32, piece A258).".to_owned())
+    );
+    // Undone, its layers end at its top and base again; a door in it is refused.
+    for _ in 0..2 {
+        stack.edit("edit.undo", json!({})).await.unwrap();
+    }
+    let door = json!({ "element": "D-1", "host": "W-1", "face": "box.exterior", "along": "1200 mm",
+                       "recipe": { "owner": "construct", "schema": 1, "op": "door.single",
+                                   "op_version": 1,
+                                   "args": { "width": 900, "thickness": 100, "height": 2100 } } });
+    stack.edit("hosted.place", door).await.unwrap();
+    assert_eq!(
+        set(json!({ "cross_section": "slanted" })).await,
+        Err("W-1 cannot be slanted yet while it has doors, windows or openings in it (job 28.32, piece A255).".to_owned())
+    );
+    // Undone, the door goes; its top attached to a roof is refused.
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    stack.edit("roof.defaults", json!({})).await.unwrap();
+    let corner = |id: &str, x: &str, y: &str| json!({ "id": id, "at": [x, y] });
+    let footprint = json!({ "outer": [corner("e0", "-0.5 m", "-1 m"), corner("e1", "4.5 m", "-1 m"),
+                                      corner("e2", "4.5 m", "1 m"), corner("e3", "-0.5 m", "1 m")] });
+    stack
+        .edit(
+            "roof.create",
+            json!({ "element": "R-1", "type": "roof-concrete-200-insulated", "level": "L-1",
+                    "footprint": footprint, "form": "mono", "pitch": "30°", "eaves": ["e0"] }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "wall.attach",
+            json!({ "element": "W-1", "attach": "top", "to": "R-1" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        set(json!({ "cross_section": "slanted" })).await,
+        Err("W-1 cannot be slanted yet while it has its top or base attached (job 28.32, piece A258).".to_owned())
+    );
+    assert_eq!(kept().await, None);
+}
+
+/// A two-layer type, a 20 finish over a 200 structure, with `vertical` when given.
+fn finish_over_structure(finish: &str, vertical: Option<Value>) -> Value {
+    let mut assembly = json!({
+        "core": { "exterior": 1, "interior": 2 },
+        "layers": [
+            { "function": "finish", "thickness": finish, "material": "plasterboard-gypsum", "wraps": false },
+            { "function": "structure", "thickness": "200 mm", "material": "concrete-regular", "wraps": false },
+        ],
+    });
+    if let Some(vertical) = vertical {
+        assembly["vertical"] = vertical;
+    }
+    assembly
+}
+
+/// A wall type's vertical structure (job 28.35) goes through the log as the other program's Edit
+/// Assembly makes it: the structure's middle, from 2000 up to 1500 down, given to the finish, the
+/// type drawn at 8000 with its cut-off at 6500 (read 12 Dec 2026). It is listed as it was sent;
+/// layers sent without it keep it, unless a thickness changes; a cut-off its boundaries do not
+/// keep is refused in words; a plain type's new Sample Height moves its cut-off to its top, and
+/// its layers set anew put it back at half.
+#[tokio::test]
+async fn a_wall_types_vertical_structure_is_sent_kept_and_listed() {
+    let stack = Stack::new().await;
+    let listed = || async {
+        let mut snapshot = stack.store.snapshot().await.unwrap();
+        let view = walls::read_wall_types(&mut snapshot, &i("p"), &i(DOCUMENT))
+            .await
+            .unwrap()
+            .unwrap();
+        view.types
+            .iter()
+            .find(|t| t.id == "T-split")
+            .map(|t| t.assembly.clone())
+            .unwrap()
+    };
+    let vertical = json!({
+        "sample": "8000 mm",
+        "cutoff": "6500 mm",
+        "regions": [
+            { "layer": 0, "across": ["0 mm", "20 mm"], "up": [{ "base": "0 mm" }, { "top": "0 mm" }] },
+            { "layer": 0, "across": ["20 mm", "220 mm"], "up": [{ "base": "2000 mm" }, { "top": "1500 mm" }] },
+            { "layer": 1, "across": ["20 mm", "220 mm"], "up": [{ "base": "0 mm" }, { "base": "2000 mm" }] },
+            { "layer": 1, "across": ["20 mm", "220 mm"], "up": [{ "top": "1500 mm" }, { "top": "0 mm" }] },
+        ],
+    });
+    let split = finish_over_structure("20 mm", Some(vertical.clone()));
+    stack
+        .edit(
+            "wall.type.create",
+            json!({ "type": "T-split", "name": "Split", "assembly": split }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed().await, split);
+    let ty = assembly_of(&stack.wall_type("T-split").await).unwrap();
+    assert_eq!(ty.regions().len(), 4);
+    assert_eq!(ty.least_height(), construct_params::Length::from_mm(3500));
+
+    // A change of a layer's material, sent without the vertical structure, keeps it.
+    let mut painted = finish_over_structure("20 mm", None);
+    painted["layers"][0]["material"] = json!("timber-douglas-fir");
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": "T-split", "assembly": painted }),
+        )
+        .await
+        .unwrap();
+    let mut expected = painted.clone();
+    expected["vertical"] = vertical.clone();
+    assert_eq!(listed().await, expected);
+
+    // A thickness changed without the regions is refused; so is a cut-off at a boundary kept
+    // from the base, and a Sample Height no taller than the least a wall may be.
+    let thicker = finish_over_structure("25 mm", None);
+    assert_eq!(
+        stack
+            .edit(
+                "wall.type.layers",
+                json!({ "type": "T-split", "assembly": thicker }),
+            )
+            .await
+            .unwrap_err(),
+        "a type whose layers change up its height takes a change of its layers' thicknesses with its regions"
+    );
+    let mut low = vertical.clone();
+    low["cutoff"] = json!("2000 mm");
+    assert_eq!(
+        stack
+            .edit(
+                "wall.type.layers",
+                json!({ "type": "T-split", "assembly": finish_over_structure("20 mm", Some(low)) }),
+            )
+            .await
+            .unwrap_err(),
+        "a cut-off height of 2000 mm is not between 0 and the Sample Height 8000 mm, above every boundary kept from the wall's base and at or below every boundary kept from its top"
+    );
+    let mut short = vertical.clone();
+    short["sample"] = json!("3500 mm");
+    short["cutoff"] = json!("2000 mm");
+    assert_eq!(
+        stack
+            .edit(
+                "wall.type.layers",
+                json!({ "type": "T-split", "assembly": finish_over_structure("20 mm", Some(short)) }),
+            )
+            .await
+            .unwrap_err(),
+        "a Sample Height of 3500 mm is not above 3500 mm, the least a wall of this type may be"
+    );
+
+    // An empty vertical structure is the plain type at 6000: nothing is listed.
+    let plain = finish_over_structure("20 mm", Some(json!({})));
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": "T-split", "assembly": plain }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed().await, finish_over_structure("20 mm", None));
+    // A cut-off left out is half the Sample Height. A plain type drawn at 8000 with its cut-off at
+    // its top, as the other program's moves it there: layers set anew keep the Sample Height and
+    // put the cut-off back at half.
+    let halved = finish_over_structure("20 mm", Some(json!({ "sample": "8000 mm" })));
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": "T-split", "assembly": halved }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed().await["vertical"], json!({ "sample": "8000 mm" }));
+    let tall = finish_over_structure(
+        "20 mm",
+        Some(json!({ "sample": "8000 mm", "cutoff": "8000 mm" })),
+    );
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": "T-split", "assembly": tall }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        listed().await["vertical"],
+        json!({ "sample": "8000 mm", "cutoff": "8000 mm" })
+    );
+    stack
+        .edit(
+            "wall.type.layers",
+            json!({ "type": "T-split", "assembly": finish_over_structure("20 mm", None) }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed().await["vertical"], json!({ "sample": "8000 mm" }));
+}
+
+/// A wall no taller than its type's regions allow (the structure's middle from 2000 up to 1500 down:
+/// 3500) is refused when drawn, in the other program's words after the wall's name as every refused
+/// drawing is (read 12 Dec 2026), as the builders
+/// refuse it; one 4000 tall is taken, and its height set to 3500 or its top tied to a level 3000
+/// up is refused the same, writing nothing. Before, the command took the wall and only the build
+/// failed.
+#[tokio::test]
+async fn a_wall_no_taller_than_its_types_regions_allow_is_refused_when_drawn_or_lowered() {
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    let vertical = json!({
+        "sample": "8000 mm",
+        "cutoff": "6500 mm",
+        "regions": [
+            { "layer": 0, "across": ["0 mm", "20 mm"], "up": [{ "base": "0 mm" }, { "top": "0 mm" }] },
+            { "layer": 0, "across": ["20 mm", "220 mm"], "up": [{ "base": "2000 mm" }, { "top": "1500 mm" }] },
+            { "layer": 1, "across": ["20 mm", "220 mm"], "up": [{ "base": "0 mm" }, { "base": "2000 mm" }] },
+            { "layer": 1, "across": ["20 mm", "220 mm"], "up": [{ "top": "1500 mm" }, { "top": "0 mm" }] },
+        ],
+    });
+    let split = finish_over_structure("20 mm", Some(vertical));
+    stack
+        .edit(
+            "wall.type.create",
+            json!({ "type": "T-split", "name": "Split", "assembly": split }),
+        )
+        .await
+        .unwrap();
+    let refused = stack
+        .edit(
+            "wall.draw",
+            draw("W-1", "T-split", ["0", "0"], ["4 m", "0"]),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "W-1: Wall is shorter than minimum height allowed by its type. It is 3000 and must be at least 3500."
+    );
+    assert!(stack.record("W-1").await.is_none());
+
+    let mut tall = draw("W-1", "T-split", ["0", "0"], ["4 m", "0"]);
+    tall.as_object_mut().unwrap().remove("top");
+    tall["height"] = json!("4000 mm");
+    stack.edit("wall.draw", tall).await.unwrap();
+    let before = stack.record("W-1").await.unwrap();
+    for (args, height) in [
+        (json!({ "element": "W-1", "height": "3500 mm" }), 3500),
+        (json!({ "element": "W-1", "top": "L-1" }), 3000),
+    ] {
+        assert_eq!(
+            stack.edit("wall.levels", args).await.unwrap_err(),
+            format!(
+                "Wall is shorter than minimum height allowed by its type. It is {height} and must be at least 3500."
+            )
+        );
+        assert_eq!(stack.record("W-1").await.unwrap(), before);
+    }
+    stack
+        .edit(
+            "wall.levels",
+            json!({ "element": "W-1", "height": "3501 mm" }),
+        )
+        .await
+        .unwrap();
 }

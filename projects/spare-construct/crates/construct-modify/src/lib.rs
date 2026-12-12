@@ -37,6 +37,9 @@
 //!   ends (a layered or a stacked wall's) put at points of the model, the walls that end on a moved end moved with it and
 //!   what it hosts kept its distance from the end that stayed; a wall flipped about its location
 //!   line. The server's `wall.ends` and `wall.flip` write them.
+//! - **A wall dragged by its body** ([`mod@drag`], plan job 25.5): a straight wall moves square to
+//!   its line only, as the other program's does; the walls at its ends and those abutting it go
+//!   with it. The server's `wall.drag` writes it.
 //! - **Trim, extend and split** ([`mod@trim`], [`mod@split`], plan job 25.7): straight walls run to
 //!   a corner or to a boundary line, each by the end on the far side of the crossing from the part
 //!   clicked; a straight wall cut in two at a point, with a gap, or with a piece cut out, the new
@@ -61,6 +64,7 @@
 
 pub mod align;
 pub mod array;
+pub mod drag;
 pub mod ends;
 pub mod error;
 pub mod exact;

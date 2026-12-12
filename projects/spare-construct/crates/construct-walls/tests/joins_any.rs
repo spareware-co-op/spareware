@@ -67,6 +67,8 @@ fn wall_steps(
     for &(function, thick, wraps) in layers {
         listed.push(PlanLayer {
             function,
+            priority: function.priority(),
+            material: "m".to_owned(),
             exterior: Length::from_steps(face),
             interior: Length::from_steps(face - steps(thick)),
             wraps,
@@ -543,8 +545,11 @@ fn joins_at_any_angle_round_each_corner_once() {
     convex(&[&jc, &jd]);
 }
 
-/// A wall with joins not allowed at an end is not joined there, and says why; the walls it meets
-/// there are not shaped for it.
+/// A wall with joins not allowed at an end is not joined there, and says why: it stays square
+/// at its own end. A wall whose end meets it there, its own end allowing joins, stops on its near
+/// face as the other program's does (construct-standard 02-walls, read in its 2027 on 12 Dec
+/// 2026): every layer square on that face's line, across its whole width, past the first wall's
+/// end, the first wall left as it is. At an angle (3-4-5) the same, along the face's line.
 #[test]
 fn a_disallowed_end_is_left_square() {
     let mut walls = vec![
@@ -553,14 +558,79 @@ fn a_disallowed_end_is_left_square() {
     ];
     walls[0].joining.allowed = [true, false];
     let (ja, jb) = (joined(&walls, "A"), joined(&walls, "B"));
-    assert!(ja.with.is_empty() && jb.with.is_empty());
+    assert!(ja.with.is_empty(), "{:?}", ja.with);
+    assert!(
+        ja.layers.is_empty() && ja.outline.is_empty(),
+        "A is left as it is"
+    );
     assert!(
         ja.unjoined.iter().any(|w| w.contains("not allowed")),
         "{:?}",
         ja.unjoined
     );
+    assert_eq!(jb.with, ["A"]);
+    // B's three layers, x -70..-50, -50..50 and 50..70 (or the other way round), each from A's
+    // face at y 70 to B's end at y 3000.
+    let mut pieces: Vec<Vec<[i64; 2]>> = pieces_mm(&jb).into_iter().flatten().collect();
+    assert_eq!(pieces.len(), 3, "{pieces:?}");
+    for piece in &mut pieces {
+        piece.sort_unstable();
+    }
+    pieces.sort_unstable();
+    assert_eq!(
+        pieces,
+        [
+            vec![[-70, 70], [-70, 3000], [-50, 70], [-50, 3000]],
+            vec![[-50, 70], [-50, 3000], [50, 70], [50, 3000]],
+            vec![[50, 70], [50, 3000], [70, 70], [70, 3000]],
+        ]
+    );
+    let mut outline = mm(&jb.outline);
+    outline.sort_unstable();
+    assert_eq!(outline, [[-70, 70], [-70, 3000], [70, 70], [70, 3000]]);
+    // At an angle: C from (0, 0) to (3000, 4000) stops along A's face line y 70, its faces
+    // crossing it at x -35 and 140.
+    let mut angled = vec![
+        wall("A", [-3000, 0], [0, 0], &THREE),
+        wall("C", [0, 0], [3000, 4000], &THREE),
+    ];
+    angled[0].joining.allowed = [true, false];
+    let jc = joined(&angled, "C");
+    assert_eq!(jc.with, ["A"]);
+    let near: Vec<[i64; 2]> = steps_of(&jc.outline)
+        .into_iter()
+        .filter(|&[_, y]| y == 70 * 6400)
+        .collect();
+    let mut xs: Vec<i64> = near.iter().map(|&[x, _]| x).collect();
+    xs.sort_unstable();
+    assert_eq!(xs, [-35 * 6400, 140 * 6400], "{:?}", steps_of(&jc.outline));
+    for layer in &jc.layers {
+        for piece in layer {
+            assert!(
+                steps_of(piece).iter().all(|&[_, y]| y >= 70 * 6400),
+                "{piece:?}"
+            );
+        }
+    }
+    // Both ends disallowed: neither is joined, and B says why.
+    walls[1].joining.allowed = [false, true];
+    let jb = joined(&walls, "B");
+    assert!(jb.with.is_empty() && jb.layers.is_empty());
     assert!(
-        jb.unjoined.iter().any(|w| w.contains("does not allow")),
+        jb.unjoined.iter().any(|w| w.contains("not allowed")),
+        "{:?}",
+        jb.unjoined
+    );
+    // Walls in line are not stopped one on the other.
+    let mut line = vec![
+        wall("A", [-3000, 0], [0, 0], &THREE),
+        wall("B", [0, 0], [3000, 0], &THREE),
+    ];
+    line[0].joining.allowed = [true, false];
+    let jb = joined(&line, "B");
+    assert!(jb.with.is_empty() && jb.layers.is_empty());
+    assert!(
+        jb.unjoined.iter().any(|w| w.contains("in line")),
         "{:?}",
         jb.unjoined
     );
@@ -578,10 +648,61 @@ fn a_disallowed_end_is_left_square() {
     );
 }
 
+/// A free end whose wrapping is switched off (the other program's control by each end of a chosen
+/// wall, read from its 2027 on 12 Dec 2026) stops square there, every layer flush, while its other
+/// end turns as its type says; switched off at both, it is laid out as a wall that wraps nothing. On the
+/// interior the same.
+#[test]
+fn a_free_end_whose_wrapping_is_switched_off_ends_square() {
+    let xs = |c: &[[i64; 2]]| {
+        let mut x: Vec<i64> = c.iter().map(|q| q[0]).collect();
+        x.sort_unstable();
+        x.dedup();
+        x
+    };
+    let mut w = wall("W", [0, 0], [3000, 0], &FIVE);
+    w.wrap_ends = AtEnds::Exterior;
+    w.wrap_off = [true, false];
+    let js = joined(&[w.clone()], "W");
+    // The cladding: its strip and one turn, at its end.
+    assert_eq!(js.layers[0].len(), 2);
+    assert_eq!(xs(&steps_of(&js.layers[0][0])), [0, steps(3000)]);
+    assert_eq!(xs(&steps_of(&js.layers[1][0])), [0, steps(2980)]);
+    assert_eq!(xs(&steps_of(&js.layers[3][0])), [0, steps(2980)]);
+    assert_eq!(xs(&steps_of(&js.layers[4][0])), [0, steps(3000)]);
+    tiles(&[&js], area(&[[0, 30_000, -1175, 1175]]));
+    w.wrap_off = [false, true];
+    let je = joined(&[w.clone()], "W");
+    assert_eq!(je.layers[0].len(), 2);
+    assert_eq!(xs(&steps_of(&je.layers[1][0])), [steps(20), steps(3000)]);
+    assert_eq!(xs(&steps_of(&je.layers[3][0])), [steps(20), steps(3000)]);
+    tiles(&[&je], area(&[[0, 30_000, -1175, 1175]]));
+    // Both off: as a wall that wraps nothing and meets nothing, no pieces of its own (its
+    // builder lays its plain strips).
+    w.wrap_off = [true, true];
+    let jb = joined(&[w.clone()], "W");
+    assert!(
+        jb.layers.is_empty() && jb.with.is_empty(),
+        "{:?}",
+        jb.layers
+    );
+    let mut i = w.clone();
+    i.wrap_ends = AtEnds::Interior;
+    i.wrap_off = [true, false];
+    let ji = joined(&[i], "W");
+    assert_eq!(ji.layers[4].len(), 2);
+    assert_eq!(xs(&steps_of(&ji.layers[3][0])), [0, steps(2985)]);
+    assert_eq!(xs(&steps_of(&ji.layers[1][0])), [0, steps(2985)]);
+    assert_eq!(xs(&steps_of(&ji.layers[0][0])), [0, steps(3000)]);
+    tiles(&[&ji], area(&[[0, 30_000, -1175, 1175]]));
+}
+
 /// A free end wrapped on the exterior: the cladding turns across the cavity, sheathing and frame
-/// to the frame's inner face; those three stop short by the cladding; the lining runs flush. On
-/// the interior the lining turns to the frame's outer face. A joined end does not wrap; turned
-/// 3-4-5 it is the same, exactly.
+/// to the frame's inner face (the lining, a finish as strong as it, stops it there); those three
+/// stop short by the cladding; the lining runs flush. On the interior the lining turns across the
+/// frame, the sheathing and the cavity to the cladding's inner face, as the other program does
+/// (the outermost exterior layer as strong as it is the cladding), and all three stop short by
+/// it. A joined end does not wrap; turned 3-4-5 it is the same, exactly.
 #[test]
 fn a_free_end_wraps_its_side_s_wrapping_layers() {
     let mut w = wall("W", [0, 0], [3000, 0], &FIVE);
@@ -617,6 +738,8 @@ fn a_free_end_wraps_its_side_s_wrapping_layers() {
     let ji = joined(&[i], "W");
     assert_eq!(ji.layers[4].len(), 3);
     assert_eq!(xs(&steps_of(&ji.layers[3][0])), [steps(15), steps(2985)]);
+    assert_eq!(xs(&steps_of(&ji.layers[2][0])), [steps(15), steps(2985)]);
+    assert_eq!(xs(&steps_of(&ji.layers[1][0])), [steps(15), steps(2985)]);
     assert_eq!(xs(&steps_of(&ji.layers[0][0])), [0, steps(3000)]);
     tiles(&[&ji], area(&[[0, 30_000, -1175, 1175]]));
     // Joined at its start, it wraps only its end.

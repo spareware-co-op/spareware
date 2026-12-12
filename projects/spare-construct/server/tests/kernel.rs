@@ -284,6 +284,104 @@ fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc() {
     kernel_suite::a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc(engine);
 }
 
+/// A wall attached at its top or base on solidcore: each layer in parts at their own heights, an
+/// angled edge notching it, a door cut from its part, and a top below its base refused (job 28.4).
+#[test]
+fn an_attached_walls_top_and_base_follow_what_they_meet() {
+    kernel_suite::attached::an_attached_walls_top_and_base_follow_what_they_meet(engine);
+}
+
+#[test]
+fn an_angled_edge_notches_an_attached_wall_along_it() {
+    kernel_suite::attached::an_angled_edge_notches_the_wall_along_it(engine);
+}
+
+#[test]
+fn a_door_in_an_attached_wall_is_cut_from_its_part() {
+    kernel_suite::attached::a_door_in_an_attached_wall_is_cut_from_its_part(engine);
+}
+
+#[test]
+fn a_top_attached_below_the_base_is_refused() {
+    kernel_suite::attached::a_top_attached_below_the_base_is_refused(engine);
+}
+
+/// A wall's top attached to a pitched roof on solidcore: one sloped face in its plane, a door cut
+/// from it, and one in a wall at an angle cut below the slope (piece A238).
+#[test]
+fn a_top_attached_to_a_pitched_roof_is_one_sloped_face() {
+    kernel_suite::attached::a_top_attached_to_a_pitched_roof_is_one_sloped_face(engine);
+}
+
+#[test]
+fn a_door_under_a_pitched_roof_is_cut_from_the_sloped_wall() {
+    kernel_suite::attached::a_door_under_a_pitched_roof_is_cut_from_the_sloped_wall(engine);
+}
+
+#[test]
+fn a_door_in_a_wall_at_an_angle_under_a_pitched_roof_is_cut_below_its_slope() {
+    kernel_suite::attached::a_door_in_a_wall_at_an_angle_under_a_pitched_roof_is_cut_below_its_slope(engine);
+}
+
+/// A wall whose layers run past its top or base on solidcore (job 28.35): each extending layer from
+/// its own base to its own top, a door cut from it from its own foot to its own head, and a
+/// curved wall's the same.
+#[test]
+fn an_extending_layers_top_and_base_move_with_the_walls_distances() {
+    kernel_suite::extended::an_extending_layers_top_and_base_move_with_the_walls_distances(engine);
+}
+
+#[test]
+fn a_door_cuts_an_extending_layer_from_its_own_foot_to_its_own_head() {
+    kernel_suite::extended::a_door_cuts_an_extending_layer_from_its_own_foot_to_its_own_head(
+        engine,
+    );
+}
+
+#[test]
+fn a_curved_walls_extending_layers_move_with_its_distances() {
+    kernel_suite::extended::a_curved_walls_extending_layers_move_with_its_distances(engine);
+}
+
+/// A wall whose type's layers change up its height on solidcore (job 28.35, piece A260): each
+/// region from its own bottom to its own top, a door cut from each by its height within it, and a
+/// wall no taller than its type's least height refused.
+#[test]
+fn a_walls_regions_stand_from_their_own_bottom_to_their_own_top() {
+    kernel_suite::regions::a_walls_regions_stand_from_their_own_bottom_to_their_own_top(engine);
+}
+
+#[test]
+fn a_door_cuts_each_region_by_its_height_within_it() {
+    kernel_suite::regions::a_door_cuts_each_region_by_its_height_within_it(engine);
+}
+
+#[test]
+fn a_wall_no_taller_than_its_types_least_height_is_refused() {
+    kernel_suite::regions::a_wall_no_taller_than_its_types_least_height_is_refused(engine);
+}
+
+/// A slanted wall on solidcore (job 28.32, piece A253): each layer widened at its base and risen
+/// along its lean.
+#[test]
+fn a_slanted_walls_layers_lean_by_its_angle() {
+    kernel_suite::slanted::a_slanted_walls_layers_lean_by_its_angle(engine);
+}
+
+/// Slanted walls joined on solidcore (job 28.32, piece A254): each cut by the other's faces where
+/// they stand at its base and at its top, as the other program's 2027 joins them.
+#[test]
+fn slanted_walls_stay_joined_as_the_other_programs() {
+    kernel_suite::slanted::slanted_walls_stay_joined_as_the_other_programs(engine);
+}
+
+/// An L joined as the other program joins it by default (job 28.1, piece A259): a butt with its
+/// quantities, and no line between the walls in plan.
+#[test]
+fn an_l_is_a_butt_as_the_other_programs() {
+    kernel_suite::slanted::an_l_is_a_butt_as_the_other_programs(engine);
+}
+
 /// A stacked wall on solidcore: each part a layered wall in its band, a door spanning parts cut
 /// from each part it reaches, its layers raised for a drawing (piece A127).
 #[test]
@@ -951,8 +1049,10 @@ async fn layered_walls_drawn_through_commands_are_built_one_solid_per_layer() {
     for role in ["exterior", "interior", "face.1", "face.2", "end0", "end1"] {
         assert!(names.iter().any(|n| n.role == role), "{role}: {names:?}");
     }
+    // W-900 was there first, so it runs through and W-901 stops at its face (57.5 mm up), as the
+    // other program butts them (piece A259).
     let (concrete, _, bounds) = layered(&s, &project, &model, "W-901").await;
-    assert_eq!(bounds, ([53_900, -45, 0], [54_100, 4000, 2700]));
+    assert_eq!(bounds, ([53_900, 57, 0], [54_100, 4000, 2700]));
     assert_eq!(concrete.display.as_ref().unwrap().parts.len(), 1);
 
     let exterior = names
@@ -1187,8 +1287,13 @@ async fn walls_drawn_to_meet_through_commands_are_joined_on_the_kernel() {
     assert_eq!(bounds, ([60_000, -20_070, 0], [64_070, -19_930, 2700]));
     assert_eq!(
         first.display.as_ref().unwrap().parts.len(),
+        3,
+        "its solids run whole through the T, as the other program builds it (piece A259)"
+    );
+    assert_eq!(
+        first.display.as_ref().unwrap().plan.len(),
         4,
-        "its exterior lining is in two pieces"
+        "its plan's exterior lining is in two pieces"
     );
     let mut six = parts_six(&first);
     for wall in ["W-911", "W-912"] {

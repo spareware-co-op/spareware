@@ -227,6 +227,11 @@ pub struct Model {
     /// gives its warnings, which are handed over as they are, as the dimensions' are. [`RULES`]
     /// lists their kinds.
     pub railings: Vec<Warning>,
+    /// What the floors found, already worked out: construct-api finds each pair of floors whose
+    /// solids share some volume (construct-slabs' `areas_overlap` and their heights; this crate
+    /// cannot read a floor) and hands it over as a warning, as the dimensions' are. [`RULES`]
+    /// lists its kind.
+    pub floors: Vec<Warning>,
     /// Every door and window hosted in a wall, with the stretch its opening takes.
     pub inserts: Vec<Insert>,
     /// Every column let go of its grid lines (construct-columns' `released_from`).
@@ -334,9 +339,17 @@ pub const CEILING_NOT_ENCLOSED: Rule = Rule {
     find: ceiling_not_enclosed,
 };
 
+/// Two floors whose solids share some volume, as worked out: the other program's words,
+/// "Highlighted floors overlap." (piece A249).
+pub const FLOOR_OVERLAP: Rule = Rule {
+    kind: "floor.overlap",
+    severity: Severity::Warning,
+    find: measured_floors,
+};
+
 /// Every kind this crate finds, in this order. A tool registers the ones of its records (see
 /// the crate's header); a new kind here is one more constant, its function and its entry.
-pub const RULES: [Rule; 13] = [
+pub const RULES: [Rule; 14] = [
     COLUMN_GRID_RELEASED,
     DIMENSION_OUT_OF_RANGE,
     DIMENSION_REFERENCE_MISSING,
@@ -350,6 +363,7 @@ pub const RULES: [Rule; 13] = [
     WALL_OVERLAP,
     INSERT_CROSSES_JOINED_WALL,
     CEILING_NOT_ENCLOSED,
+    FLOOR_OVERLAP,
 ];
 
 /// A reference of a dimension that cannot be used (it is gone, it has no place in the view, it
@@ -370,6 +384,17 @@ fn measured_dimensions(rule: &Rule, model: &Model) -> Vec<Warning> {
 fn measured_railings(rule: &Rule, model: &Model) -> Vec<Warning> {
     model
         .railings
+        .iter()
+        .filter(|found| found.kind == rule.kind)
+        .map(|found| rule.warn(found.elements.clone(), found.words.clone()))
+        .collect()
+}
+
+/// Two floors whose solids share some volume, as construct-api worked it out, one warning for
+/// each pair. Its elements: the two floors, the lower ID first.
+fn measured_floors(rule: &Rule, model: &Model) -> Vec<Warning> {
+    model
+        .floors
         .iter()
         .filter(|found| found.kind == rule.kind)
         .map(|found| rule.warn(found.elements.clone(), found.words.clone()))

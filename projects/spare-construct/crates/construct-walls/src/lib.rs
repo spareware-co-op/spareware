@@ -64,6 +64,7 @@
 //!   join rule's pieces, inserts by construct-regen's kernel builder, both by [`turned`].
 
 pub mod assembly;
+pub mod attach;
 pub mod defaults;
 pub mod error;
 pub mod joining;
@@ -73,23 +74,29 @@ mod length;
 pub mod offsets;
 pub mod stack;
 pub mod stored;
+pub mod vertical;
 pub mod wall_type;
 pub mod wrap;
 
 pub use assembly::{Assembly, MOST_TOTAL, Side, Zone};
+pub use attach::{ATTACHED, Attached, End, Height, Part, Reach, groups, parts};
 pub use defaults::{DefaultWall, default_wall_types, default_walls};
 pub use error::WallError;
 pub use joining::{Choice, JOINING, JoinKind, Joining, OwnWrap, WRAPPING, WallEnd, keeper};
-pub use joins::{Joined, Meeting, Outline, PlanLayer, PlanWall, TOLERANCE, lines_meet, meeting};
-pub use layer::{Function, Join, Layer, join};
+pub use joins::{
+    Joined, LayerLines, Meeting, Outline, PlanLayer, PlanWall, Stroke, TOLERANCE, lines_meet,
+    meeting, plan_lines, sections, solids, through,
+};
+pub use layer::{Extends, Function, Join, Layer, join};
 pub use offsets::{LocationLine, Offsets};
 pub use stack::{
     Band, MOST_FIXED, MOST_PARTS, PartHeight, STACK_OWNER, STACK_VERSION, Stack, StackPart,
     is_stacked_type, new_stacked_type, stack_of, with_stack,
 };
 pub use stored::{FORMAT_VERSION, OWNER};
+pub use vertical::{CUTOFF, Edge, Piece, Region, Rise, SAMPLE};
 pub use wall_type::{
     FLIPPED, LOCATION_LINE, add_parameters, assembly_of, location_line_value, new_wall_type,
     offsets_of, parameter_definitions, placement, with_assembly,
 };
-pub use wrap::{AtEnds, AtInserts, Setback, Turn, Turned, WrapLayer, Wrapping, turned};
+pub use wrap::{AtEnds, AtInserts, Setback, Turn, Turned, WrapAt, WrapLayer, Wrapping, turned};

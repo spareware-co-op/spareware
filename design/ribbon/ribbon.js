@@ -221,6 +221,11 @@ const store = {
 const keyOf = it => it.id || it.domId || [it.act || 'run', it.a == null ? '' : it.a, it.label].join('|');
 /* Extra data attributes a page's own handlers read, for example {cmd: 'bold'} becomes data-cmd="bold". */
 const dataAttrs = d => Object.entries(d).map(([k, v]) => ` data-${k.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}="${esc(v)}"`).join('');
+/* A menu row's words with its letter underlined: the first of that letter, any case. */
+const keyed = (words, key) => {
+  const i = String(words).toLowerCase().indexOf(String(key).toLowerCase());
+  return i < 0 ? esc(words) : `${esc(words.slice(0, i))}<u>${esc(words.slice(i, i + 1))}</u>${esc(words.slice(i + 1))}`;
+};
 const focusables = el => Array.from(el.querySelectorAll('button:not([disabled]),[tabindex="0"]')).filter(b => b.offsetParent !== null);
 
 /* ---------- the ribbon ---------- */
@@ -279,7 +284,10 @@ class Ribbon {
 
   render() {
     const fa = document.activeElement, fk = fa && (this.host.contains(fa) || (this.o.quick && this.o.quick.contains(fa))) ? fa.dataset.rk : null;
-    this.closePop(true);
+    // A popup hanging from a ribbon button goes with the buttons drawn again. A menu opened at a point
+    // (a right-click's) hangs from nothing here and keeps its own rows, so it stays open, working, while
+    // the ribbon is drawn again: an edit arriving from anyone draws it.
+    if (!this.pop || this.pop.trigger) this.closePop(true);
     this.hideTip();
     this.items = [];
     const tabs = this.allTabs(), cur = tabs.find(t => t.id === this.active) || tabs[0];
@@ -323,10 +331,10 @@ class Ribbon {
   }
 
   /* One button. size: lg (icon over label), sm (icon beside label), q (quick access: icon only), m (menu row). */
-  btn(it, size) {
+  btn(it, size, list) {
     if (it.sep) return size === 'm' ? '<div class="rb-msep" role="separator"></div>' : '<span class="rb-vsep" aria-hidden="true"></span>';
     if (it.head) return `<div class="rb-mh">${esc(it.head)}</div>`;
-    const k = this.items.push(it) - 1;
+    const k = (list || this.items).push(it) - 1;
     const rk = keyOf(it);
     const dis = it.disabled ? ' aria-disabled="true"' : '';
     const act = (it.disabled ? '' : it.act ? ` data-act="${esc(it.act)}"${it.a != null ? ` data-a="${esc(it.a)}"` : ''}` : it.run ? ` data-rb-run="${k}"` : '') + (it.data && !it.disabled ? dataAttrs(it.data) : '');
@@ -335,15 +343,26 @@ class Ribbon {
     const ic = it.icon ? icon(it.icon, size === 'lg' ? 'lg' : '') : '';
     const lbl = size === 'q' ? '' : `<span class="rb-l">${esc(it.label)}${it.menu && !it.split ? icon('chevd', 'dd') : ''}</span>`;
     const id = it.domId ? ` id="${esc(it.domId)}"` : '';
+    // A tool's option on its tab (the other program's 2027 keeps them there): a check box, or typed text.
+    if (it.check != null) {
+      return `<label class="rb-sel rb-chk"${tip}><input type="checkbox"${id}${it.check ? ' checked' : ''}${it.disabled ? ' disabled' : ''}${it.data && !it.disabled ? dataAttrs(it.data) : ''} aria-label="${esc(it.label)}"><span class="rb-l">${esc(it.label)}</span></label>`;
+    }
+    if (it.input != null) {
+      return `<label class="rb-sel"${tip}><span class="rb-l">${esc(it.label)}</span><input class="rb-inp"${id} value="${esc(it.input)}"${it.disabled ? ' disabled' : ''}${it.data && !it.disabled ? dataAttrs(it.data) : ''} aria-label="${esc(it.label)}"></label>`;
+    }
     if (it.options) {
       const sel = `<select${id}${act}${dis ? ' disabled' : ''} aria-label="${esc(it.label)}"${tip}>${it.options.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}"${String(v) === String(it.value) ? ' selected' : ''}>${esc(l)}</option>`; }).join('')}</select>`;
       return `<label class="rb-sel ${size === 'lg' ? 'rb-sel-lg' : ''}">${it.icon ? icon(it.icon) : ''}${it.show ? `<span class="rb-l">${esc(it.label)}</span>` : ''}${sel}</label>`;
     }
     if (size === 'm') {
       const role = it.pressed != null ? `menuitemcheckbox" aria-checked="${!!it.pressed}` : 'menuitem';
-      return `<button type="button" class="rb-mi" role="${role}" data-rk="${esc(rk)}"${act}${dis}${it.tip ? ` title="${esc(it.tip)}"` : ''}>${it.pressed != null ? `<span class="rb-mck">${it.pressed ? icon('check') : ''}</span>` : ''}${ic}<span class="rb-l">${esc(it.label)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ''}</button>`;
+      const key = it.key ? ` data-rb-key="${esc(String(it.key).toLowerCase())}"` : '';
+      return `<button type="button" class="rb-mi" role="${role}" data-rk="${esc(rk)}"${key}${act}${dis}${it.tip ? ` title="${esc(it.tip)}"` : ''}>${it.pressed != null ? `<span class="rb-mck">${it.pressed ? icon('check') : ''}</span>` : ''}${ic}<span class="rb-l">${it.key ? keyed(it.label, it.key) : esc(it.label)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ''}</button>`;
     }
     const cls = size === 'q' ? 'rb-q' : 'rb-' + size;
+    if (it.menu && it.split && size === 'lg') {
+      return `<div class="rb-sb ${cls}"><button type="button" class="${cls} rb-main"${id} data-rk="${esc(rk)}"${act}${dis}${pressed}${tip} aria-label="${esc(it.label)}">${ic}</button><button type="button" class="rb-arrow" data-rb-menu="${k}" data-rk="${esc(rk)}|more" aria-haspopup="menu" aria-expanded="false" aria-label="More: ${esc(it.label)}"${dis}><span class="rb-l">${esc(it.label)}${icon('chevd', 'dd')}</span></button></div>`;
+    }
     if (it.menu && it.split) {
       return `<div class="rb-sb ${cls}"><button type="button" class="${cls} rb-main"${id} data-rk="${esc(rk)}"${act}${dis}${pressed}${tip} aria-label="${esc(it.label)}">${ic}${lbl}</button><button type="button" class="rb-arrow" data-rb-menu="${k}" data-rk="${esc(rk)}|more" aria-haspopup="menu" aria-expanded="false" aria-label="More: ${esc(it.label)}"${dis}>${icon('chevd', 'dd')}</button></div>`;
     }
@@ -371,8 +390,10 @@ class Ribbon {
     if (t.dataset.rbMin) { this.setMin(!this.min); return; }
     if (t.dataset.rbFile) { this.toggleFile(t); return; }
     if (t.dataset.rbPanel != null) { this.toggleFlyout(t); return; }
-    if (t.dataset.rbMenu != null) { this.toggleMenu(t, this.items[+t.dataset.rbMenu].menu); return; }
-    if (t.dataset.rbRun != null) { const it = this.items[+t.dataset.rbRun]; this.done(); if (it && it.run) it.run(t, e); return; }
+    // A menu opened at a point keeps its own rows; every other button is one of the last render's.
+    const own = t.closest('.rb-menu'), items = (own && own.rbItems) || this.items;
+    if (t.dataset.rbMenu != null) { this.toggleMenu(t, items[+t.dataset.rbMenu].menu); return; }
+    if (t.dataset.rbRun != null) { const it = items[+t.dataset.rbRun]; this.done(); if (it && it.run) it.run(t, e); return; }
     if (this.host.contains(t) || (this.pop && this.pop.el.contains(t))) this.done();   // the page's own click handler runs it
   }
   done() { this.closePop(); this.hideTip(); if (this.peek) this.setPeek(false); }
@@ -450,6 +471,11 @@ class Ribbon {
     if (e.key === 'Tab') { this.closePop(true); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const j = i < 0 ? 0 : (i + (e.key === 'ArrowDown' ? 1 : -1) + L.length) % L.length; if (L[j]) L[j].focus(); }
     if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); const f = e.key === 'Home' ? L[0] : L[L.length - 1]; if (f) f.focus(); }
+    // A row's letter (`key`, underlined in its words) runs it, as a menu's letters do on the desktop.
+    if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && this.pop) {
+      const row = Array.from(this.pop.el.querySelectorAll('[data-rb-key]')).find(b => b.dataset.rbKey === e.key.toLowerCase() && b.getAttribute('aria-disabled') !== 'true');
+      if (row) { e.preventDefault(); e.stopPropagation(); row.click(); }
+    }
   }
   toggleMenu(trigger, items) {
     if (this.pop && this.pop.trigger === trigger) { this.closePop(); return; }
@@ -465,6 +491,24 @@ class Ribbon {
     this.place(el, trigger, opts && opts.right);
     this.openPop(el, trigger);
     const c = el.querySelector('[aria-checked="true"]'); if (c) c.focus();
+  }
+  /* A menu at a point of the screen, as a right-click menu: the same rows, keys and look as the
+     ribbon's other menus, one open at a time, kept inside the window. Rows of `run` run there. */
+  openMenuAt(x, y, items, label) {
+    const el = document.createElement('div');
+    el.className = 'rb-menu';
+    el.setAttribute('role', 'menu');
+    el.setAttribute('aria-label', label || 'Menu');
+    el.rbItems = [];
+    el.innerHTML = (items || []).map(it => this.btn(it, 'm', el.rbItems)).join('');
+    el.style.left = '0px';
+    el.style.top = '0px';
+    document.body.appendChild(el);
+    const w = el.offsetWidth, h = el.offsetHeight;
+    el.style.left = Math.round(Math.max(8, Math.min(x, innerWidth - w - 8))) + 'px';
+    el.style.top = Math.round(Math.max(8, y + h > innerHeight - 8 ? y - h : y)) + 'px';
+    this.openPop(el, null);
+    return el;
   }
   toggleFlyout(trigger) {
     if (this.pop && this.pop.trigger === trigger) { this.closePop(); return; }

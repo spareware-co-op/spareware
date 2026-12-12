@@ -16,6 +16,7 @@ Compact JSON, no spaces, the fields in exactly this order:
 | `core` | `{"exterior":e,"interior":i}`: each a count of layers on that boundary's exterior side, `0 <= e < i <= n` |
 | `wrap` | Version 2 only: `{"ends":<ends>,"inserts":<inserts>}`, the type's wrapping at free ends (`none`, `exterior`, `interior`) and at inserts (`none`, `exterior`, `interior`, `both`), not both `none` |
 | `layers` | The layers in order from the exterior face (first) to the interior face (last), each as below |
+| `vertical` | Only where it says something (job 28.35): `{"sample":<length>,"cutoff":<length>,"regions":[...]}`, its Sample Height only where it is not 6000 mm, its cut-off height only where it is not half its Sample Height, and its regions only where its layers change up its height, as in "Vertical structure" below |
 
 | Layer field | Value |
 | --- | --- |
@@ -23,6 +24,10 @@ Compact JSON, no spaces, the fields in exactly this order:
 | `thickness` | A length in construct-params' stored spelling, `length:q0:<steps>` (steps of the length grid, 6,400 to the millimetre; `length:q0:80000` is 12.5 mm): never below 0, and 0 only for a membrane |
 | `material` | The material's permanent ID ([construct-materials](../construct-materials/src/material.rs)) |
 | `wraps` | `true` or `false`: whether it wraps where the type (or a wall's own choice) wraps its side, at free ends and at inserts |
+| `priority` | Only where it is not its function's: its own priority at joins, `1` to `5`, or `0` for none (the other program's Priority column) |
+| `structural` | Only when `true`: its material is the type's structural material; one core layer at most |
+| `variable` | Only when `true`: its thickness may vary along the wall; one layer at most, never 0 thick |
+| `extends` | Only where it extends: `top`, `bottom` or `both`, the edges at which it runs past the wall's top or base by the wall's Top and Base Extension Distance (the other program's unlocked region edges); never for a layer 0 thick |
 
 ```json
 {"version":2,"core":{"exterior":1,"interior":2},"wrap":{"ends":"exterior","inserts":"both"},"layers":[{"function":"finish","thickness":"length:q0:80000","material":"plasterboard-gypsum","wraps":true},{"function":"structure","thickness":"length:q0:576000","material":"timber-douglas-fir","wraps":false},{"function":"finish","thickness":"length:q0:80000","material":"plasterboard-gypsum","wraps":true}]}
@@ -38,7 +43,24 @@ Total thickness, face depths, location lines and offsets are worked from the tex
 
 ## Wrapping
 
-What the wrapping does is note [CON-A4-F2-P4-wall-wrapping](../../notes/CON-A4-F2-P4-wall-wrapping.md) and [`src/wrap.rs`](src/wrap.rs): a layer whose flag says it wraps turns the corner at a free end, or into a door's or window's opening, on the side the type's wrapping names there, and runs across the end of the core to its far face (to its middle where both sides wrap at an insert). A wall may choose its own wrapping over its type's (its record's `wrapping`, construct-model's FORMAT.md, "Walls").
+What the wrapping does is note [CON-A4-F2-P4-wall-wrapping](../../notes/CON-A4-F2-P4-wall-wrapping.md) and [`src/wrap.rs`](src/wrap.rs): a layer whose flag says it wraps turns the corner at a free end, or into a door's or window's opening, on the side the type's wrapping names there, and runs across the wall: at a free end to the far side's outermost layer as strong as it, at an insert to the wall's centre or the insert's closure plane. A wall may choose its own wrapping over its type's (its record's `wrapping`, construct-model's FORMAT.md, "Walls").
+
+## Vertical structure
+
+A type whose layers change up the wall's height (job 28.35, piece A260, [`src/vertical.rs`](src/vertical.rs)) stores its section cut into regions, each a rectangle owned by one layer, as the other program's Edit Assembly makes them with Split Region, Merge Regions and Assign Layers:
+
+```
+"vertical":{"regions":[{"layer":1,"across":["length:q0:128000","length:q0:1504000"],"up":[{"base":"length:q0:0"},{"base":"length:q0:6400000"}]},...]}
+```
+
+- `layer`: the owning layer's index from the exterior face.
+- `across`: its two depths from the exterior face, the nearer first.
+- `up`: its bottom and its top, each `{"base":<length>}` (up from the wall's base) or `{"top":<length>}` (down from the wall's top). A boundary drawn below the cut-off height is kept from the base and one at it or above from the top, so a wall of any height takes the same bands; a wall no taller than the farthest rise from its base and the farthest from its top added is refused in the other program's words.
+
+The cut-off height (`cutoff`) is the other program's: half the Sample Height on a new type and after its layers are set anew (down to the length grid's step where the half falls between two); after the Sample Height changes, the lowest boundary that moved with the top (the lowest kept from the top, or the top itself). It lies from 0 to the Sample Height, above every boundary kept from the base and at or below every boundary kept from the top, drawn at the Sample Height; the Sample Height is above the least a wall of the type may be.
+- `extends`: only where it extends, `top`, `bottom` or `both`, at an edge of the wall it touches (a type with regions extends by its regions, its layers never).
+
+The regions are in one order (by layer, then up, then across) and a reader refuses, never repairs: regions that do not tile the section once and wholly; a region of a membrane or of a layer the type lacks; a region owned by a layer on its interior side; owners out of order from the exterior face to the interior at any height; a layer with no region; a layer never exactly its own thickness at any height; the plain type's regions written out (each layer its own thickness from base to top: that is the plain type, stored with no `vertical`); a Sample Height of 6000 mm written; a cut-off height of half the Sample Height written, or one that does not sort the boundaries; a Sample Height no taller than the least a wall of the type may be; an empty `vertical`.
 
 ## Stacked wall types
 
@@ -56,4 +78,4 @@ A reader refuses, never repairs: any other field, spacing or order; a version it
 
 ## Later versions
 
-Anything a later job stores per layer will be a new version here, read beside versions 1 and 2 for ever.
+A per-layer field added since version 2 (`priority`, `structural`, `variable`, `extends`), and the type's `vertical`, are left out while they say nothing, so every text written before it reads, and writes back, the same bytes. Anything a later job stores that an older text cannot leave out will be a new version here, read beside versions 1 and 2 for ever.

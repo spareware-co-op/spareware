@@ -197,6 +197,26 @@ fn a_door_stands_square_to_the_arc_at_its_middle_and_moves_along_it() {
     }
 }
 
+/// A curved wall whose type's layers change up its height (job 28.35) is refused by name until it
+/// is read in the other program and built: never built as though its layers ran its whole height.
+#[test]
+fn a_curved_wall_with_regions_is_refused_by_name() {
+    let regions = json!([{
+        "layer": 0,
+        "exterior": q0(100 * MM),
+        "interior": q0(0),
+        "up": [{ "base": q0(0) }, { "top": q0(0) }],
+    }]);
+    let refused = ArcWall::of(&arc_wall(&json!({ "regions": regions }))).unwrap_err();
+    assert_eq!(
+        (refused.code.as_str(), refused.message.as_str()),
+        (
+            "RegionsNotYet",
+            "a curved wall whose type's layers change up its height is not built yet (job 28.35)"
+        )
+    );
+}
+
 #[test]
 fn its_quantities_are_along_its_arc_with_the_door_taken_out() {
     let filled = arc_wall(&json!({}));
@@ -302,6 +322,7 @@ fn a_butt_runs_the_first_wall_through_either_way() {
         let joining = Joining {
             allowed: [true, true],
             with,
+            ..Joining::default()
         };
         // W-a's ID is the lower: it keeps the choice.
         json!({ "joining": joining.to_json().unwrap() })
@@ -353,6 +374,58 @@ fn a_free_end_wraps_as_its_type_says() {
             .any(|p| p[1].abs() < MM / 2 && p[0] < 5_100 * MM && p[0] > 4_880 * MM)
     );
     assert!(Boxes.build(&filled[0]).is_ok());
+}
+
+#[test]
+fn a_free_end_whose_wrapping_is_switched_off_ends_square() {
+    // As above, its wrapping switched off at its start: there the structure runs to the end
+    // (y = 0), not set back; at its end, (0, 5000) mm, it is still set back 10 mm round the arc.
+    // Switched off at its end instead, the two swap. A fill that lists an end twice, out of
+    // order or by another name is not read.
+    let structure_near = |wrap: &serde_json::Value, start: bool| {
+        let filled = joins::among(&[("W-a", &arc_wall(wrap))]);
+        let wall = ArcWall::of(&filled[0]).unwrap();
+        assert!(Boxes.build(&filled[0]).is_ok());
+        let pieces = wall.joined.as_ref().unwrap();
+        let points = pieces.layers[1].iter().flatten();
+        if start {
+            points
+                .filter(|p| p[0] > 4_000 * MM)
+                .map(|p| p[1])
+                .min()
+                .unwrap()
+        } else {
+            points
+                .filter(|p| p[1] > 4_000 * MM)
+                .map(|p| p[0])
+                .min()
+                .unwrap()
+        }
+    };
+    let off = |ends: serde_json::Value| {
+        json!({ "wrap": { "core": [1, 2], "ends": "exterior", "inserts": "none",
+                          "layers": [true, false, false], "off": ends } })
+    };
+    let mm = |steps: i64| steps as f64 / MM as f64;
+    let at_start = off(json!(["start"]));
+    assert!(mm(structure_near(&at_start, true)).abs() < 0.5);
+    assert!((mm(structure_near(&at_start, false)) - 10.0).abs() < 0.5);
+    let at_end = off(json!(["end"]));
+    assert!((mm(structure_near(&at_end, true)) - 10.0).abs() < 0.5);
+    assert!(mm(structure_near(&at_end, false)).abs() < 0.5);
+    for bad in [
+        json!([]),
+        json!(["end", "start"]),
+        json!(["start", "start"]),
+        json!(["middle"]),
+        json!("start"),
+    ] {
+        let filled = joins::among(&[("W-a", &arc_wall(&off(bad.clone())))]);
+        assert!(
+            ArcWall::of(&filled[0]).is_err() || Boxes.build(&filled[0]).is_err(),
+            "{bad}"
+        );
+    }
 }
 
 #[test]

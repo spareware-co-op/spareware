@@ -86,16 +86,9 @@ const opFloorTypeField = '#pv-side select[data-key="floor-type"]';
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 await anna.waitForSelector(`${opFloorTypeField} option[value="floor-concrete-150-screed-50"]`, { state: 'attached' });
 await anna.locator(opFloorTypeField).selectOption({ label: 'Concrete 150, 50 screed' });
-const opClicks = async (page, corners) => {
-  for (const [x, y] of corners) {
-    const at = await onPlan(page, x, y);
-    await page.mouse.click(at.x, at.y);
-  }
-};
 const opFloorEdge = [[500, -2200], [5500, -2200], [5500, -400], [500, -400]];
-await opClicks(anna, [...opFloorEdge, opFloorEdge[0]]);
-await anna.waitForSelector('#pv-side [data-floor-sketch="closed"]');
-await anna.keyboard.press('Enter');
+await sketchLoops(anna, [opFloorEdge]);
+await finishSketch(anna);
 const opFloorOf = () => [...window.spare.elements.values()].find((p) => p.el.kind === 'floor')?.el.id;
 await ben.waitForFunction(opFloorOf);
 const opFloor = await ben.evaluate(opFloorOf);

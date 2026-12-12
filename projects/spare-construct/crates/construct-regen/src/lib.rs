@@ -131,6 +131,8 @@
 
 pub mod arc;
 #[cfg(feature = "server")]
+pub mod attach;
+#[cfg(feature = "server")]
 pub mod catalog;
 pub mod column_plan;
 #[cfg(feature = "server")]
@@ -197,6 +199,7 @@ pub mod wall_index;
 #[cfg(feature = "server")]
 pub mod wall_measure;
 pub mod wall_plan;
+pub mod wall_regions;
 #[cfg(feature = "server")]
 pub mod walls;
 

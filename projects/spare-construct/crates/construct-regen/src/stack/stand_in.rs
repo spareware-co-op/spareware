@@ -94,7 +94,10 @@ pub fn build(recipe: &Recipe) -> Result<Built, GeometryError> {
                         indices: Vec::new(),
                     },
                     outline: Vec::new(),
+                    top: Vec::new(),
                     parts: Vec::new(),
+                    plan: Vec::new(),
+                    lines: Vec::new(),
                 });
             }
             let Some(into) = displays.get_mut(lod) else {
