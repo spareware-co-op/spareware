@@ -42,15 +42,25 @@ await anna.waitForFunction((view) => S.view === `sec-${view}`, shapeSection);
 pass('Anna draws a section below the Concrete 200 wall, looking at it, and opens it');
 if (shapeKernel) {
   const wallLines = `#pv-canvas g.drawn[data-section-view] [data-element="${layeredId}"]`;
-  await anna.waitForSelector(wallLines);
-  // The wall's top edge: the drawn line of it highest on the sheet (the sheet's y runs down).
-  const topLine = async () => {
-    const boxes = await anna.locator(wallLines).evaluateAll((lines) => lines.map((l) => l.getBoundingClientRect()).map((r) => [r.x, r.y, r.width, r.height]));
-    const [x, y, w, h] = boxes.filter(([, , w]) => w > 20).sort((a, b) => a[1] - b[1])[0];
-    return { x: x + w / 2, y: y + h / 2 };
-  };
-  const onTop = await topLine();
-  await anna.mouse.click(onTop.x, onTop.y);
+  // Attached, not visible: the first of its lines may be upright (a door's jamb), a box of no width,
+  // which is never visible.
+  await anna.waitForSelector(wallLines, { state: 'attached' });
+  // A person presses the wall's own line: the first point along its drawn lines (each line's middle,
+  // then a pixel either side of it) where the page shows the wall on top. Its top and base edges lie
+  // on Level 2's and Level 1's lines, which a press there may take instead.
+  const onWall = await anna.locator(wallLines).evaluateAll((lines, id) => {
+    for (const line of lines) {
+      const r = line.getBoundingClientRect();
+      const [cx, cy] = [r.x + r.width / 2, r.y + r.height / 2];
+      const across = r.width >= r.height ? [[0, 0], [0, 1], [0, -1]] : [[0, 0], [1, 0], [-1, 0]];
+      for (const [dx, dy] of across) {
+        if (document.elementFromPoint(cx + dx, cy + dy)?.closest('[data-element]')?.dataset.element === id) return { x: cx + dx, y: cy + dy };
+      }
+    }
+    return null;
+  }, layeredId);
+  if (!onWall) throw new Error("FAILED: no point on the wall's drawn lines shows the wall itself");
+  await anna.mouse.click(onWall.x, onWall.y);
   const sheet = `#pv-canvas [data-wall-sheet="${layeredId}"]`;
   await anna.waitForSelector(sheet);
   await anna.waitForSelector(`#pv-side [data-wall-constraints="${layeredId}"]`);
