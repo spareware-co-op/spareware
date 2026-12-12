@@ -636,6 +636,16 @@ for (const page of [anna, ben]) {
     aoPart,
   );
 }
+// The chain is followed through the joins each wall's filling lists on the page that clicks: wait
+// until Anna's page holds every room wall joined at both its corners, or the click can come first and
+// find the chain cut short.
+await anna.waitForFunction(
+  ([room]) => room.every((id, k) => {
+    const joins = window.spare.elements.get(id)?.fill?.recipe?.args?.joins?.with ?? [];
+    return [room[(k + 1) % 4], room[(k + 3) % 4]].every((other) => joins.includes(other));
+  }),
+  [aoRoom],
+);
 await aoTool(anna, 'offset');
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').fill('50 mm');
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').press('Enter');
