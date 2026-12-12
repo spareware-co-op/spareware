@@ -18,6 +18,7 @@
 //! - [`still_on`]: the ties of a new outline that still lie on their walls' faces; an edge moved off
 //!   its face by hand (`ceiling.boundary`) is untied.
 
+use crate::cloud::curtains::listed_of_kind;
 use crate::cloud::elements::write_record;
 use crate::cloud::undo::record_of;
 use construct_model::element::Element;
@@ -281,12 +282,21 @@ pub(crate) async fn follow<T: Txn>(
         }
     }
     for (document, changed) in walls {
-        let mut slabs =
-            construct_regen::rooms::of_kind(txn, project, &document, CEILING_KIND, At::Now).await?;
-        slabs.extend(
-            construct_regen::rooms::of_kind(txn, project, &document, FLOOR_KIND, At::Now).await?,
-        );
-        for ceiling in slabs {
+        // The floors and ceilings tied to a changed wall, found by kind (not by reading every
+        // record: a wall drawn reads only those), each as it is now.
+        let tied_here = |record: &Element| {
+            (record.kind == CEILING_KIND || record.kind == FLOOR_KIND)
+                && ties_of(&record.recipe.args)
+                    .is_ok_and(|ties| ties.values().any(|tie| changed.contains(&tie.wall)))
+        };
+        // By ID: a floor or a ceiling an entry after the cursor wrote is in both lists.
+        let mut slabs = BTreeMap::new();
+        for kind in [CEILING_KIND, FLOOR_KIND] {
+            for slab in listed_of_kind(txn, project, &document, kind, tied_here).await? {
+                slabs.insert(slab.id.clone(), slab);
+            }
+        }
+        for ceiling in slabs.into_values() {
             // A ceiling the command wrote itself is as the command left it.
             if touched.contains(&ceiling.id) {
                 continue;
@@ -294,9 +304,6 @@ pub(crate) async fn follow<T: Txn>(
             let Ok(ties) = ties_of(&ceiling.recipe.args) else {
                 continue;
             };
-            if !ties.values().any(|tie| changed.contains(&tie.wall)) {
-                continue;
-            }
             let Ok(shape) = slab_shape(&ceiling) else {
                 continue;
             };

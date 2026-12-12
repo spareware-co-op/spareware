@@ -2191,6 +2191,29 @@ async fn a_tied_ceiling_follows_its_wall_and_one_undo_takes_both_back() {
     );
 }
 
+/// The same, the ceiling made before the regenerator's cursor (found by the regenerator's list of
+/// ceilings, not among the entries after the cursor): it follows its wall all the same.
+#[tokio::test]
+async fn a_tied_ceiling_the_regenerator_has_listed_follows_its_wall() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    stack.regen.catch_up(&i("p")).await.unwrap();
+    stack
+        .edit(
+            "modify.move",
+            json!({ "elements": ["W-e"], "by": ["500 mm", "0 mm"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        points_of(&stack.record("C-1").await.unwrap()),
+        box_corners(44_425)
+    );
+}
+
 /// A wall deleted unties its edge where it is: the ceiling's outline stays as it was, and the other
 /// three edges keep their walls.
 #[tokio::test]
