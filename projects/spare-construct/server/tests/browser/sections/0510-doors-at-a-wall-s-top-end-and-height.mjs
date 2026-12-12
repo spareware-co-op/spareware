@@ -122,10 +122,11 @@ const oeDraw = async (y, height, known) => {
   await anna.waitForSelector('#pv-side input[data-key="wall-height"]');
   await anna.locator('#pv-side input[data-key="wall-height"]').fill(height);
   await anna.locator('#pv-side input[data-key="wall-height"]').press('Enter');
-  const from = await onPlan(anna, oeX, y);
-  const to = await onPlan(anna, oeX + 3000, y);
-  await anna.mouse.click(from.x, from.y);
-  await anna.mouse.click(to.x, to.y);
+  // Each end clicked with the plan zoomed in about it (a pixel 3 mm or less): on the plan fitted to
+  // the whole level a pixel is many millimetres, and the snaps' reach of a few pixels took the end
+  // to something drawn some 50 mm off.
+  await cwClickZoomed([oeX, y]);
+  await cwClickZoomed([oeX + 3000, y]);
   await anna.keyboard.press('Escape');
   const want = [oeX, y, oeX + 3000, y];
   const wall = await oeWallAlong(anna, 'Anna', known, want);
