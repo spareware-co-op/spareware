@@ -1528,7 +1528,7 @@ async fn a_floor_drawn_by_command_shows_its_quantities_in_units() {
     assert_eq!(concrete.thickness, "200 mm");
     assert_eq!(
         concrete.layers,
-        json!([{ "function": "structure", "thickness": "200 mm", "material": "concrete-regular" }])
+        json!([{ "function": "structure", "thickness": "200 mm", "material": "concrete-regular", "structural": true }])
     );
     let floor = json!({ "element": "F-900", "type": "floor-concrete-200", "level": "1",
                         "boundary": l_floor(60_000) });

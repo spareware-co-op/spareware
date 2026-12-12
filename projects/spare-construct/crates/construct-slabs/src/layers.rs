@@ -126,6 +126,27 @@ impl FloorLayer {
     }
 }
 
+/// Which layer gives a floor type's structural material: the one its core gives (the core's first
+/// structure layer), or one the type chose, or none, when that is not the one the core gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Structural {
+    /// The core's first structure layer, wherever the core is.
+    FromCore,
+    /// The layer chosen by its index from the top, or none.
+    Chosen(Option<usize>),
+}
+
+impl Structural {
+    /// `chosen`, kept as a choice only when it is not `from_core`, the one the core gives anyway.
+    fn of(chosen: Option<usize>, from_core: Option<usize>) -> Self {
+        if chosen == from_core {
+            Self::FromCore
+        } else {
+            Self::Chosen(chosen)
+        }
+    }
+}
+
 /// The core a floor type has unless it says otherwise: from its first structure layer to its
 /// last, finishes and linings above and below outside it, as every default floor, ceiling and
 /// roof type of the other program has it (read 12 Dec 2026 in its 2027 metric template: a wood
@@ -173,9 +194,8 @@ pub struct Layers {
     /// The core: the index of its first layer from the top and the index after its last
     /// ([`Layers::core`]).
     core: [usize; 2],
-    /// The layer giving the type's structural material, when the type says so and it is not the
-    /// one it has anyway ([`Layers::structural`]): `Some(None)` for none. `None` follows the core.
-    structural: Option<Option<usize>>,
+    /// Which layer gives the type's structural material ([`Layers::structural`]).
+    structural: Structural,
 }
 
 impl Layers {
@@ -219,7 +239,7 @@ impl Layers {
             depths,
             variable: None,
             core,
-            structural: None,
+            structural: Structural::FromCore,
         }
         .checked_flags()
     }
@@ -235,7 +255,7 @@ impl Layers {
         if let Some(at) = (top..bottom).find(|at| self.layers.get(*at).is_some_and(|layer| layer.wraps)) {
             return Err(SlabError::CoreLayerWraps { layer: at });
         }
-        if let Some(Some(at)) = self.structural
+        if let Structural::Chosen(Some(at)) = self.structural
             && !(top..bottom).contains(&at)
         {
             return Err(SlabError::StructuralOutsideCore { layer: at });
@@ -251,7 +271,7 @@ impl Layers {
     /// # Errors
     /// [`SlabError::StructuralOutsideCore`] for a layer outside the core, or past the last.
     pub fn with_structural(mut self, structural: Option<usize>) -> Result<Self, SlabError> {
-        self.structural = (structural != default_structural(&self.layers, self.core)).then_some(structural);
+        self.structural = Structural::of(structural, default_structural(&self.layers, self.core));
         self.checked_flags()
     }
 
@@ -260,13 +280,16 @@ impl Layers {
     /// the core has no structure layer.
     #[must_use]
     pub fn structural(&self) -> Option<usize> {
-        self.structural.unwrap_or_else(|| default_structural(&self.layers, self.core))
+        match self.structural {
+            Structural::FromCore => default_structural(&self.layers, self.core),
+            Structural::Chosen(chosen) => chosen,
+        }
     }
 
     /// Whether the structural layer is the one the layers have unless the type says otherwise.
     #[must_use]
     pub fn structural_is_default(&self) -> bool {
-        self.structural.is_none()
+        self.structural == Structural::FromCore
     }
 
     /// The same layers with the core from layer `top` (its index from the top) to the layer
@@ -300,8 +323,8 @@ impl Layers {
         }
         self.core = [top, bottom];
         // A choice that the new core makes its own is no longer a choice.
-        if let Some(chosen) = self.structural {
-            self.structural = (chosen != default_structural(&self.layers, self.core)).then_some(chosen);
+        if let Structural::Chosen(chosen) = self.structural {
+            self.structural = Structural::of(chosen, default_structural(&self.layers, self.core));
         }
         self.checked_flags()
     }
