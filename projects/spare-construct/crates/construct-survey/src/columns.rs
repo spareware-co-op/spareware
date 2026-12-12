@@ -1,8 +1,9 @@
 //! Delimited text: a line a point, its east, north and elevation in columns a person picks.
 //!
-//! What it promises: [`peek`] finds how the columns are separated (the first of a tab, a comma, a
-//! semicolon and runs of spaces that gives three or more values on more than half of the first
-//! [`SAMPLE`] lines with values, so a short line or two among them does not hide it) and gives the
+//! What it promises: [`peek`] finds how the columns are separated (the first of a tab, a
+//! semicolon, a comma and runs of spaces that gives three or more values on more than half of the first
+//! [`SAMPLE`] lines with values, so a short line or two among them does not hide it; a semicolon
+//! before a comma, so a file whose numbers have decimal commas is read by its semicolons) and gives the
 //! first [`PEEK_ROWS`] rows to pick the columns from. [`read`] reads every
 //! line with values: a first line whose picked columns are not lengths is the file's header and is
 //! passed over; any other line that cannot be read is skipped, with why. A value is read exactly
@@ -44,7 +45,9 @@ pub enum Delimiter {
 
 impl Delimiter {
     /// Every separator, in the order [`peek`] tries them.
-    pub const ALL: [Self; 4] = [Self::Tab, Self::Comma, Self::Semicolon, Self::Spaces];
+    /// A semicolon comes before a comma: where the comma is a number's point, a file's columns
+    /// are separated by semicolons, and its commas sit inside its numbers.
+    pub const ALL: [Self; 4] = [Self::Tab, Self::Semicolon, Self::Comma, Self::Spaces];
 
     /// Its name: `comma`, `tab`, `semicolon` or `spaces`.
     #[must_use]

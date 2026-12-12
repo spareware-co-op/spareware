@@ -71,6 +71,7 @@ pub fn unit_of(document: &Document) -> Option<Unit> {
         LengthUnit::Inch => Some(Unit::Inch),
         LengthUnit::Foot => Some(Unit::Foot),
         LengthUnit::UsSurveyFoot => Some(Unit::SurveyFoot),
+        LengthUnit::Mile => Some(Unit::Mile),
         _ => None,
     }
 }
@@ -208,6 +209,7 @@ fn tolerance(unit: Unit) -> f64 {
         Unit::Inch => millimetres / 25.4,
         Unit::Foot => millimetres / 304.8,
         Unit::SurveyFoot => millimetres * 3_937.0 / 1_200_000.0,
+        Unit::Mile => millimetres / 1_609_344.0,
     }
 }
 

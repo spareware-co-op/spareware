@@ -121,7 +121,7 @@ async fn a_survey_is_placed_through_the_documents_survey_point() {
         .await;
     assert!(
         matches!(&yards, Err(Refusal::Bad(words))
-            if words == "There is no unit yards for the lengths: name mm, cm, m, km, in, ft or usft."),
+            if words == "There is no unit yards for the lengths: name mm, cm, m, km, in, ft, usft or mi."),
         "{yards:?}"
     );
 }
@@ -189,7 +189,7 @@ async fn the_survey_route_is_served_behind_sign_in() {
     let refused: Value = serde_json::from_str(&refused.text().await.unwrap()).unwrap();
     assert_eq!(
         refused["error"],
-        "There is no unit yards for the lengths: name mm, cm, m, km, in, ft or usft."
+        "There is no unit yards for the lengths: name mm, cm, m, km, in, ft, usft or mi."
     );
 
     let mut big = String::from("N,E,Z\n");

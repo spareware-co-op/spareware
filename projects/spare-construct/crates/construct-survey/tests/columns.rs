@@ -68,6 +68,27 @@ fn peek_finds_the_separator_and_shows_the_first_rows() {
     let rows = |text: &str| peek(text.as_bytes()).unwrap();
     assert_eq!(rows("1\t2\t3\n4\t5\t6\n").delimiter, Delimiter::Tab);
     assert_eq!(rows("1;2,5;3\n4;5;6\n").delimiter, Delimiter::Semicolon);
+    // Decimal commas: a comma would split each number in two, giving four values a line; the
+    // semicolon is tried first, and gives the file's three.
+    let commas = "1;2500,123;7300,456;12,50\n2;2510,5;7310;13\n";
+    assert_eq!(rows(commas).delimiter, Delimiter::Semicolon);
+    let survey = read(
+        commas.as_bytes(),
+        Delimiter::Semicolon,
+        &Columns {
+            east: 1,
+            north: 2,
+            elevation: 3,
+            code: None,
+            unit: Unit::Metre,
+        },
+    )
+    .unwrap();
+    let first = &survey.groups()[0].points[0].at;
+    assert_eq!(
+        (first.east, first.north, first.elevation),
+        (mm(2_500_123), mm(7_300_456), mm(12_500))
+    );
     assert_eq!(
         rows("  1   2.5    3\n 4  5  6 \n"),
         Peek {

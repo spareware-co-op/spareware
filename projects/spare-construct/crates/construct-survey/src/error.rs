@@ -96,15 +96,15 @@ impl fmt::Display for SurveyError {
             Self::Unit { line, name } => write!(
                 f,
                 "the LandXML unit \"{name}\" at line {line} is not one this reads: millimeter, \
-                 centimeter, meter, kilometer, inch, foot or USSurveyFoot"
+                 centimeter, meter, kilometer, inch, foot, USSurveyFoot or mile"
             ),
             Self::NoGroup { name } => write!(f, "the survey has no group \"{name}\""),
             Self::NotDrawing => write!(f, "the file is not a DXF or DWG drawing"),
             Self::Drawing { why } => write!(f, "the drawing cannot be read: {why}"),
             Self::NoDrawingUnit => write!(
                 f,
-                "the drawing does not say what unit it is drawn in: name it (mm, cm, m, km, in, ft \
-                 or usft)"
+                "the drawing does not say what unit it is drawn in: name it (mm, cm, m, km, in, ft, \
+                 usft or mi)"
             ),
             Self::NoPoints => write!(
                 f,
