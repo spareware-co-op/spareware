@@ -171,10 +171,13 @@ await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 // A stud partition: 12.5 mm board each side of a 90 mm core, so its faces, its core's faces and its
 // centre line are each a different line for Prefer to choose between.
 await anna.selectOption('#pv-side select[data-key="wall-type"]', 'wall-partition-stud-90');
-// The align deck is the top level, so the wall is given a height, not a level above to reach.
-await anna.selectOption('#pv-side select[data-key="wall-top"]', '');
-await anna.locator('#pv-side input[data-key="wall-height"]').fill('3000 mm');
-await anna.locator('#pv-side input[data-key="wall-height"]').press('Enter');
+// The align deck is the top level, so the wall is given a height, not a level above to reach: on
+// the options bar, where the wall tool's top and height are.
+await anna.selectOption('#optbar select[data-key="wall-top"]', '');
+await anna.waitForSelector('#optbar input[data-key="wall-height"]:not([disabled])');
+await anna.locator('#optbar input[data-key="wall-height"]').fill('3000 mm');
+await anna.locator('#optbar input[data-key="wall-height"]').press('Enter');
+await anna.waitForFunction(() => window.spare.wallTool.top === '' && window.spare.wallTool.height === '3000 mm');
 await aoClick(anna, aoX + 600, aoY + 1000);
 await aoClick(anna, aoX + 2400, aoY + 1000);
 // The wall drawn, once the server has built it; else what the page holds, said.
