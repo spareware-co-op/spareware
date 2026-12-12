@@ -170,3 +170,25 @@ fn an_accuracy_out_of_range_is_refused_in_words() {
     let two = Points::new(vec![pt(0, 0, 0), pt(1000, 0, 0)]).unwrap();
     assert!(simplify(&two, Length::from_steps(0)).is_err());
 }
+
+#[test]
+fn every_point_taken_away_stays_within_the_accuracy_on_rough_ground() {
+    // Rough grids of 8 by 8 points, each height a pseudo-random number of millimetres (a linear
+    // congruential generator, the same every run), simplified at several accuracies: a point taken
+    // away early must stay within the accuracy after its neighbours go in later passes too.
+    let mut seed: u64 = 2_026;
+    let mut next = |n: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        i64::try_from((seed >> 33) % n).unwrap()
+    };
+    for _ in 0..12 {
+        let heights: Vec<i64> = (0..64).map(|_| next(1_200)).collect();
+        let rough = grid(8, |x, y| heights[usize::try_from(x * 8 + y).unwrap()]);
+        for accuracy in [100, 300, 600, 900] {
+            let left = simplify(&rough, Length::from_steps(accuracy * MM)).unwrap();
+            within(&rough, &left, accuracy);
+        }
+    }
+}

@@ -20,7 +20,7 @@
 //! 2^41 steps and elevations within 2^37: each product under 2^120).
 //!
 //! **Cost.** Each pass makes the ground once (O(n log n)) and each point's patch from a handful of
-//! neighbours; points taken away are found by a grid of buckets about the patch.
+//! neighbours; points taken away are found by their `x` in the patch's span.
 //!
 //! Depends on this crate's points and surface. Nothing here is interim.
 
@@ -61,14 +61,11 @@ fn weights(triangle: &[[i64; 3]; 3], point: [i64; 3]) -> (i128, [i128; 3]) {
     )
 }
 
-/// Whether `point` lies in `triangle` in plan, its sides included.
+/// Whether `point` lies in `triangle` in plan, its sides included: every triangle of a surface
+/// runs anticlockwise ([`crate::surface`]), so each weight is at least zero.
 fn holds(triangle: &[[i64; 3]; 3], point: [i64; 3]) -> bool {
-    let (area, weight) = weights(triangle, point);
-    if area > 0 {
-        weight.iter().all(|w| *w >= 0)
-    } else {
-        weight.iter().all(|w| *w <= 0)
-    }
+    let (_, weight) = weights(triangle, point);
+    weight.iter().all(|w| *w >= 0)
 }
 
 /// Whether `point`'s elevation is within `accuracy` steps of `triangle`'s plane above it.
@@ -82,39 +79,17 @@ fn near(triangle: &[[i64; 3]; 3], point: [i64; 3], accuracy: i128) -> bool {
     (i128::from(point[2]) * area - on).abs() <= accuracy * area.abs()
 }
 
-/// The points taken away so far, in buckets of a square grid, to find those under a patch.
-struct Taken {
-    size: i64,
-    buckets: BTreeMap<(i64, i64), Vec<[i64; 3]>>,
-}
+/// The points taken away so far, by `x`, then `y`, to find those under a patch.
+struct Taken(BTreeSet<[i64; 3]>);
 
 impl Taken {
-    fn bucket(&self, x: i64, y: i64) -> (i64, i64) {
-        (x.div_euclid(self.size), y.div_euclid(self.size))
-    }
-
-    fn add(&mut self, p: [i64; 3]) {
-        let key = self.bucket(p[0], p[1]);
-        self.buckets.entry(key).or_default().push(p);
-    }
-
     /// The points taken away within the box `[x0, y0, x1, y1]`.
     fn within(&self, b: [i64; 4]) -> Vec<[i64; 3]> {
-        let (i0, j0) = self.bucket(b[0], b[1]);
-        let (i1, j1) = self.bucket(b[2], b[3]);
-        let mut out = Vec::new();
-        for (_, held) in self.buckets.range((i0, i64::MIN)..=(i1, i64::MAX)) {
-            for p in held {
-                let (_, j) = self.bucket(p[0], p[1]);
-                if (j0..=j1).contains(&j)
-                    && (b[0]..=b[2]).contains(&p[0])
-                    && (b[1]..=b[3]).contains(&p[1])
-                {
-                    out.push(*p);
-                }
-            }
-        }
-        out
+        self.0
+            .range([b[0], i64::MIN, i64::MIN]..=[b[2], i64::MAX, i64::MAX])
+            .filter(|p| (b[1]..=b[3]).contains(&p[1]))
+            .copied()
+            .collect()
     }
 }
 
@@ -180,20 +155,7 @@ pub fn simplify(points: &Points, accuracy: Length) -> Result<Points, SiteError> 
     }
     let tolerance = i128::from(accuracy.steps());
     let mut left: Vec<SitePoint> = points.points().to_vec();
-    // Buckets about as wide as the points are apart, from the points' box and their count.
-    let (mut x0, mut y0, mut x1, mut y1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
-    for p in &left {
-        x0 = x0.min(p.at.x);
-        y0 = y0.min(p.at.y);
-        x1 = x1.max(p.at.x);
-        y1 = y1.max(p.at.y);
-    }
-    let span = (x1.saturating_sub(x0)).max(y1.saturating_sub(y0)).max(1);
-    let across = i64::try_from(left.len().isqrt().max(1)).unwrap_or(1);
-    let mut taken = Taken {
-        size: (span / across).max(1),
-        buckets: BTreeMap::new(),
-    };
+    let mut taken = Taken(BTreeSet::new());
     loop {
         let current = Points::new(left.clone())?;
         let surface = Surface::of(&current)?;
@@ -230,7 +192,7 @@ pub fn simplify(points: &Points, accuracy: Length) -> Result<Points, SiteError> 
         }
         for p in &left {
             if gone.contains(&[p.at.x, p.at.y]) {
-                taken.add(p.corner());
+                taken.0.insert(p.corner());
             }
         }
         left.retain(|p| !gone.contains(&[p.at.x, p.at.y]));
