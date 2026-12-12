@@ -326,10 +326,37 @@ await anna.keyboard.press('Escape');
 if (await anna.evaluate(() => S.tool !== 'align')) await aoTool(anna, 'align');
 await anna.waitForFunction(() => S.tool === 'align' && !S.pend?.align);
 
+// What Anna's page holds, and what is under a point of her plan, said when a step does not come.
+const aoSay = async (what, x, y) => {
+  const at = await onPlan(anna, x, y);
+  const held = await anna.evaluate(([sx, sy]) => {
+    const hit = document.elementFromPoint(sx, sy);
+    return {
+      tool: S.tool,
+      pend: JSON.stringify(S.pend ?? null).slice(0, 300),
+      toast: document.getElementById('toast-m')?.textContent,
+      hint: document.getElementById('hint')?.textContent,
+      under: hit?.closest?.('[data-id]')?.dataset.id ?? hit?.closest?.('[data-datum]')?.dataset.datum ?? hit?.tagName,
+      focus: document.activeElement?.tagName,
+    };
+  }, [at.x, at.y]);
+  console.log(`      ${what}: ${JSON.stringify(held)}`);
+};
 // A grid across the reference is turned away in words, and nothing is sent.
 await aoClick(anna, aoX + 2800, aoY + 2000);
+const aoPicked = await anna
+  .waitForSelector('#pv-canvas [data-align-reference-line]', { state: 'attached', timeout: 10000 })
+  .then(() => true)
+  .catch(() => false);
+if (!aoPicked) await aoSay('after the click on the grid along the wall', aoX + 2800, aoY + 2000);
+check(aoPicked, 'the grid along the wall is picked as the reference');
 await aoClick(anna, aoX + 3500, aoY + 1500);
-await anna.waitForFunction(() => /does not run the same way/.test(document.getElementById('toast-m')?.textContent ?? ''));
+const aoTurned = await anna
+  .waitForFunction(() => /does not run the same way/.test(document.getElementById('toast-m')?.textContent ?? ''), null, { timeout: 10000 })
+  .then(() => true)
+  .catch(() => false);
+if (!aoTurned) await aoSay('after the click on the grid across it', aoX + 3500, aoY + 1500);
+check(aoTurned, 'the grid across it is turned away in words');
 await anna.waitForFunction(() => !document.querySelector('#pv-canvas [data-align-reference-line]'));
 check(await anna.evaluate(() => S.tool === 'align'), 'the tool stays on');
 pass('a line across the reference is turned away in words, nothing moves, and the tool goes back to its first pick');
