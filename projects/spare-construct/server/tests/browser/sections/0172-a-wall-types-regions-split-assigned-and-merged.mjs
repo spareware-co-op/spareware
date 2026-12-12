@@ -42,6 +42,12 @@ const rgPress = async (rect, fx, fy) => {
 };
 const rgTool = (key) => anna.locator(`[data-act="stackwalleatool"][data-a="${key}"]`);
 
+// Back from the Workshop to the plan, where the wall is, in both browsers.
+for (const page of [anna, ben]) {
+  await page.click('#b-disc');
+  await page.click('#disc-menu [data-a="architecture"]');
+  await page.waitForSelector(`#pv-canvas g.element[data-id="${layeredId}"]`);
+}
 await anna.keyboard.press('Escape');
 await pickWall(anna, layeredId);
 await rgOpen();
