@@ -799,6 +799,15 @@ impl<'a> Model<'a> {
     }
 }
 
+/// A wall's list by layer, from the outside of a corner in: as kept when `natural`, else reversed.
+fn outward<T: Clone>(v: &[T], natural: bool) -> Vec<T> {
+    let mut v = v.to_vec();
+    if !natural {
+        v.reverse();
+    }
+    v
+}
+
 /// Every layer's end on the corner of wall `a`'s end `ea` with wall `b`'s end `eb`: its corners
 /// on its exterior and interior faces.
 fn corner_edges(m: &Model<'_>, a: usize, ea: End, b: usize, eb: End) -> Option<Vec<Edge>> {
@@ -809,13 +818,6 @@ fn corner_edges(m: &Model<'_>, a: usize, ea: End, b: usize, eb: End) -> Option<V
     let (sa, sb) = (side(out_b, right(wa.d)?), side(out_a, right(wb.d)?));
     let natural_a = signed(*wa.faces.first()?, sa)? >= signed(*wa.faces.last()?, sa)?;
     let natural_b = signed(*wb.faces.first()?, sb)? >= signed(*wb.faces.last()?, sb)?;
-    fn outward<T: Clone>(v: &[T], natural: bool) -> Vec<T> {
-        let mut v = v.to_vec();
-        if !natural {
-            v.reverse();
-        }
-        v
-    }
     let (ra, rb) = (outward(&wa.ranks, natural_a), outward(&wb.ranks, natural_b));
     let materials = |w: &Wall<'_>| -> Vec<String> {
         w.source.layers.iter().map(|l| l.material.clone()).collect()
