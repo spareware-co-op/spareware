@@ -1170,6 +1170,57 @@ async fn the_server_tells_everyone_what_it_built_and_only_the_server_can() {
     panic!("no checkpoint covering the move came");
 }
 
+/// A filling is reported at the newest change of the log, not at the shape keeper's checkpoints
+/// after it: a page compares an element only with a checkpoint whose point reaches its filling's,
+/// and a filling read just after the checkpoint covering its own edit, reported at the checkpoint's
+/// own number, was compared with none until another edit came (section 0080: Ben's page waited
+/// 15 s for a comparison, runs 47744253278 and 48954763269).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_filling_read_after_its_checkpoint_is_reported_at_the_edit() {
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    quiet(&stack).await;
+    let seq = s
+        .edit(
+            &anna,
+            &project,
+            &model,
+            "element.move",
+            moved("D-102", 700, 700),
+        )
+        .await
+        .unwrap();
+    let scope = Scope::Project(project.clone());
+    let mut covered = false;
+    for _ in 0..200 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let mut snapshot = stack.store.snapshot().await.unwrap();
+        let log = read_log(&mut snapshot, &scope, seq, u64::MAX - 1)
+            .await
+            .unwrap();
+        covered = log.iter().any(|entry| {
+            entry.cmd == "document.checkpoint" && entry.args["through"].as_u64() >= Some(seq)
+        });
+        if covered {
+            break;
+        }
+    }
+    assert!(covered, "no checkpoint covering the move came");
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let head: u64 = kit_store::read_row(&mut snapshot, &scope.head())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(head > seq, "the checkpoint is in the log after the move");
+    let filled = s
+        .filled(&anna, &project, &model, &i("W-101"))
+        .await
+        .unwrap();
+    assert!(filled.failed.is_none());
+    assert_eq!(filled.head, seq, "reported at the move, the newest change");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_package_carries_finished_shapes() {
     let stack = seeded().await;
@@ -1812,7 +1863,17 @@ async fn the_seeds_walls_are_layered_and_the_page_reads_their_types_and_filled_r
         assert_eq!(record.recipe.op, "wall.layered", "{wall}");
         assert_eq!(record.recipe.args["layers"], json!({ "wall": "type" }));
         let filled = s.filled(&anna, &project, &model, &i(wall)).await.unwrap();
-        assert!(filled.head >= head && filled.failed.is_none(), "{wall}");
+        // Reported at the newest change: the shape keeper's checkpoints after it change no record.
+        let log = read_log(&mut snapshot, &Scope::Project(project.clone()), 0, head)
+            .await
+            .unwrap();
+        let changed = log
+            .iter()
+            .rev()
+            .find(|entry| entry.cmd != "document.checkpoint")
+            .map_or(0, |entry| entry.seq);
+        assert_eq!(filled.head, changed, "{wall}");
+        assert!(filled.failed.is_none(), "{wall}");
         let recipe = filled.recipe.unwrap();
         let layers = recipe.args["layers"].as_array().unwrap();
         let parts = &shown.display.as_ref().unwrap().parts;
