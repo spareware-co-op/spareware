@@ -42,6 +42,10 @@
 //! - [`opening()`] and [`opening_within()`]: a hosted family's opening at one type's values: the
 //!   host it declares, the void's outline solved in the family's own frame, and how deep it is cut
 //!   ([`SolvedOpening`], [`Host`], [`Depth`]; piece A64, job 6.4). No engine is asked.
+//! - [`voids()`] and [`voids_within()`]: a family's voids at one type's values, each its outline
+//!   solved in the family's own frame between its two heights ([`SolvedVoids`], [`SolvedVoid`]),
+//!   and as the upright prisms a builder cuts ([`SolvedVoid::upright`], [`Prism`], turned or
+//!   seated as the family stands; piece A141, job 14.17). No engine is asked.
 //! - [`Turn`], [`evaluate_turned()`] and [`Evaluator::evaluate_turned`]: a family built turned
 //!   about its z axis by quarter turns, exactly, so it can stand in a host along any axis way
 //!   (piece A64).
@@ -53,8 +57,9 @@
 //!
 //! Nothing here is interim: the engine behind the trait is the caller's choice (the sketch solver
 //! behind `construct_solver::solve` has its own interim note). Not here: cutting the opening in a
-//! host and placing evaluated families as elements (construct-regen, job 6.4); the edit log and
-//! the page (later jobs).
+//! host, cutting its voids from its host and from what it is told to cut, and placing evaluated
+//! families as elements (construct-regen, jobs 6.4 and 14.17); the edit log and the page (later
+//! jobs).
 
 mod build;
 mod cache;
@@ -67,6 +72,7 @@ mod sketch;
 mod symbols;
 mod turn;
 mod values;
+mod voids;
 
 pub use cache::{CacheKey, Evaluator, TypeResult};
 pub use error::{EvalError, Place, Reason};
@@ -77,6 +83,7 @@ pub use seat::Seat;
 pub use symbols::{DrawnSymbol, DrawnSymbols, Edge, Point2, symbols, symbols_within};
 pub use turn::Turn;
 pub use values::TypeValues;
+pub use voids::{Prism, SolvedVoid, SolvedVoids, voids, voids_within};
 
 use crate::model::{Key, Recipe, Visibility};
 use construct_categories::CategoryId;

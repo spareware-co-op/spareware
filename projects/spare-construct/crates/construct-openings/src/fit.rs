@@ -1,14 +1,15 @@
 //! Where openings and shafts cut a floor, decided before any engine is asked, exactly on the grid.
 //!
 //! - [`fit_in_floor`]: which of the outlines handed to a floor cut it, and every refusal. A floor
-//!   opening lies wholly inside its floor; a shaft over the floor cuts it, and a shaft wholly
-//!   beside the floor in plan passes it by. Each outline cuts a hole through every layer: the
-//!   floor's boundary with the outlines as more holes must pass the floor's own checks
+//!   opening lies wholly inside its floor, and so does a placed family's void (construct-regen's
+//!   floor builder fits each void so, naming the family); a shaft over the floor cuts it, and a
+//!   shaft wholly beside the floor in plan passes it by. Each outline cuts a hole through every
+//!   layer: the floor's boundary with the outlines as more holes must pass the floor's own checks
 //!   (construct-slabs' `Boundary`: every hole inside the outer loop touching nothing of it, no two
-//!   holes overlapping or touching). Refused, each naming the element: an opening outside its
-//!   floor, an opening or a shaft across the floor's edge or touching it, two of them overlapping
-//!   or touching, one over a hole of the floor's own, a shaft that takes the whole floor, one key
-//!   twice.
+//!   holes overlapping or touching). Refused, each naming the element: an opening or a family
+//!   outside its floor, an opening or a shaft across the floor's edge or touching it, two of them
+//!   overlapping or touching, one over a hole of the floor's own, a shaft that takes the whole
+//!   floor, one key twice.
 //! - [`reach`]: whether a shaft passes a floor, from its base and top and the floor's bottom and
 //!   top faces: wholly through it, missing it, or ending inside its thickness (refused by the
 //!   caller, [`crate::OpeningError::EndsInFloor`]: a shaft that cut part of a floor's layers would
@@ -85,7 +86,7 @@ pub fn fit_in_floor(
         match Boundary::from_corners(&outer_corners, std::slice::from_ref(&ring)) {
             Ok(_) => cutting.push(at),
             Err(SlabError::HoleOutside { .. }) => {
-                if element.what == crate::What::Opening {
+                if element.what != crate::What::Shaft {
                     return Err(OpeningError::OutsideHost {
                         element: element.clone(),
                         host: floor.to_owned(),

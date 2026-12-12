@@ -90,7 +90,7 @@ fn pieces(
             continue;
         }
         let role = match kinds::what(found)? {
-            What::OnFace(hosting) | What::InPlan(hosting) => {
+            What::OnFace(hosting) | What::InPlan(hosting) | What::AtPoint(hosting) => {
                 if named.contains(hosting.host()) {
                     Role::Follows(hosting)
                 } else {
@@ -143,7 +143,9 @@ fn under(
     sense: &dyn Sense,
 ) -> Result<Option<Element>, ModifyError> {
     match role {
-        Role::Own | Role::Follows(Hosting::InPlan { .. }) | Role::Alone(Hosting::InPlan { .. }) => {
+        Role::Own
+        | Role::Follows(Hosting::InPlan { .. } | Hosting::AtPoint { .. })
+        | Role::Alone(Hosting::InPlan { .. } | Hosting::AtPoint { .. }) => {
             kinds::moved(piece, motion, sense).map(Some)
         }
         Role::Follows(hosting) => {

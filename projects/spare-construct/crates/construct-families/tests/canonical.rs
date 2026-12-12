@@ -10,7 +10,7 @@
 mod common;
 
 use common::{DOOR, EXAMPLES, TABLE, edit, read};
-use construct_families::{ContentId, Recipe};
+use construct_families::{ContentId, Key, Recipe};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -100,6 +100,53 @@ fn a_type_table_is_written_last_and_only_when_present() {
         written.ends_with("  \"type_table\": {\n    \"columns\": [],\n    \"rows\": []\n  }\n}\n")
     );
     assert_eq!(read(&written), empty);
+}
+
+/// Voids are written only when the recipe has one, after `hosting` and before `types`, each its
+/// key, sketch, profile, start and end; a recipe without one keeps its bytes (and so its content
+/// id), and an empty list does not read, so one recipe is never two texts.
+#[test]
+fn voids_are_written_after_hosting_and_only_when_present() {
+    for text in [DOOR, TABLE, common::WINDOW] {
+        assert!(!read(text).to_json().contains("\"voids\""));
+    }
+    let waste = read(common::WASTE);
+    let text = waste.to_json();
+    let at = text
+        .find(
+            "\n  \"voids\": [\n    {\n      \"key\": \"cut\",\n      \"sketch\": \"plan\",\n      \
+             \"profile\": [\n        \"g_s\",\n        \"g_e\",\n        \"g_n\",\n        \"g_w\"\n      \
+             ],\n      \"start\": \"0 mm - cut_depth\",\n      \"end\": \"0 mm\"\n    }\n  ],\n  \
+             \"types\": [",
+        )
+        .unwrap();
+    assert!(
+        text.get(..at)
+            .unwrap()
+            .ends_with("\n  \"hosting\": {\n    \"host\": \"floor\"\n  },")
+    );
+    // Taking the voids away takes the member away, and the content id changes with it.
+    let mut none = waste.clone();
+    none.voids.clear();
+    assert!(!none.to_json().contains("\"voids\""));
+    assert_ne!(none.content_id(), waste.content_id());
+    assert_eq!(read(&none.to_json()), none);
+    // A second void is written after the first, in the order held.
+    let mut two = waste.clone();
+    let mut second = two.voids.first().unwrap().clone();
+    second.key = Key::parse("second").unwrap();
+    two.voids.push(second);
+    let written = two.to_json();
+    assert!(
+        written.find("\"key\": \"cut\"").unwrap() < written.find("\"key\": \"second\"").unwrap()
+    );
+    assert_eq!(read(&written), two);
+    assert_eq!(read(&written).to_json(), written);
+    // An empty list is refused where it stands.
+    let empty = edit(common::WASTE, |v| v["voids"] = json!([]));
+    let e = Recipe::from_json(&empty).unwrap_err();
+    assert_eq!(e.at(), "/voids");
+    assert_eq!(e.reason(), "wanted at least one void");
 }
 
 /// Text that needs escaping is written escaped the one way, and reads back.

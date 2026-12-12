@@ -36,9 +36,11 @@
 //! Each is refused, as its result and in words, when the wall is missing or is not a wall, the
 //! side is not one of its sides, the family or type is not in the library, an offset or an
 //! instance value is not what it takes (the type's own values are changed by changing the type),
-//! the element is not a placed family or is not there, another person is working on it, or the
-//! family would not fit its wall, in the kernel builder's own words naming it (`"family F-1: it
-//! lies outside its wall: ..."`), on every edition. Nothing is written by a refused command.
+//! the element is not a placed family or is not there, another person is working on it, the
+//! family has voids its host does not cut yet (`voids_cut`: a wall, a face or nothing, until
+//! the pieces of job 14.17 that cut them land), or the family would not fit its wall, in the
+//! kernel builder's own words naming it (`"family F-1: it lies outside its wall: ..."`), on every
+//! edition. Nothing is written by a refused command.
 //!
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` of a placed
 //! family and `element.set`, `element.move` and `element.delete` of one are refused, naming the
@@ -454,6 +456,9 @@ async fn place<T: Txn>(txn: &mut T, project: &Id, edit: &Edit, args: Args) -> An
         }
         Err(why) => return Ok(Err(why)),
     }
+    if let Err(why) = voids_cut(recipe) {
+        return Ok(Err(why));
+    }
     let category = category_of(recipe);
     let hosting = recipe.hosting.clone();
     let prepared = Prepared {
@@ -470,6 +475,10 @@ async fn place<T: Txn>(txn: &mut T, project: &Id, edit: &Edit, args: Args) -> An
         }
         FamilyHosting::Floor => Ok(Err(format!(
             "{} is hosted on a floor, which is not placed yet.",
+            prepared.recipe.name
+        ))),
+        FamilyHosting::Ceiling => Ok(Err(format!(
+            "{} is hosted on a ceiling, which is not placed yet.",
             prepared.recipe.name
         ))),
     }
@@ -545,6 +554,33 @@ async fn hang<T: Txn>(
         Err(why) => return Ok(Err(why)),
     };
     write_new(txn, project, document, &element, prepared.loaded).await
+}
+
+/// Whether what a family `recipe` is hosted on cuts its voids yet: a family with voids is placed
+/// only where a builder cuts them, never to cut nothing. A wall, a wall's face and a family hosted
+/// on nothing (a void family, which cuts only what it is told to) cut no void until the pieces of
+/// job 14.17 that cut them land; a family on a floor or a ceiling is refused on its own (not
+/// placed yet). The error is the refusal, naming the family and the job.
+pub(crate) fn voids_cut(recipe: &FamilyRecipe) -> Result<(), String> {
+    if recipe.voids.is_empty() {
+        return Ok(());
+    }
+    let name = &recipe.name;
+    match recipe.hosting {
+        FamilyHosting::Floor | FamilyHosting::Ceiling => Ok(()),
+        FamilyHosting::Unhosted => Err(format!(
+            "{name} has voids and is hosted on nothing: it is a void family, which cuts only what \
+             it is told to, and telling it is not built yet (job 14.17), so it is not placed."
+        )),
+        FamilyHosting::Wall { .. } => Err(format!(
+            "{name} has voids, which its wall does not cut yet (job 14.17): a wall cuts a \
+             family's opening only, so placed, its voids would cut nothing."
+        )),
+        FamilyHosting::Face => Err(format!(
+            "{name} has voids, which the face it hangs on does not cut yet (job 14.17): placed, \
+             they would cut nothing."
+        )),
+    }
 }
 
 /// What a wall hosts, as a refusal says it: the family's own words for what is hung on it.
@@ -1097,11 +1133,17 @@ pub async fn generic_rules<T: Txn>(
         return Ok(Ok(()));
     }
     let name = &record.name;
+    let at_point = matches!(placing::read(&record), Ok(Some(Hosting::AtPoint { .. })));
     Ok(Err(match what {
         "element.delete" => format!("{name} is a placed family: delete it with family.delete."),
         "element.set" => format!(
             "{name} is a placed family: change its type with family.retype or its values with family.set."
         ),
+        // One at a point on a floor or a ceiling is moved, turned and mirrored as anything is,
+        // its point and turn checked on its host (piece A146).
+        _ if at_point => {
+            format!("{name} is a placed family at a point on its host: move it with modify.move.")
+        }
         _ => format!(
             "{name} is a placed family: move it along its wall or to another wall with family.move."
         ),
@@ -1180,6 +1222,7 @@ fn hosting_name(hosting: &FamilyHosting) -> &'static str {
         FamilyHosting::Unhosted => "unhosted",
         FamilyHosting::Wall { .. } => "wall",
         FamilyHosting::Floor => "floor",
+        FamilyHosting::Ceiling => "ceiling",
         FamilyHosting::Face => "face",
     }
 }

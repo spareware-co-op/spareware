@@ -256,7 +256,7 @@ fn seated<E: Engine>(
 
 /// A rectangle of an upright profile: from `u0` to `u1` along the sketch's first coordinate and
 /// from `v0` to `v1` up, in steps, as `[u0, u1, v0, v1]`.
-type Rectangle = [i64; 4];
+pub(super) type Rectangle = [i64; 4];
 
 /// The corner after corner `i` of a loop of `len` corners.
 fn after(i: usize, len: usize) -> Option<usize> {
@@ -264,30 +264,12 @@ fn after(i: usize, len: usize) -> Option<usize> {
 }
 
 /// Whether every edge of `ring` (its corners in loop order) runs along one of its two axes.
-fn square(ring: &[[i64; 2]]) -> bool {
+pub(super) fn square(ring: &[[i64; 2]]) -> bool {
     ring.iter().enumerate().all(|(i, a)| {
         after(i, ring.len())
             .and_then(|n| ring.get(n))
             .is_some_and(|b| a[0] == b[0] || a[1] == b[1])
     })
-}
-
-/// Whether the point at half `[u2, v2]` (each coordinate doubled, so a cell's middle is whole) is
-/// inside `rings`, by the even-odd rule: the upright edges to its right that span its height.
-fn inside(rings: &[&[[i64; 2]]], [u2, v2]: [i128; 2]) -> bool {
-    let mut odd = false;
-    for ring in rings {
-        for (i, a) in ring.iter().enumerate() {
-            let Some(b) = after(i, ring.len()).and_then(|n| ring.get(n)) else {
-                continue;
-            };
-            let twice = |c: i64| i128::from(c).saturating_mul(2);
-            if a[0] == b[0] && twice(a[0]) > u2 && (twice(a[1]) < v2) != (twice(b[1]) < v2) {
-                odd = !odd;
-            }
-        }
-    }
-    odd
 }
 
 /// The cells of the region inside `rings` (each a loop of corners, every edge along an axis; a
@@ -298,65 +280,120 @@ fn inside(rings: &[&[[i64; 2]]], [u2, v2]: [i128; 2]) -> bool {
 /// shares part of a side with one already taken (a neighbouring stretch, overlapping heights), so
 /// the union stays one solid and no cell touches the rest only along an edge; a cell none reaches
 /// comes after, least first. The same region always gives the same cells in the same order.
-fn cells(rings: &[&[[i64; 2]]]) -> Vec<Rectangle> {
-    let breaks = |pick: usize| {
-        let mut at: Vec<i64> = rings
-            .iter()
-            .flat_map(|r| r.iter().filter_map(move |p| p.get(pick).copied()))
-            .collect();
-        at.sort_unstable();
-        at.dedup();
-        at
-    };
-    let (us, vs) = (breaks(0), breaks(1));
+///
+/// A stretch's runs are read from the level edges across it: going up, each height where an odd
+/// number of them lie flips in or out of the region (the even-odd rule, as a line straight down
+/// from the stretch's middle counts them). The work, one test of each level edge for each
+/// stretch, is counted before any is done ([`Limit::CellTests`]); the cells, four corners each,
+/// count against the result size before they are ordered ([`Limit::ResultSize`]), as the boxes
+/// they are made into. A cell's neighbours are looked for only in the two stretches beside its
+/// own, among the runs that overlap its heights. The order is made one cell a turn, as many turns
+/// as there are runs, so it can never hold more cells than were counted: a fault that reached a
+/// run twice gives a wrong order at once, never cells without end (a mutant that did so under the
+/// loop this replaced ran its test out of memory).
+///
+/// [`Limit::CellTests`]: super::limits::Limit::CellTests
+/// [`Limit::ResultSize`]: super::limits::Limit::ResultSize
+pub(super) fn cells(rings: &[&[[i64; 2]]], meter: &mut Meter) -> Result<Vec<Rectangle>, Reason> {
+    let mut us: Vec<i64> = rings.iter().flat_map(|r| r.iter().map(|p| p[0])).collect();
+    us.sort_unstable();
+    us.dedup();
+    // Each level edge as where it starts and ends along, and its height.
+    let level: Vec<[i64; 3]> = rings
+        .iter()
+        .flat_map(|ring| {
+            ring.iter().enumerate().filter_map(|(i, a)| {
+                let b = after(i, ring.len()).and_then(|n| ring.get(n))?;
+                // An upright edge, or one of no length, is across no stretch.
+                (a[1] == b[1]).then(|| [a[0].min(b[0]), a[0].max(b[0]), a[1]])
+            })
+        })
+        .collect();
+    let stretches = us.len().saturating_sub(1);
+    meter.cell_tests(stretches.saturating_mul(level.len()))?;
+    // The runs, stretch by stretch and up each, and where each stretch's runs start.
     let mut runs: Vec<(usize, Rectangle)> = Vec::new();
+    let mut starts: Vec<usize> = Vec::with_capacity(us.len());
     for (i, u) in us.windows(2).enumerate() {
-        let [u0, u1] = [u.first().copied(), u.get(1).copied()];
-        let (Some(u0), Some(u1)) = (u0, u1) else {
+        starts.push(runs.len());
+        let (Some(&u0), Some(&u1)) = (u.first(), u.get(1)) else {
             continue;
         };
-        let mut run: Option<(i64, i64)> = None;
-        for v in vs.windows(2) {
-            let (Some(&v0), Some(&v1)) = (v.first(), v.get(1)) else {
+        // Every corner is a break, so a level edge is across the whole stretch or none of it.
+        let mut across: Vec<i64> = level
+            .iter()
+            .filter(|[from, to, _]| *from <= u0 && u1 <= *to)
+            .map(|[_, _, v]| *v)
+            .collect();
+        across.sort_unstable();
+        let mut low: Option<i64> = None;
+        for same in across.chunk_by(|a, b| a == b) {
+            let Some(&v) = same.first() else {
                 continue;
             };
-            let middle = [
-                i128::from(u0).saturating_add(i128::from(u1)),
-                i128::from(v0).saturating_add(i128::from(v1)),
-            ];
-            if inside(rings, middle) {
-                run = Some(run.map_or((v0, v1), |(low, _)| (low, v1)));
-            } else if let Some((low, high)) = run.take() {
-                runs.push((i, [u0, u1, low, high]));
+            if same.len().is_multiple_of(2) {
+                continue;
             }
-        }
-        if let Some((low, high)) = run {
-            runs.push((i, [u0, u1, low, high]));
+            match low.take() {
+                None => low = Some(v),
+                Some(from) => runs.push((i, [u0, u1, from, v])),
+            }
         }
     }
-    let shares = |a: &(usize, Rectangle), b: &(usize, Rectangle)| {
-        a.0.abs_diff(b.0) == 1 && a.1[2].max(b.1[2]) < a.1[3].min(b.1[3])
-    };
+    starts.push(runs.len());
+    meter.corners(runs.len().saturating_mul(4))?;
     let mut order = Vec::with_capacity(runs.len());
-    let mut taken = BTreeSet::new();
-    while let Some(first) = (0..runs.len()).find(|i| !taken.contains(i)) {
-        let mut reach = BTreeSet::from([first]);
-        while let Some(next) = reach.pop_first() {
-            if !taken.insert(next) {
-                continue;
+    // Each run is taken as it is first reached, so none is reached twice.
+    let mut taken = vec![false; runs.len()];
+    let mut reach = BTreeSet::new();
+    // The least run that may not be taken yet, for when none is reached.
+    let mut least = 0_usize;
+    for _ in 0..runs.len() {
+        let next = if let Some(next) = reach.pop_first() {
+            next
+        } else {
+            while taken.get(least).copied().unwrap_or(false) {
+                least = least.saturating_add(1);
             }
-            let Some(cell) = runs.get(next) else {
+            if let Some(seen) = taken.get_mut(least) {
+                *seen = true;
+            }
+            least
+        };
+        let Some(&(i, cell)) = runs.get(next) else {
+            continue;
+        };
+        order.push(cell);
+        for beside in [i.checked_sub(1), i.checked_add(1)].into_iter().flatten() {
+            let (Some(&from), Some(&to)) = (
+                starts.get(beside),
+                beside.checked_add(1).and_then(|n| starts.get(n)),
+            ) else {
                 continue;
             };
-            order.push(cell.1);
-            for (i, other) in runs.iter().enumerate() {
-                if !taken.contains(&i) && shares(cell, other) {
-                    reach.insert(i);
+            let Some(there) = runs.get(from..to) else {
+                continue;
+            };
+            // Its runs go up without overlapping: skip those ending at or below the cell, then
+            // take each that starts below its top.
+            let skip = there.partition_point(|(_, other)| other[3] <= cell[2]);
+            for (j, (_, other)) in there.iter().enumerate().skip(skip) {
+                if other[2] >= cell[3] {
+                    break;
+                }
+                let Some(at) = from.checked_add(j) else {
+                    continue;
+                };
+                if let Some(seen) = taken.get_mut(at)
+                    && !*seen
+                {
+                    *seen = true;
+                    reach.insert(at);
                 }
             }
         }
     }
-    order
+    Ok(order)
 }
 
 /// An upright profile (on an `xz` plane, or a `yz` one when `side`), its corners `outer` and its
@@ -392,8 +429,7 @@ fn upright<E: Engine>(
     let rings: Vec<&[[i64; 2]]> = std::iter::once(ring.as_slice())
         .chain(hole_rings.iter().map(Vec::as_slice))
         .collect();
-    let pieces = cells(&rings);
-    meter.corners(pieces.len().saturating_mul(4))?;
+    let pieces = cells(&rings, meter)?;
     let far = level.checked_add(depth.steps()).ok_or(Reason::OutOfRange)?;
     let mut made: Option<E::Solid> = None;
     for cell in pieces {
@@ -478,10 +514,102 @@ fn material(worked: &Worked, step: &Step) -> Result<Id, Reason> {
     reason = "tests; small whole numbers"
 )]
 mod tests {
+    use super::super::limits::{Limit, Used};
     use super::*;
 
     /// A case: its name, its rings, and how many cells it is.
     type Case<'a> = (&'a str, Vec<&'a [[i64; 2]]>, usize);
+
+    /// [`cells`] within the default limits.
+    fn cells_of(rings: &[&[[i64; 2]]]) -> Vec<Rectangle> {
+        cells(rings, &mut Meter::new(Limits::DEFAULT)).unwrap()
+    }
+
+    /// Whether the point at half `[u2, v2]` (each coordinate doubled, so a cell's middle is whole)
+    /// is inside `rings`, by the even-odd rule counted the other way from [`cells`]: the upright
+    /// edges to its right that span its height.
+    fn inside(rings: &[&[[i64; 2]]], [u2, v2]: [i128; 2]) -> bool {
+        let mut odd = false;
+        for ring in rings {
+            for (i, a) in ring.iter().enumerate() {
+                let b = ring[(i + 1) % ring.len()];
+                let twice = |c: i64| i128::from(c) * 2;
+                if a[0] == b[0] && twice(a[0]) > u2 && (twice(a[1]) < v2) != (twice(b[1]) < v2) {
+                    odd = !odd;
+                }
+            }
+        }
+        odd
+    }
+
+    /// The cells as the rule was first built: every stretch's every height tested against every
+    /// edge, and each next cell looked for among all of them. The same cells in the same order as
+    /// [`cells`], far slower.
+    fn slowly(rings: &[&[[i64; 2]]]) -> Vec<Rectangle> {
+        let breaks = |pick: usize| {
+            let mut at: Vec<i64> = rings
+                .iter()
+                .flat_map(|r| r.iter().map(move |p| p[pick]))
+                .collect();
+            at.sort_unstable();
+            at.dedup();
+            at
+        };
+        let (us, vs) = (breaks(0), breaks(1));
+        let mut runs: Vec<(usize, Rectangle)> = Vec::new();
+        for (i, u) in us.windows(2).enumerate() {
+            let mut run: Option<(i64, i64)> = None;
+            for v in vs.windows(2) {
+                let middle = [i128::from(u[0] + u[1]), i128::from(v[0] + v[1])];
+                if inside(rings, middle) {
+                    run = Some(run.map_or((v[0], v[1]), |(low, _)| (low, v[1])));
+                } else if let Some((low, high)) = run.take() {
+                    runs.push((i, [u[0], u[1], low, high]));
+                }
+            }
+            if let Some((low, high)) = run {
+                runs.push((i, [u[0], u[1], low, high]));
+            }
+        }
+        let shares = |a: &(usize, Rectangle), b: &(usize, Rectangle)| {
+            a.0.abs_diff(b.0) == 1 && a.1[2].max(b.1[2]) < a.1[3].min(b.1[3])
+        };
+        let mut order = Vec::new();
+        let mut taken = BTreeSet::new();
+        while let Some(first) = (0..runs.len()).find(|i| !taken.contains(i)) {
+            let mut reach = BTreeSet::from([first]);
+            while let Some(next) = reach.pop_first() {
+                if !taken.insert(next) {
+                    continue;
+                }
+                let cell = runs[next];
+                order.push(cell.1);
+                for (i, other) in runs.iter().enumerate() {
+                    if !taken.contains(&i) && shares(&cell, other) {
+                        reach.insert(i);
+                    }
+                }
+            }
+        }
+        order
+    }
+
+    /// A comb on its back: a bar `teeth` stretches long, a tooth up from every other stretch,
+    /// each tooth `1 + n % 4` high so the stretches differ.
+    fn comb(teeth: i64) -> Vec<[i64; 2]> {
+        let mut ring = vec![[0, 0], [2 * teeth + 1, 0]];
+        for n in (0..teeth).rev() {
+            let (left, right) = (2 * n + 1, 2 * n + 2);
+            ring.push([right, 1]);
+            ring.push([right, 2 + n % 4]);
+            ring.push([left, 2 + n % 4]);
+            ring.push([left, 1]);
+        }
+        // The bar's right end up to its top, the teeth along it right to left, then back down.
+        ring.insert(2, [2 * teeth + 1, 1]);
+        ring.push([0, 1]);
+        ring
+    }
 
     /// The cells of a region cover exactly the region, unit square by unit square, each once; each
     /// after the first shares part of a side with one before it, and none touches another only at
@@ -534,8 +662,9 @@ mod tests {
             ("e", vec![&e], 4),
         ];
         for (name, rings, count) in cases {
-            let found = cells(&rings);
+            let found = cells_of(&rings);
             assert_eq!(found.len(), count, "{name}: {found:?}");
+            assert_eq!(found, slowly(&rings), "{name}");
             for u in -1..11 {
                 for v in -1..10 {
                     let covering = found
@@ -567,8 +696,90 @@ mod tests {
         }
         // The door's frame: its left jamb, its head across, its right jamb.
         assert_eq!(
-            cells(&[&door]),
+            cells_of(&[&door]),
             vec![[0, 2, 0, 9], [2, 8, 7, 9], [8, 10, 0, 9]]
+        );
+    }
+
+    /// The cells are those of the rule as first built, in the same order, however the region is
+    /// drawn: rings meeting along an edge or at a corner, a hole touching its outline, rings that
+    /// overlap (even-odd), a ring drawn the other way round, two apart, and a comb.
+    #[test]
+    fn the_cells_are_the_same_as_testing_every_height_of_every_stretch() {
+        let square = |u: i64, v: i64, w: i64| [[u, v], [u + w, v], [u + w, v + w], [u, v + w]];
+        let a = square(0, 0, 4);
+        let beside = square(4, 1, 4);
+        let corner = square(4, 4, 2);
+        let over = square(2, 2, 4);
+        let hole = [[0, 1], [2, 1], [2, 3], [0, 3]];
+        let mut backwards = a;
+        backwards.reverse();
+        let far = square(10, 10, 2);
+        let comb = comb(9);
+        let cases: [Vec<&[[i64; 2]]>; 8] = [
+            vec![&a, &beside],
+            vec![&far, &a],
+            vec![&a, &corner],
+            vec![&a, &over],
+            vec![&a, &hole],
+            vec![&backwards, &over, &corner],
+            vec![&comb],
+            vec![&comb, &over],
+        ];
+        for rings in cases {
+            assert_eq!(cells_of(&rings), slowly(&rings), "{rings:?}");
+        }
+        // The comb: each stretch one cell, the bar and any tooth above it, left to right.
+        let found = cells_of(&[&comb]);
+        assert_eq!(found.len(), 19);
+        assert_eq!(found[0], [0, 1, 0, 1]);
+        assert_eq!(found[1], [1, 2, 0, 2]);
+        assert_eq!(found[3], [3, 4, 0, 3]);
+    }
+
+    /// The work is counted before any is done: one test of each level edge for each stretch, and
+    /// four corners for each cell. A comb of 4,004 corners would take over four million tests and
+    /// is refused at once, at the limit, having made nothing; at a tight limit, the count it
+    /// takes is allowed and one fewer is not, and so for the cells' corners.
+    #[test]
+    fn cutting_an_outline_into_cells_is_counted_before_it_is_done() {
+        let big = comb(1_000);
+        assert_eq!(big.len(), 4_004);
+        let mut meter = Meter::new(Limits::DEFAULT);
+        assert_eq!(
+            cells(&[&big], &mut meter),
+            Err(Reason::LimitReached {
+                limit: Limit::CellTests,
+                allowed: 1_000_000
+            })
+        );
+        assert_eq!(meter.used(), Used::default());
+
+        // An L: two stretches (its corners at 0, 4 and 10 along) and three level edges, so six
+        // tests; two cells, eight corners.
+        let l: [[i64; 2]; 6] = [[0, 0], [10, 0], [10, 3], [4, 3], [4, 9], [0, 9]];
+        let mut limits = Limits::DEFAULT;
+        limits.cell_tests = 5;
+        let mut meter = Meter::new(limits);
+        assert_eq!(
+            cells(&[&l], &mut meter),
+            Err(Reason::LimitReached {
+                limit: Limit::CellTests,
+                allowed: 5
+            })
+        );
+        limits.cell_tests = 6;
+        let mut meter = Meter::new(limits);
+        assert_eq!(cells(&[&l], &mut meter).unwrap().len(), 2);
+        assert_eq!(meter.used().cell_tests, 6);
+        assert_eq!(meter.used().corners, 8);
+        limits.corners = 7;
+        assert_eq!(
+            cells(&[&l], &mut Meter::new(limits)),
+            Err(Reason::LimitReached {
+                limit: Limit::ResultSize,
+                allowed: 7
+            })
         );
     }
 

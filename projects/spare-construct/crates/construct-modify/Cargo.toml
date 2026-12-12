@@ -32,7 +32,8 @@ construct-grids = { path = "../construct-grids" }
 # A layered wall's side is its instance parameter `wall.flipped`. Same workspace.
 construct-walls = { path = "../construct-walls" }
 # Whole numbers of any size, so a motion's fractions never overflow and a turn by any angle is
-# worked out far past the grid before its points are rounded once (src/exact.rs, src/trig.rs).
+# worked out far past the grid before its points are rounded once (src/exact.rs, and
+# construct-families' trig).
 # MIT OR Apache-2.0; 0.4.8, as the workspace already locks it.
 num-bigint = { version = "0.4.8", default-features = false, features = ["std"] }
 # Greatest common divisors and floor division of those numbers, for lowest terms. MIT OR

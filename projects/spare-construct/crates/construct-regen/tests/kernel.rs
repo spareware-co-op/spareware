@@ -290,6 +290,25 @@ fn a_shaped_floor_that_is_cut_is_refused_by_name() {
 }
 
 #[test]
+fn a_family_void_a_floor_cannot_take_is_refused_by_name() {
+    kernel_suite::families_on_floors::a_family_void_a_floor_cannot_take_is_refused_by_name(|| {
+        Cuboids
+    });
+}
+
+#[test]
+fn a_family_whose_voids_miss_the_floor_cuts_nothing() {
+    kernel_suite::families_on_floors::a_family_whose_voids_miss_the_floor_cuts_nothing(|| Cuboids);
+}
+
+#[test]
+fn a_familys_cuts_are_asked_of_each_layer_it_reaches_and_named() {
+    kernel_suite::families_on_floors::a_familys_cuts_are_asked_of_each_layer_it_reaches_and_named(
+        Recording::default,
+    );
+}
+
+#[test]
 fn a_room_is_its_loop_extruded() {
     kernel_suite::a_room_is_its_loop_extruded(|| Cuboids, false);
 }

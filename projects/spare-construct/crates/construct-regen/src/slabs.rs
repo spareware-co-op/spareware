@@ -27,21 +27,27 @@
 //!   has the floor. The openings and shafts that cut a floor (construct-openings, job 4.2) are more
 //!   holes in the boundary the quantities are worked out of ([`read_only_view_cut`]), so the area,
 //!   volume and mass of a cut floor are exact and no second formula is kept.
+//! - The voids that the families on a floor or a ceiling cut in it (piece A146's review, a waste's
+//!   recess, a light's hole) are taken from the layers they reach, not cut through it as a hole
+//!   ([`read_only_view_recessed`]): each layer's volume and mass, the floor's, each downturn slab
+//!   edge's volume and the area of the face it is measured on are net of them, exactly
+//!   ([`crate::kernel::taken`], construct-slabs' `quantities_less`).
 //!
 //! Depends on construct-model (the recipe), construct-types (the type), construct-slabs (the
 //! layers, the boundary, the filled form and the quantities), construct-materials (the library)
 //! and construct-params (units). Nothing here is interim.
 
+use crate::kernel::{Recess, Taken};
 use crate::parameters::ParameterView;
 use construct_materials::Materials;
 use construct_model::element::Element;
 use construct_model::geometry::{GeometryError, Recipe};
-use construct_params::{Definition, Units, Value};
+use construct_params::{Definition, Units, Value, Volume};
 use construct_slabs::{
-    SlabError, ceiling_layers_of, ceiling_read_only, ceiling_shape_of, ceiling_shape_read_only,
-    filled as slabs_filled, grid_of, is_ceiling, is_floor, layer_read_only, layers_of, quantities,
-    read_only, reads_layers, shape_layer_quantities, shape_of, shape_quantities, shape_read_only,
-    slab_layers_of,
+    ShapeQuantities, SlabError, ceiling_layers_of, ceiling_read_only, ceiling_shape_of,
+    ceiling_shape_read_only, filled as slabs_filled, grid_of, is_ceiling, is_floor,
+    layer_read_only, layers_of, quantities, quantities_less, read_only, reads_layers,
+    shape_layer_quantities, shape_of, shape_quantities, shape_read_only, slab_layers_of,
 };
 use construct_types::ElementType;
 
@@ -107,8 +113,40 @@ pub fn read_only_view_cut(
     units: &Units,
     cuts: &[Vec<[i64; 2]>],
 ) -> Vec<ParameterView> {
+    view_of(element, ty, units, cuts, None)
+}
+
+/// [`read_only_view_cut`] of a floor or a ceiling that the voids `recesses` of the families on it
+/// cut too ([`crate::kernel::recesses`]), net of them as the module header says. Voids whose
+/// share cannot be worked out (a floor that does not read, more taken than a layer holds) show
+/// none, as cuts that do not pass the floor's own checks do.
+#[must_use]
+pub fn read_only_view_recessed(
+    element: &Element,
+    ty: Option<&ElementType>,
+    units: &Units,
+    cuts: &[Vec<[i64; 2]>],
+    recesses: &[Recess],
+) -> Vec<ParameterView> {
+    if recesses.is_empty() {
+        return read_only_view_cut(element, ty, units, cuts);
+    }
+    match filled(&element.recipe, ty).and_then(|recipe| crate::kernel::taken(&recipe, recesses)) {
+        Ok(taken) => view_of(element, ty, units, cuts, Some(&taken)),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// [`read_only_view_cut`], net of what a family's voids take when `taken` is given.
+fn view_of(
+    element: &Element,
+    ty: Option<&ElementType>,
+    units: &Units,
+    cuts: &[Vec<[i64; 2]>],
+    taken: Option<&Taken>,
+) -> Vec<ParameterView> {
     if is_ceiling(element) {
-        return ceiling_view(element, ty, units, cuts);
+        return ceiling_view(element, ty, units, cuts, taken);
     }
     if !is_floor(element) {
         return Vec::new();
@@ -122,18 +160,26 @@ pub fn read_only_view_cut(
         };
         let layers = layers_of(ty.ok_or(SlabError::NotAFloor("it names no type".to_owned()))?)?;
         // A shape-edited floor's variable layer holds what the top's rise adds or takes (job
-        // 14.15); such a floor is never cut, so its uncut shape is read.
-        let q = if cuts.is_empty() {
-            shape_layer_quantities(&shape, &layers, &Materials::default_metric())?
-        } else {
-            quantities(&boundary, &layers, &Materials::default_metric())?
+        // 14.15); such a floor is never cut, so its uncut shape is read. A family's voids are cut
+        // in a flat floor alone (the builders refuse any other).
+        let library = Materials::default_metric();
+        let q = match taken {
+            Some(taken) => {
+                quantities_less(&boundary, &layers, &library, &taken.layers, taken.area)?
+            }
+            None if cuts.is_empty() => shape_layer_quantities(&shape, &layers, &library)?,
+            None => quantities(&boundary, &layers, &library)?,
         };
         let mut rows = read_only(&q)?;
         rows.extend(layer_read_only(&layers, &q)?);
         // A shaped floor that is cut is not built (the builders refuse it), so no number of its shape is
         // read off its uncut one.
         if cuts.is_empty() {
-            rows.extend(shape_read_only(&shape_quantities(&shape, &layers)?)?);
+            let mut shaped = shape_quantities(&shape, &layers)?;
+            if let Some(taken) = taken {
+                less_edges(&mut shaped, taken)?;
+            }
+            rows.extend(shape_read_only(&shaped)?);
         }
         Ok::<_, SlabError>(rows)
     })();
@@ -157,6 +203,7 @@ fn ceiling_view(
     ty: Option<&ElementType>,
     units: &Units,
     cuts: &[Vec<[i64; 2]>],
+    taken: Option<&Taken>,
 ) -> Vec<ParameterView> {
     let rows = (|| {
         let shape = ceiling_shape_of(&element.recipe)?;
@@ -169,10 +216,12 @@ fn ceiling_view(
         // A shape-edited ceiling's layers follow its top, measured square to it (piece A121, as a
         // floor's are); such a ceiling is never cut, so its uncut shape is read.
         let library = Materials::default_metric();
-        let q = if cuts.is_empty() {
-            shape_layer_quantities(&shape, &layers, &library)?
-        } else {
-            quantities(&boundary, &layers, &library)?
+        let q = match taken {
+            Some(taken) => {
+                quantities_less(&boundary, &layers, &library, &taken.layers, taken.area)?
+            }
+            None if cuts.is_empty() => shape_layer_quantities(&shape, &layers, &library)?,
+            None => quantities(&boundary, &layers, &library)?,
         };
         let tiles = grid_of(&element.recipe)?.and_then(|grid| grid.tiles(&boundary).ok());
         let mut rows = ceiling_read_only(&q, tiles)?;
@@ -191,6 +240,20 @@ fn ceiling_view(
     )
 }
 
+/// Each slab edge's volume in `q` less what `taken` takes from it.
+fn less_edges(q: &mut ShapeQuantities, taken: &Taken) -> Result<(), SlabError> {
+    for edge in &mut q.edges {
+        if let Some((_, less)) = taken.edges.iter().find(|(id, _)| id == edge.edge.as_str()) {
+            edge.volume = edge
+                .volume
+                .checked_sub(*less)
+                .filter(|left| *left >= Volume::ZERO)
+                .ok_or(SlabError::OutOfRange)?;
+        }
+    }
+    Ok(())
+}
+
 /// One read-only parameter as a page shows it: a floor's, and a roof's ([`crate::roofs`]).
 pub(crate) fn shown(def: &Definition, value: Option<Value>, units: &Units) -> ParameterView {
     ParameterView {
@@ -203,5 +266,244 @@ pub(crate) fn shown(def: &Definition, value: Option<Value>, units: &Units) -> Pa
         from: READ_ONLY,
         formula: None,
         reason: None,
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+mod tests {
+    use super::*;
+    use construct_categories::CategoryTable;
+    use construct_levels::Tie;
+    use construct_materials::MaterialId;
+    use construct_params::{Area, Length};
+    use construct_slabs::{
+        Boundary, Corner, EdgeQuantity, Edits, FloorLayer, Function, Layers, Point, TopArea,
+        TopPoint, ceiling_record, floor_record, new_ceiling_type, new_floor_type, with_ceiling_top,
+        with_top,
+    };
+    use kit_core::Id;
+
+    /// Steps in a millimetre.
+    const MM: i64 = 6400;
+
+    fn i(text: &str) -> Id {
+        Id::parse(text).unwrap()
+    }
+
+    /// 50 mm of screed over 150 mm of concrete.
+    fn slab() -> Layers {
+        let layer = |function: Function, thickness: i32, material: &str| {
+            FloorLayer::new(
+                function,
+                Length::from_mm(thickness),
+                MaterialId::parse(material).unwrap(),
+            )
+        };
+        Layers::new(vec![
+            layer(Function::Finish, 50, "screed-cement"),
+            layer(Function::Structure, 150, "concrete-regular"),
+        ])
+        .unwrap()
+    }
+
+    /// The 4 m by 3 m rectangle, edges `e0` to `e3` anticlockwise from the origin.
+    fn rect() -> Boundary {
+        let at = |k: usize, x: i32, y: i32| Corner {
+            id: Some(i(&format!("e{k}"))),
+            at: Point::mm(x, y),
+        };
+        let corners = [
+            at(0, 0, 0),
+            at(1, 4000, 0),
+            at(2, 4000, 3000),
+            at(3, 0, 3000),
+        ];
+        Boundary::from_corners(&corners, &[]).unwrap()
+    }
+
+    /// construct-slabs' waste: one point in the middle 20 mm down, four falls to it.
+    fn waste() -> Edits {
+        Edits::new(
+            vec![TopPoint {
+                id: i("w"),
+                at: Point::mm(2000, 1500),
+                height: Length::from_mm(-20),
+            }],
+            vec![],
+        )
+        .unwrap()
+    }
+
+    fn tie() -> Tie {
+        Tie {
+            level: i("L-1"),
+            offset: Length::from_mm(0),
+        }
+    }
+
+    /// Floor `F-1` over [`rect`], of the floor type `slab` of [`slab`]'s layers, and its type.
+    fn floor() -> (Element, ElementType) {
+        let ty = new_floor_type(i("slab"), "Slab", &slab(), &CategoryTable::new()).unwrap();
+        let record = floor_record(&i("F-1"), &i("doc"), "F-1", &i("slab"), &tie(), &rect());
+        (record, ty)
+    }
+
+    /// Ceiling `C-1` over [`rect`], of the ceiling type `board` of [`slab`]'s layers, and its type.
+    fn ceiling() -> (Element, ElementType) {
+        let ty = new_ceiling_type(i("board"), "Board", &slab(), &CategoryTable::new()).unwrap();
+        let record = ceiling_record(
+            &i("C-1"),
+            &i("doc"),
+            "C-1",
+            &i("board"),
+            &tie(),
+            &rect(),
+            None,
+        );
+        (record, ty)
+    }
+
+    /// The stored value of the row `id` of `rows`.
+    fn value(rows: &[ParameterView], id: &str) -> Option<String> {
+        rows.iter()
+            .find(|row| row.id == id)
+            .and_then(|row| row.value.clone())
+    }
+
+    fn area_mm2(mm2: i64) -> String {
+        Value::Area(Area::from_mm2(mm2)).stored()
+    }
+
+    fn volume_mm3(mm3: i64) -> String {
+        Value::Volume(Volume::from_mm3(mm3)).stored()
+    }
+
+    /// A 1 m square cut, (1, 1) m to (2, 2) m, in grid steps.
+    fn cut() -> Vec<[i64; 2]> {
+        vec![
+            [1000 * MM, 1000 * MM],
+            [2000 * MM, 1000 * MM],
+            [2000 * MM, 2000 * MM],
+            [1000 * MM, 2000 * MM],
+        ]
+    }
+
+    /// A floor or a ceiling cut by an opening reads back its area less the cut's square metre:
+    /// 12 m2 less 1 m2.
+    #[test]
+    fn a_cut_floor_or_ceiling_reads_its_area_less_the_cut() {
+        let units = Units::default();
+        let (record, ty) = floor();
+        let rows = read_only_view_cut(&record, Some(&ty), &units, &[cut()]);
+        assert_eq!(value(&rows, "floor.area"), Some(area_mm2(11_000_000)));
+        let (record, ty) = ceiling();
+        let rows = read_only_view_cut(&record, Some(&ty), &units, &[cut()]);
+        assert_eq!(value(&rows, "ceiling.area"), Some(area_mm2(11_000_000)));
+    }
+
+    /// A shape-edited floor or ceiling, uncut, reads back its layers measured square to its top
+    /// (construct-slabs' `the_waste_floors_volumes_are_worked_by_hand`: the waste's 200 mm slab is
+    /// 2.400166875 m3), not its plan area times its thickness (2.4 m3).
+    #[test]
+    fn a_shape_edited_floor_or_ceiling_reads_its_layers_square_to_its_top() {
+        let units = Units::default();
+        let (record, ty) = floor();
+        let edited = with_top(record, Some(waste())).unwrap();
+        let rows = read_only_view(&edited, Some(&ty), &units);
+        assert_eq!(
+            value(&rows, "floor.volume"),
+            Some(volume_mm3(2_400_166_875))
+        );
+        let (record, ty) = ceiling();
+        let edited = with_ceiling_top(record, Some(waste())).unwrap();
+        let rows = read_only_view(&edited, Some(&ty), &units);
+        assert_eq!(
+            value(&rows, "ceiling.volume"),
+            Some(volume_mm3(2_400_166_875))
+        );
+    }
+
+    /// A floor with a family's recess in it, 100 mm square and 30 mm deep from its top face, reads
+    /// back its area less the recess's square, which opens its top face, and its volume less the
+    /// recess; with no recess, its whole.
+    #[test]
+    fn a_recessed_floor_reads_back_its_quantities_net_of_the_recess() {
+        let units = Units::default();
+        let (record, ty) = floor();
+        let recess = Recess {
+            key: "P-1".to_owned(),
+            role: "cut.0".to_owned(),
+            ring: vec![
+                [1000 * MM, 1000 * MM],
+                [1100 * MM, 1000 * MM],
+                [1100 * MM, 1100 * MM],
+                [1000 * MM, 1100 * MM],
+            ],
+            low: -30 * MM,
+            high: 0,
+        };
+        let rows = read_only_view_recessed(&record, Some(&ty), &units, &[], &[recess]);
+        assert_eq!(
+            value(&rows, "floor.area"),
+            Some(area_mm2(12_000_000 - 10_000))
+        );
+        assert_eq!(
+            value(&rows, "floor.volume"),
+            Some(volume_mm3(2_400_000_000 - 300_000))
+        );
+        let whole = read_only_view_recessed(&record, Some(&ty), &units, &[], &[]);
+        assert_eq!(value(&whole, "floor.area"), Some(area_mm2(12_000_000)));
+        assert_eq!(
+            value(&whole, "floor.volume"),
+            Some(volume_mm3(2_400_000_000))
+        );
+    }
+
+    /// Each slab edge's volume is less what is taken from that edge, found by its ID, and an edge
+    /// nothing takes from keeps its own; more taken than an edge holds is out of range.
+    #[test]
+    fn an_edges_volume_is_less_what_is_taken_from_it() {
+        let edge = |id: &str| EdgeQuantity {
+            edge: i(id),
+            kind: "downturn",
+            length: Length::from_mm(4000),
+            volume: Volume::from_mm3(1_000_000),
+        };
+        let mut q = ShapeQuantities {
+            sloped: false,
+            edited: false,
+            top_area: TopArea {
+                area: Area::ZERO,
+                exact: true,
+            },
+            lowest: Length::from_mm(-600),
+            highest: Length::from_mm(0),
+            edges: vec![edge("e0"), edge("e2")],
+        };
+        let taken = Taken {
+            layers: Vec::new(),
+            edges: vec![("e2".to_owned(), Volume::from_mm3(300_000))],
+            area: Area::ZERO,
+        };
+        less_edges(&mut q, &taken).unwrap();
+        let left: Vec<Volume> = q.edges.iter().map(|e| e.volume).collect();
+        assert_eq!(
+            left,
+            [Volume::from_mm3(1_000_000), Volume::from_mm3(700_000)]
+        );
+        let too_much = Taken {
+            edges: vec![("e0".to_owned(), Volume::from_mm3(1_000_001))],
+            ..taken
+        };
+        assert!(matches!(
+            less_edges(&mut q, &too_much),
+            Err(SlabError::OutOfRange)
+        ));
     }
 }

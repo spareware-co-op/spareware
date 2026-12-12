@@ -34,6 +34,11 @@
 //!   its plan area times the difference of its two faces' depths, exactly, and a shape-edited
 //!   floor's the sum of its triangles' pieces, its variable layer grown or shrunk by the top's
 //!   rise, each rounded once to the nearest cubic step.
+//! - **Net of a family's voids** ([`quantities_less`], piece A146's review): a void that a family
+//!   cuts in a floor or a ceiling (a waste's recess, a light's hole) is taken from the layers it
+//!   reaches, each layer's volume less its share and its mass worked out again from what is left,
+//!   and the area less what the voids open of the face it is measured on; never from the whole
+//!   floor as a hole through it is, so the perimeter is the boundary's.
 
 use crate::boundary::{Boundary, twice_signed_area};
 use crate::error::SlabError;
@@ -179,6 +184,44 @@ pub fn shape_layer_quantities(
 ) -> Result<Quantities, SlabError> {
     let shares = shape.layer_volumes(layers)?;
     quantities_with(shape.boundary(), layers, library, shares.as_deref())
+}
+
+/// [`quantities`] of a floor or a ceiling that a family's voids cut, as the module header says:
+/// each layer's volume less `taken`'s share of it (one per layer, top first) and its mass worked
+/// out again from what is left, and the area less `opened`.
+///
+/// # Errors
+/// Those of [`quantities`]; [`SlabError::OutOfRange`] for shares that are not one per layer, or
+/// one beyond what its layer holds, and for more opened than the area.
+pub fn quantities_less(
+    boundary: &Boundary,
+    layers: &Layers,
+    library: &Materials,
+    taken: &[Volume],
+    opened: Area,
+) -> Result<Quantities, SlabError> {
+    if taken.len() != layers.layers().len() {
+        return Err(SlabError::OutOfRange);
+    }
+    let area = area(boundary)?;
+    let mut shares = Vec::with_capacity(taken.len());
+    for (layer, less) in layers.layers().iter().zip(taken) {
+        let whole = area
+            .checked_mul(layer.thickness)
+            .ok_or(SlabError::OutOfRange)?;
+        let left = whole
+            .checked_sub(*less)
+            .filter(|left| *left >= Volume::ZERO)
+            .ok_or(SlabError::OutOfRange)?;
+        shares.push(left);
+    }
+    let mut q = quantities_with(boundary, layers, library, Some(&shares))?;
+    q.area = q
+        .area
+        .checked_sub(opened)
+        .filter(|left| *left >= Area::ZERO)
+        .ok_or(SlabError::OutOfRange)?;
+    Ok(q)
 }
 
 /// [`quantities`], with each layer's volume `shares` in place of its plan area times its
