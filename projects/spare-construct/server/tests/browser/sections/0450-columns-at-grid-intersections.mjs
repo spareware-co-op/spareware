@@ -43,12 +43,15 @@ const colTable = '#stack-sched table[data-schedule-table]';
 await colToArchitecture(anna);
 await colToArchitecture(ben);
 const colGridsBefore = await anna.locator(colOwnGrids).count();
-const colDrawGrid = async (from, to) => {
-  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:grid"]');
-  await colClick(anna, ...from);
-  await colClick(anna, ...to);
-  await anna.keyboard.press('Escape');
-};
+// The grid lines are made by the command the grid tool sends, at their ends exactly: the columns
+// stand at their crossings and each is found by where it starts; drawing a grid line by clicks is the
+// grids section's (0180).
+const colDrawGrid = (from, to) =>
+  anna.evaluate(
+    ([a, b]) =>
+      window.spare.edit('grid.create', { grid: `G-${crypto.randomUUID().slice(0, 8)}`, name: null, x0: `${a[0]} mm`, y0: `${a[1]} mm`, x1: `${b[0]} mm`, y1: `${b[1]} mm` }),
+    [from, to],
+  );
 const colLines = [
   [[12700, 2500], [12700, 7500]],
   [[13700, 2500], [13700, 7500]],
