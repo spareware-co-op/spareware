@@ -253,4 +253,3 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 // Every plan ends as it began.
 await anna.evaluate((id) => window.spare.edit('site.delete', { element: id }), stId);
 for (const page of [anna, ben]) await page.waitForFunction((id) => !window.spare.elements.has(id), stTile);
-

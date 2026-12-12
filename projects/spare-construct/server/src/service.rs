@@ -159,6 +159,10 @@ pub struct FilledView {
     /// host's frame and its recipe, as the host's builder is handed it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cut: Option<FilledCut>,
+    /// For a pad, what it cuts and fills over its whole site
+    /// ([`construct_regen::sites::pad_totals`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pad: Option<construct_regen::sites::PadTotals>,
 }
 
 /// What an embedded curtain wall cuts in its host ([`cloud::curtains::Seat`]).
@@ -196,6 +200,7 @@ impl FilledView {
             curtain: None,
             placement: None,
             cut: None,
+            pad: None,
         }
     }
 }
@@ -377,6 +382,25 @@ async fn opened_in<R: Reader>(
 /// A curtain wall's part of its filled view: its grid as it is laid out, and, embedded in a wall,
 /// where it stands there (its recipe as seated, its place, and the opening it cuts), so the page
 /// builds what the regenerator builds. Nothing for any other element.
+/// For a pad's record, what it cuts and fills over its whole site, into `view`; a tile of it that
+/// cannot be filled is the view's failure in its place.
+async fn add_pad<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    model: &Id,
+    record: &Element,
+    view: &mut FilledView,
+) -> Result<(), StoreError> {
+    let at = records::At::Now;
+    match construct_regen::sites::pad_totals(reader, project, model, record, at).await? {
+        Ok(pad) => view.pad = pad,
+        Err(failed) => {
+            view.failed = Some(json!({ "code": failed.code, "message": failed.message }));
+        }
+    }
+    Ok(())
+}
+
 async fn add_curtain<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -1502,6 +1526,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                 };
                 let mut view = FilledView::of(head, Ok(recipe), cut_by, None, None);
                 add_curtain(&mut snapshot, project, model, &record, &mut view).await?;
+                add_pad(&mut snapshot, project, model, &record, &mut view).await?;
                 view
             }
             Err(failed) => FilledView::of(head, Err(failed), None, None, None),

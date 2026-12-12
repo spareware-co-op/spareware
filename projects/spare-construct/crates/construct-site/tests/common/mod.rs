@@ -86,6 +86,7 @@ pub fn defaults() -> Settings {
         thickness: DEFAULT_THICKNESS,
         material: material(DEFAULT_MATERIAL),
         contours: ContourRule::DEFAULT,
+        longest: None,
     }
 }
 

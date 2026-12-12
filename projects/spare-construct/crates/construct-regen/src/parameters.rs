@@ -105,8 +105,9 @@ pub fn has_shape(element: &Element) -> bool {
         // A spot and the survey point (job 14.12) are annotations with no shape.
         && !construct_dimensions::is_spot_record(element)
         // A site's own record, its outline, summary, blocks and cells' points (job 14.16) have no
-        // shape: its tiles do.
+        // shape: its tiles do. Nor have a sub-division's records: its ground is built in the tiles.
         && !(construct_site::is_site_part(element) && element.kind != construct_site::TILE_KIND)
+        && !construct_site::is_subdivision_part(element)
         // A detail item (a line, a region, a component, a spot slope or a line style) belongs to one
         // view and is no shape. Its kinds all begin `detail.` (construct-detailing's `KIND_PREFIX`): the
         // crate cannot be named here, because construct-detailing depends on construct-modify, which

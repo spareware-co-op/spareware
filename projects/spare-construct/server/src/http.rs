@@ -340,6 +340,7 @@ fn all_routes(app: Shared) -> Router {
         .merge(crate::scene_displays::routes())
         .merge(crate::scene_occupied::routes())
         .merge(crate::spots::routes())
+        .merge(crate::survey::routes())
         .merge(crate::profiles::routes())
         .with_state(app)
 }
