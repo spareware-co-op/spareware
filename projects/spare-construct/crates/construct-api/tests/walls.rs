@@ -1505,7 +1505,8 @@ async fn a_wall_drawn_with_joins_disallowed_joins_nothing() {
         w2.recipe.args.get("joining"),
         Some(&json!({ "disallow": ["start", "end"] }))
     );
-    assert_eq!(trim_joins_of(&stack, "W-2").await, json!([]));
+    // Joined with nothing: its filled recipe lists no joins.
+    assert_eq!(trim_joins_of(&stack, "W-2").await, Value::Null);
     let mut joined = draw("W-3", PARTITION, ["0", "0"], ["0", "3 m"]);
     joined["joins"] = json!("allow");
     stack.edit("wall.draw", joined).await.unwrap();

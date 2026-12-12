@@ -1056,15 +1056,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         if is_stack && arc.is_some() {
             return Err(format!("{name}: a stacked wall runs straight."));
         }
-        let disallow = match args.joins.as_deref() {
-            None | Some("allow") => false,
-            Some("disallow") => true,
-            Some(other) => {
-                return Err(format!(
-                    "{other:?} is not a join status: allow or disallow."
-                ));
-            }
-        };
+        let disallow = disallowed(args.joins.as_deref())?;
         Ok::<_, String>((start, end, arc, own_values(context, &ty, &args)?, disallow))
     })();
     let (start, end, arc, mut props, disallow) = match shaped {
@@ -1090,16 +1082,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         props,
         references: Vec::new(),
     };
-    // Join status Disallow: joins not allowed at either end, as `wall.join.end` writes it.
-    let record = if disallow {
-        let joining = Joining {
-            allowed: [false, false],
-            ..Joining::default()
-        };
-        with_arg(&record, JOINING, joining.to_json())
-    } else {
-        record
-    };
+    let record = with_join_status(record, disallow);
     if let Err(refusal) =
         levels::top_is_above_base(run.txn, run.project, run.document, &record).await?
     {
@@ -1136,6 +1119,31 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         }],
         ..Applied::default()
     }))
+}
+
+/// Whether `wall.draw`'s join status (`joins`) disallows joins: `allow`, the default, or
+/// `disallow`; anything else is refused in words.
+fn disallowed(joins: Option<&str>) -> Result<bool, String> {
+    match joins {
+        None | Some("allow") => Ok(false),
+        Some("disallow") => Ok(true),
+        Some(other) => Err(format!(
+            "{other:?} is not a join status: allow or disallow."
+        )),
+    }
+}
+
+/// A new wall drawn with Join Status Disallow: joins not allowed at either end, as
+/// `wall.join.end` writes it; with Allow, as it is.
+fn with_join_status(record: Element, disallow: bool) -> Element {
+    if !disallow {
+        return record;
+    }
+    let joining = Joining {
+        allowed: [false, false],
+        ..Joining::default()
+    };
+    with_arg(&record, JOINING, joining.to_json())
 }
 
 /// A new wall's ties, written into its `props`: its base on a level or on none, and its top on a
