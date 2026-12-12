@@ -774,10 +774,32 @@ try {
     await ben
       .waitForFunction(() => window.laAsks.some(([at, url]) => at >= window.laMoveAt && /\/filled\/LA-W(\?|$)/.test(url)), null, { timeout: 15000 })
       .catch(() => null);
-    // The move's load is held here until LA-W's filling is let through, and the asks again the move
-    // sets off (every wall Ben's page holds that reads records) wait for that load: let it through,
-    // and judge the order once they have come, on them and not on none.
+    // The move's load is held here until LA-W's filling is let through.
     laBenFill.letThrough(laMoveAsk);
+    // Ben's page holds the record his move made: a record of the wall that is not the one it was drawn as.
+    await ben.waitForFunction(
+      (drawn) => {
+        const hash = window.spare.elements.get('LA-W')?.hash;
+        return Boolean(hash) && hash !== drawn;
+      },
+      laHash,
+      { timeout: 15000 },
+    );
+    const laMoved = await ben.evaluate(() => window.spare.elements.get('LA-W').hash);
+    await anna.waitForFunction((hash) => window.spare.elements.get('LA-W')?.hash === hash, laMoved, { timeout: 15000 });
+    const answers = await laAnswers(anna, `record/${laHash}`);
+    laRecord.release();
+    await laAnswered(anna, `record/${laHash}`, answers);
+    const now = await anna.evaluate(() => window.spare.elements.get('LA-W').el.placement);
+    check(
+      now.x === laPlaced.x && now.y === laPlaced.y + 500,
+      `the record comes after Ben's move, and Anna's page keeps the wall where he moved it (${JSON.stringify(now)}, from ${JSON.stringify(laPlaced)})`,
+    );
+    laBenFill.release();
+    await ben.waitForFunction(() => !window.spare.applying.get('arch-model')?.size, null, { timeout: 15000 });
+    // The asks again his move set off (every wall his page holds that reads records) wait for the
+    // loads ahead of them, the drawn wall's held filling among them, so they come once it is let
+    // through: the order is judged then, on them and not on none.
     await ben
       .waitForFunction(() => window.laMoveSeq !== null && window.laAsks.some(([at, , by]) => at >= window.laMoveAt && by === window.laMoveSeq), null, { timeout: 15000 })
       .catch(() => null);
@@ -806,27 +828,6 @@ try {
       Array.isArray(laBenAsked.moved) && laBenAsked.asked && laBenAsked.moveAsks > 0 && laBenAsked.moveFirst.length === 0,
       `Ben's page asks for the moved wall's filling before any ask again his move sets off (the move, entry ${laBenAsked.moveSeq}, changes ${JSON.stringify(laBenAsked.moved)} and set off ${laBenAsked.moveAsks} asks; asked after the move before LA-W's, with the entry that set each off, ${JSON.stringify(laBenAsked.before)}, of them the move's ${JSON.stringify(laBenAsked.moveFirst)}; entries heard ${JSON.stringify(laBenAsked.heard).slice(0, 1500)}; LA-W's asked ${laBenAsked.at} ms after the move; its fillings asked before the move, ms ${JSON.stringify(laBenAsked.earlier)}; the route counted ${laBenFill.asked()}, the move's being ask ${laMoveAsk})`,
     );
-    // Ben's page holds the record his move made: a record of the wall that is not the one it was drawn as.
-    await ben.waitForFunction(
-      (drawn) => {
-        const hash = window.spare.elements.get('LA-W')?.hash;
-        return Boolean(hash) && hash !== drawn;
-      },
-      laHash,
-      { timeout: 15000 },
-    );
-    const laMoved = await ben.evaluate(() => window.spare.elements.get('LA-W').hash);
-    await anna.waitForFunction((hash) => window.spare.elements.get('LA-W')?.hash === hash, laMoved, { timeout: 15000 });
-    const answers = await laAnswers(anna, `record/${laHash}`);
-    laRecord.release();
-    await laAnswered(anna, `record/${laHash}`, answers);
-    const now = await anna.evaluate(() => window.spare.elements.get('LA-W').el.placement);
-    check(
-      now.x === laPlaced.x && now.y === laPlaced.y + 500,
-      `the record comes after Ben's move, and Anna's page keeps the wall where he moved it (${JSON.stringify(now)}, from ${JSON.stringify(laPlaced)})`,
-    );
-    laBenFill.release();
-    await ben.waitForFunction(() => !window.spare.applying.get('arch-model')?.size, null, { timeout: 15000 });
     const kept = await ben.evaluate(() => window.spare.elements.get('LA-W')?.hash ?? null);
     check(
       kept === laMoved,
