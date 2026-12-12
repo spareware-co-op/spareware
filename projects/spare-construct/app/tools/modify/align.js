@@ -11,7 +11,7 @@
 
 import { register } from '../../core/registry.js';
 import { say } from '../../core/state.js';
-import { hint } from '../../core/plan.js';
+import { hint, queueDraw } from '../../core/plan.js';
 import { STEPS_PER_MM } from '../../core/shapes.js';
 import { canEdit, manage, problem } from '../../core/problems.js';
 import { LABELS, V, choose_, describe, hintOf, modifyRibbon } from './common.js';
@@ -71,6 +71,8 @@ document.addEventListener(
     event.stopImmediatePropagation();
     S.pend = null;
     $('#hint').innerHTML = hint();
+    // The reference's dashed line goes with it.
+    queueDraw();
   },
   true,
 );
@@ -103,7 +105,8 @@ function referenceSvg() {
   const reference = referenceOf();
   if (!reference) return '';
   const [[ax, ay], [bx, by]] = reference.points.map((p) => p.map((v) => v / STEPS_PER_MM));
-  return `<line class="ln ap dd" data-align-reference-line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}"/>`;
+  // Drawn over what it was picked from, it takes no clicks: a click there is on the line beneath.
+  return `<line class="ln ap dd" data-align-reference-line pointer-events="none" x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}"/>`;
 }
 
 register.tools({ id: 'align', discipline: 'architecture', order: 190, place, commands: ['modify.align'] });

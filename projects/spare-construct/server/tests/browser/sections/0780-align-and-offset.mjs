@@ -365,6 +365,9 @@ await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < got.near, 'and h
 await anna.keyboard.press('Escape');
 if (await anna.evaluate(() => S.tool !== 'align')) await aoTool(anna, 'align');
 await anna.waitForFunction(() => S.tool === 'align' && !S.pend?.align);
+// The reference's dashed line goes with it, and a line drawn over takes no click.
+await anna.waitForFunction(() => !document.querySelector('#pv-canvas [data-align-reference-line]'));
+pass('Esc lets go of the reference, and its dashed line goes');
 
 // What Anna's page holds, and what is under a point of her plan, said when a step does not come.
 const aoSay = async (what, x, y) => {
