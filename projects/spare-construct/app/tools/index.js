@@ -17,6 +17,7 @@ import './architecture/wall-attach.js';
 import './architecture/wall-constraints.js';
 import './architecture/wall-cross-section.js';
 import './architecture/wall-slant-plan.js';
+import './architecture/wall-regions-plan.js';
 import './architecture/wall-shape.js';
 import './architecture/sketch-mode.js';
 import './architecture/floor.js';

@@ -96,4 +96,4 @@ register.logs({
   },
 });
 
-export { hull, slantedCut };
+export { cutMm, hull, slantedCut };
