@@ -286,13 +286,32 @@ await ben.waitForFunction((id) => !window.spare.claims.has(id), cwId);
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const cwWallKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
-const cwWallFrom = await onPlan(anna, 7000, 10300);
-const cwWallTo = await onPlan(anna, 11000, 10300);
-await anna.mouse.click(cwWallFrom.x, cwWallFrom.y);
-await anna.mouse.click(cwWallTo.x, cwWallTo.y);
+// Each point clicked as the pointer comes to it, once the page marks the snap there; what each click
+// did is said if the wall does not come.
+// The zoomed clicks above leave the plan where the last pan put it: zoom to fit first, by the plan's
+// own button, so every point this part clicks is on the plan.
+await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForTimeout(300);
+const cwWallSaid = [];
+for (const [x, y] of [[7000, 10300], [11000, 10300]]) {
+  const at = await onPlan(anna, x, y);
+  await anna.mouse.move(at.x, at.y, { steps: 3 });
+  await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+  const mark = await cwMark();
+  await anna.mouse.click(at.x, at.y);
+  cwWallSaid.push(await anna.evaluate(([m]) => `snap ${m}; tool ${S.tool}, first point ${JSON.stringify(S.pend)}`, [mark]));
+}
 const cwWallOf = (known) =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !known.includes(p.el.id))?.el.id;
-await ben.waitForFunction(cwWallOf, cwWallKnown);
+await ben.waitForFunction(cwWallOf, cwWallKnown).catch(async () => {
+  const held = await anna.evaluate(() => ({
+    refusal: document.querySelector('#pv-side [data-problem]')?.textContent ?? '',
+    notice: document.getElementById('toast-m')?.textContent ?? '',
+    pending: window.spare.pending.map((e) => e.cmd),
+    step: window.spare.steps.undo?.cmd ?? null,
+  }));
+  check(false, `Anna's wall reaches Ben's browser (${cwWallSaid.join(' | ')}; her page: ${JSON.stringify(held)})`);
+});
 const cwWall = await ben.evaluate(cwWallOf, cwWallKnown);
 await anna.keyboard.press('Escape');
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:curtain"]');
