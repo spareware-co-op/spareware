@@ -1714,6 +1714,60 @@ async fn an_opening_and_a_shaft_cut_a_floors_quantities_and_the_page_is_told() {
     }
 }
 
+/// A family at a point on a floor (pieces A146 and A148), put by `family.place`: the floor's page
+/// shows its area, volume and mass net of the family's void, a 100 mm square waste through the
+/// 200 mm floor taking 0.01 m2 and 0.002 m3, and its filled recipe lists the void as its builder
+/// cuts it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_family_at_a_point_takes_its_void_from_its_floors_quantities() {
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    s.edit(&anna, &project, &model, "floor.defaults", json!({}))
+        .await
+        .unwrap();
+    let floor = json!({ "element": "F-900", "type": "floor-concrete-200", "level": "1",
+                        "boundary": l_floor(60_000) });
+    s.edit(&anna, &project, &model, "floor.create", floor)
+        .await
+        .unwrap();
+    let whole = quantities(s, &project, &model, "F-900").await;
+
+    let text = include_str!("../../crates/construct-families/recipes/floor-waste.json");
+    s.edit(&anna, &project, &model, "family.load", json!({ "recipe": text }))
+        .await
+        .unwrap();
+    // In the floor's lower arm, clear of its hole.
+    let waste = json!({ "element": "P-900", "family": "01KAXF3M1Y0F100RWASTE00004",
+                        "type": "w100", "host": "F-900", "x": "66 m", "y": "2 m" });
+    s.edit(&anna, &project, &model, "family.place", waste)
+        .await
+        .unwrap();
+    let net = quantities(s, &project, &model, "F-900").await;
+    assert_eq!(whole["floor.area"].1.as_deref(), Some("44.00 m²"));
+    assert_eq!(net["floor.area"].1.as_deref(), Some("43.99 m²"));
+    let volume = |mm3: i64| {
+        construct_params::Value::Volume(construct_params::Volume::from_mm3(mm3)).stored()
+    };
+    assert_eq!(
+        whole["floor.volume"].0.as_deref(),
+        Some(volume(8_800_000_000).as_str())
+    );
+    assert_eq!(
+        net["floor.volume"].0.as_deref(),
+        Some(volume(8_798_000_000).as_str())
+    );
+    assert_ne!(net["floor.mass"], whole["floor.mass"]);
+    assert_eq!(net["floor.perimeter"], whole["floor.perimeter"]);
+    let filled = s
+        .filled(&anna, &project, &model, &i("F-900"))
+        .await
+        .unwrap();
+    let cut_by = serde_json::to_value(filled.cut_by.unwrap()).unwrap();
+    assert_eq!(cut_by["recesses"].as_array().unwrap().len(), 1);
+    assert_eq!(cut_by["recesses"][0]["key"], "P-900");
+}
+
 /// Through the server's commands on the stand-in: a floor sloped by `floor.slope` shows its
 /// lowest and highest points and its sloped top area (exact where its arrow is whole, as 3 in 4),
 /// built as the box between them; its slope cleared, the rows are gone; a floor given slab edges

@@ -730,6 +730,7 @@ dependencies = [
  "jsonschema",
  "kit-core",
  "num-bigint",
+ "num-traits",
  "serde_json",
  "sha2",
 ]

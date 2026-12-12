@@ -418,6 +418,21 @@ impl Context {
         ty: Option<&ElementType>,
         cuts: &[Vec<[i64; 2]>],
     ) -> Result<ElementView, String> {
+        self.view_recessed(element, ty, cuts, &[])
+    }
+
+    /// [`Context::view_cut`] of a floor or a ceiling that the voids `recesses` of the families on
+    /// it cut too, so its quantities are net of them ([`crate::slabs::read_only_view_recessed`]).
+    ///
+    /// # Errors
+    /// As [`Context::view`].
+    pub fn view_recessed(
+        &self,
+        element: &Element,
+        ty: Option<&ElementType>,
+        cuts: &[Vec<[i64; 2]>],
+        recesses: &[crate::kernel::Recess],
+    ) -> Result<ElementView, String> {
         let category = Self::category_of_element(element);
         let mut worked = self.worked(element, ty)?;
         let mut parameters = Vec::new();
@@ -475,11 +490,12 @@ impl Context {
             });
         }
         // A floor's area, perimeter, volume and mass, worked out and never stored.
-        parameters.extend(crate::slabs::read_only_view_cut(
+        parameters.extend(crate::slabs::read_only_view_recessed(
             element,
             ty,
             &self.units,
             cuts,
+            recesses,
         ));
         // A roof's areas, pitch, ridge, volume and mass, the same way.
         parameters.extend(crate::roofs::read_only_view(element, ty, &self.units));

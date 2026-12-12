@@ -33,6 +33,7 @@
     reason = "each test file that includes the suite runs the cases it needs"
 )]
 
+pub mod families_on_floors;
 pub mod stacked;
 
 use construct_model::geometry::{Built, Geometry, Mesh, Recipe};
@@ -3422,8 +3423,8 @@ pub fn an_opening_in_a_floor_is_refused_by_name<E: Engine + Send + 'static>(make
             "a door",
             one("D-1", &door),
             "NotAnOpening",
-            "door D-1: a door.single is not cut through a floor; only an opening.floor or a shaft \
-             is",
+            "door D-1: a door.single is not cut through a floor; only an opening.floor, a shaft \
+             or a placed family is",
         ),
     ];
     let edition = k.edition();

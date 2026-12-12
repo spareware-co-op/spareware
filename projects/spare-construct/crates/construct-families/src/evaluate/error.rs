@@ -49,6 +49,8 @@ pub enum Place {
     Engine,
     /// What the recipe is hosted on, and the opening it cuts there.
     Hosting,
+    /// A void.
+    Void(Key),
 }
 
 impl fmt::Display for Place {
@@ -66,6 +68,7 @@ impl fmt::Display for Place {
             Self::Step(key) => write!(f, "step {key}"),
             Self::Engine => f.write_str("the geometry engine"),
             Self::Hosting => f.write_str("hosting"),
+            Self::Void(key) => write!(f, "void {key}"),
         }
     }
 }
@@ -180,6 +183,13 @@ pub enum Reason {
     /// turns, has an edge along neither of its sketch's axes (piece A83: only upright boxes keep
     /// their faces flat at such an angle; interim, the build module's header says until when).
     UprightNotSquare,
+    /// A void's outline has no area: its corners lie along one line.
+    NoArea,
+    /// A void on an upright plane (`xz` or `yz`) has an edge along neither of its sketch's axes.
+    /// A void is cut as upright prisms, so that every corner it leaves in what it cuts is a grid
+    /// point at any angle; a sloped edge on an upright plane has no such prisms (interim, the
+    /// voids module's header says until when).
+    VoidNotSquare,
 }
 
 impl fmt::Display for Reason {
@@ -247,6 +257,12 @@ impl fmt::Display for Reason {
                  sketch's axes, and such a profile is built only turned by quarter turns, not \
                  seated at another angle",
             ),
+            Self::NoArea => f.write_str("its outline has no area"),
+            Self::VoidNotSquare => f.write_str(
+                "the void is on an upright plane and has an edge along neither of its sketch's \
+                 axes, and a void is cut only as upright prisms: draw it on a level plane, or \
+                 with every edge along an axis",
+            ),
         }
     }
 }
@@ -270,6 +286,11 @@ impl EvalError {
             place,
             reason,
         }))
+    }
+
+    /// `reason` at the void `key`.
+    pub(crate) fn at_void(key: &Key, reason: Reason) -> Self {
+        Self::new(Place::Void(key.clone()), reason)
     }
 
     /// The same error, while building `step`.

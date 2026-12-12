@@ -12,9 +12,11 @@
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
 //! | `family.place` | `element`, `family` (its permanent id, such as `library.doors-windows.fixed-window`), `type` (its key, such as `w1200x1200`), `host` (a wall), `side` (`exterior` or `interior`), `along` (from the wall's start to the middle of the opening), `up` (default 0), `values` (instance values by parameter key, typed text), `name` (default the id) | A new element, hosted on that side of the wall, in its family's category |
+//! | `family.place` of a family hosted on a floor or a ceiling | `element`, `family`, `type`, `host` (a floor, for one hosted on a floor; a floor or a ceiling, for one hosted on a ceiling), `x` and `y` (the point of the model its origin is put at, any length), `turn` (any angle; default none), `values`, `name` | A new element on the floor's top, or on the underside of the floor or ceiling, at that point in its host's frame, turned |
 //! | `family.retype` | `element`, `type` | The element: its type |
-//! | `family.move` | `element`, and any of `along`, `up`, `host`, `side` | The element: its place on its wall, or on another wall |
+//! | `family.move` | `element`, and any of `along`, `up`, `host`, `side`; for one on a floor or a ceiling, any of `x`, `y` and `host` | The element: its place on its wall, or on another wall; on its floor or ceiling, or on another, at the point given or the one it is at |
 //! | `family.flip` | `element` | The element: on the wall's other side, at the same place along it |
+//! | `family.turn` | `element`, `turn` (an angle) | The element: turned about its z axis to that angle, anticlockwise seen from above; whole quarter turns for one standing on a level, any angle for one on a floor or a ceiling |
 //! | `family.set` | `element`, `values` (by parameter key, typed text; `null` takes the value away) | The element: its instance values, such as a window's sill height |
 //! | `family.delete` | `element` | Its pointer goes, and its claim |
 //!
@@ -36,9 +38,23 @@
 //! Each is refused, as its result and in words, when the wall is missing or is not a wall, the
 //! side is not one of its sides, the family or type is not in the library, an offset or an
 //! instance value is not what it takes (the type's own values are changed by changing the type),
-//! the element is not a placed family or is not there, another person is working on it, or the
-//! family would not fit its wall, in the kernel builder's own words naming it (`"family F-1: it
-//! lies outside its wall: ..."`), on every edition. Nothing is written by a refused command.
+//! the element is not a placed family or is not there, another person is working on it, the
+//! family has voids its host does not cut yet (`voids_cut`: a wall, a face or nothing, until
+//! the pieces of job 14.17 that cut them land), or the family would not fit its wall, in the
+//! kernel builder's own words naming it (`"family F-1: it lies outside its wall: ..."`), on every
+//! edition. Nothing is written by a refused command.
+//!
+//! A family hosted on a floor or a ceiling (a floor waste, a recessed light: job 14.17, piece
+//! A148) is put at a point of the model on its host, held in its host's frame (construct-regen's
+//! `Hosting::AtPoint`), so it moves with its host. Its point is any point of the model (a length
+//! need not be whole millimetres) and its turn any angle; `family.turn` turns it and `family.move`
+//! moves it on its host or onto another (at the same point, unless one is given), each fitted
+//! again. Its
+//! fit is the floor builder's own (each void of it fitted inside the floor, clear of the floor's
+//! holes, its openings and the shafts through it), so one whose void would cross the floor's edge
+//! or meet an opening is refused in the builder's words naming it, as is one on a sloped or
+//! shape-edited floor (`ShapedFloorCut`). It has no side to flip to, and is refused a side, a
+//! position along a wall, a height and a level, in words.
 //!
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` of a placed
 //! family and `element.set`, `element.move` and `element.delete` of one are refused, naming the
@@ -66,7 +82,7 @@ use construct_families::{ContentId, Hosting as FamilyHosting, Key, Recipe as Fam
 use construct_levels::Tie;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
-use construct_params::{Definition, Holder, Kind, Units, Value};
+use construct_params::{Angle, Definition, Holder, Kind, Length, Units, Value};
 use construct_regen::families::{self, Heading, Instance, Library};
 use construct_regen::hosting::{self as placing, Hosting};
 use construct_regen::parameters::At;
@@ -89,7 +105,7 @@ pub const RETYPE: &str = "family.retype";
 pub const MOVE: &str = "family.move";
 /// Puts a placed family on the other side of its wall.
 pub const FLIP: &str = "family.flip";
-/// Turns a placed family that stands on a level.
+/// Turns a placed family that stands on a level, or sits on a floor or a ceiling.
 pub const TURN: &str = "family.turn";
 /// Sets the values a placed family holds itself.
 pub const SET: &str = "family.set";
@@ -389,7 +405,10 @@ pub async fn apply<T: Txn>(
         RETYPE => retype(txn, project, document, &before, &args).await?,
         MOVE => move_to(txn, project, document, &before, &args).await?,
         FLIP => flip(txn, project, document, &before).await?,
-        TURN => turn_to(&before, &args),
+        TURN => match turn_to(&before, &args) {
+            Ok(after) => refit(txn, project, document, after).await?,
+            Err(why) => Err(why),
+        },
         SET => set_values(txn, project, document, &before, &args).await?,
         other => Err(format!("Unknown command {other}.")),
     };
@@ -454,8 +473,12 @@ async fn place<T: Txn>(txn: &mut T, project: &Id, edit: &Edit, args: Args) -> An
         }
         Err(why) => return Ok(Err(why)),
     }
+    if let Err(why) = voids_cut(recipe) {
+        return Ok(Err(why));
+    }
     let category = category_of(recipe);
-    let hosting = recipe.hosting.clone();
+    let on = at_point(&recipe.hosting);
+    let standing = recipe.hosting == FamilyHosting::Unhosted;
     let prepared = Prepared {
         id,
         recipe: Arc::new(stored.recipe.clone()),
@@ -463,16 +486,239 @@ async fn place<T: Txn>(txn: &mut T, project: &Id, edit: &Edit, args: Args) -> An
         category,
         loaded,
     };
-    match hosting {
-        FamilyHosting::Unhosted => stand(txn, project, edit, &args, prepared).await,
-        FamilyHosting::Wall { .. } | FamilyHosting::Face => {
-            hang(txn, project, edit, &args, prepared).await
-        }
-        FamilyHosting::Floor => Ok(Err(format!(
-            "{} is hosted on a floor, which is not placed yet.",
-            prepared.recipe.name
-        ))),
+    match on {
+        Some(on) => rest(txn, project, edit, &args, prepared, on).await,
+        None if standing => stand(txn, project, edit, &args, prepared).await,
+        // On a wall: in it (a door, a window) or on its face (casework, a fixture).
+        None => hang(txn, project, edit, &args, prepared).await,
     }
+}
+
+/// How a family put at a point on its host sits there, as a refusal says it (`sits on a floor`),
+/// by what its family is hosted on: none for a family on a wall or standing on a level. Which face
+/// of which host it sits on is its host's kind's to say (construct-api's `hosting::seat_for`).
+fn at_point(hosting: &FamilyHosting) -> Option<&'static str> {
+    match hosting {
+        FamilyHosting::Floor => Some("sits on a floor"),
+        FamilyHosting::Ceiling => Some("hangs from a floor or a ceiling"),
+        _ => None,
+    }
+}
+
+/// The host a placed family at a point is on, the face it sits on by its persistent name, and its
+/// point in its host's frame.
+fn on_slab(element: &Element) -> Option<(Id, String, [Length; 2])> {
+    match placing::read(element) {
+        Ok(Some(Hosting::AtPoint { host, face, x, y })) => Some((host, face, [x, y])),
+        _ => None,
+    }
+}
+
+/// The point `point` of the model in the frame of `host`: what a family on it holds as its point
+/// ([`placing::write_at_point`]).
+fn offsets(host: &Element, point: [Length; 2]) -> Result<[Length; 2], String> {
+    let less = |at: Length, mm: i64| {
+        Length::checked_from_mm(mm)
+            .and_then(|origin| at.checked_sub(origin))
+            .ok_or_else(|| format!("The point is too far from {}.", host.name))
+    };
+    let [x, y] = point;
+    Ok([less(x, host.placement.x)?, less(y, host.placement.y)?])
+}
+
+/// The point `at` of `host`'s frame in the model: where a family on it at `at` is.
+fn in_model(host: &Element, at: [Length; 2]) -> Result<[Length; 2], String> {
+    let more = |at: Length, mm: i64| {
+        Length::checked_from_mm(mm)
+            .and_then(|origin| at.checked_add(origin))
+            .ok_or_else(|| format!("The point is too far from {}.", host.name))
+    };
+    let [x, y] = at;
+    Ok([more(x, host.placement.x)?, more(y, host.placement.y)?])
+}
+
+/// `family.place` of a family hosted on a floor or a ceiling: at the point `x`, `y` of the model,
+/// on the top of the floor `host`, or on the underside of the floor or ceiling `host`, turned by
+/// `turn`.
+async fn rest<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    edit: &Edit,
+    args: &Args,
+    prepared: Prepared,
+    sits: &str,
+) -> Answer {
+    let document = &edit.target;
+    let name = &prepared.recipe.name;
+    if args.side.is_some() || args.along.is_some() || args.up.is_some() || args.level.is_some() {
+        return Ok(Err(format!(
+            "{name} {sits}: it takes the one it is on (host), a point (x and y) and a turn, not a \
+             side, a position along a wall, a height or a level."
+        )));
+    }
+    let Some(host_id) = args.host.clone() else {
+        return Ok(Err(format!(
+            "{name} {sits}: which one? Name it as its host."
+        )));
+    };
+    let (Some(x), Some(y)) = (&args.x, &args.y) else {
+        return Ok(Err(format!(
+            "{name} needs the point it is put at: x and y."
+        )));
+    };
+    let point = match (length("The point's x", x), length("The point's y", y)) {
+        (Ok(x), Ok(y)) => [x, y],
+        (Err(why), _) | (_, Err(why)) => return Ok(Err(why)),
+    };
+    let heading = match args.turn.as_deref().map(heading_in).transpose() {
+        Ok(heading) => heading.unwrap_or_default(),
+        Err(why) => return Ok(Err(why)),
+    };
+    let what = format!("{name} {sits}");
+    let wants = prepared.recipe.hosting.clone();
+    let host = match hosting::seat_for(txn, project, document, (&host_id, wants), &what).await? {
+        Ok(host) => host,
+        Err(why) => return Ok(Err(why)),
+    };
+    let [x, y] = match offsets(&host.record, point) {
+        Ok(at) => at,
+        Err(why) => return Ok(Err(why)),
+    };
+    let mut props = BTreeMap::new();
+    props.insert(
+        CATEGORY_KEY.to_owned(),
+        records::write_category(prepared.category),
+    );
+    // On its host's level: tied as its host's base is.
+    let base = match construct_levels::base_of(&host.record) {
+        Ok(base) => base,
+        Err(e) => return Ok(Err(e.to_string())),
+    };
+    construct_levels::write_base(&mut props, base.as_ref());
+    heading.write(&mut props);
+    let mut element = Element {
+        id: prepared.id.clone(),
+        document: document.clone(),
+        kind: kind_of(prepared.category).to_owned(),
+        name: args.name.clone().unwrap_or_else(|| prepared.id.to_string()),
+        level: 0,
+        placement: host.record.placement,
+        recipe: prepared.placed,
+        props,
+        references: Vec::new(),
+    };
+    placing::write_at_point(&mut element, &host_id, &host.face, x, y);
+    element.placement = match fit(txn, project, document, &host, &element).await? {
+        Ok(placement) => placement,
+        Err(why) => return Ok(Err(why)),
+    };
+    write_new(txn, project, document, &element, prepared.loaded).await
+}
+
+/// What a placed family at a point is hosted on, by its family, and how it sits, as a refusal
+/// says it (`Floor waste sits on a floor`). The inner error is why its family does not say, in
+/// words.
+async fn sits_on<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    element: &Element,
+) -> Result<Result<(String, FamilyHosting), String>, StoreError> {
+    let recipe = match instance_of(txn, project, document, element).await? {
+        Ok((_, recipe)) => recipe,
+        Err(why) => return Ok(Err(why)),
+    };
+    Ok(match at_point(&recipe.hosting) {
+        Some(sits) => Ok((format!("{} {sits}", recipe.name), recipe.hosting.clone())),
+        None => Err(format!(
+            "{}'s family, {}, is hosted on neither a floor nor a ceiling.",
+            element.name, recipe.name
+        )),
+    })
+}
+
+/// `family.move` of a family on a floor or a ceiling: another point of the model (`x`, `y`, each
+/// kept when left out), or another floor or ceiling (`host`) at the same point or at the point
+/// given.
+async fn rest_to<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    before: &Element,
+    (host_id, face, at): (Id, String, [Length; 2]),
+    args: &Args,
+) -> Result<Result<Element, String>, StoreError> {
+    let name = &before.name;
+    if args.side.is_some() || args.along.is_some() || args.up.is_some() || args.level.is_some() {
+        return Ok(Err(format!(
+            "{name} is on a floor or a ceiling: move it to another point (x and y) or onto \
+             another (host), not along a wall, up it or to a level."
+        )));
+    }
+    if args.x.is_none() && args.y.is_none() && args.host.is_none() {
+        return Ok(Err(
+            "A move needs a point (x and y) or another floor or ceiling (host).".to_owned(),
+        ));
+    }
+    let Some((_, old)) = records::read_element(txn, project, document, &host_id).await? else {
+        return Ok(Err(format!(
+            "{name}'s host {host_id} is not in this model."
+        )));
+    };
+    // Where it is in the model, but for each coordinate given.
+    let mut point = match in_model(&old, at) {
+        Ok(point) => point,
+        Err(why) => return Ok(Err(why)),
+    };
+    for (slot, (typed, what)) in point
+        .iter_mut()
+        .zip([(&args.x, "The point's x"), (&args.y, "The point's y")])
+    {
+        if let Some(typed) = typed {
+            match length(what, typed) {
+                Ok(given) => *slot = given,
+                Err(why) => return Ok(Err(why)),
+            }
+        }
+    }
+    let new_host = args.host.clone().unwrap_or_else(|| host_id.clone());
+    // On the face it is on, or on the face of another host its family sits on.
+    let host = if new_host == host_id {
+        hosting::point_for(txn, project, document, &host_id, &face).await?
+    } else {
+        match sits_on(txn, project, document, before).await? {
+            Ok((what, wants)) => {
+                hosting::seat_for(txn, project, document, (&new_host, wants), &what).await?
+            }
+            Err(why) => Err(why),
+        }
+    };
+    let host = match host {
+        Ok(host) => host,
+        Err(why) => return Ok(Err(why)),
+    };
+    let [x, y] = match offsets(&host.record, point) {
+        Ok(at) => at,
+        Err(why) => return Ok(Err(why)),
+    };
+    let mut after = before.clone();
+    placing::write_at_point(&mut after, &new_host, &host.face, x, y);
+    if new_host != host_id {
+        // On its new host's level, as it was put on its first one's.
+        let base = match construct_levels::base_of(&host.record) {
+            Ok(base) => base,
+            Err(e) => return Ok(Err(e.to_string())),
+        };
+        construct_levels::write_base(&mut after.props, base.as_ref());
+    }
+    let after = match place_in(txn, project, document, &host, after).await? {
+        Ok(after) => after,
+        Err(why) => return Ok(Err(why)),
+    };
+    if after == *before {
+        return Ok(Err(format!("{name} is already there.")));
+    }
+    Ok(Ok(after))
 }
 
 /// `family.place` of a family hosted on a wall: on a side of the wall, `along` it from its start.
@@ -547,6 +793,33 @@ async fn hang<T: Txn>(
     write_new(txn, project, document, &element, prepared.loaded).await
 }
 
+/// Whether what a family `recipe` is hosted on cuts its voids yet: a family with voids is placed
+/// only where a builder cuts them, never to cut nothing. A wall, a wall's face and a family hosted
+/// on nothing (a void family, which cuts only what it is told to) cut no void until the pieces of
+/// job 14.17 that cut them land; a family on a floor or a ceiling is refused on its own (not
+/// placed yet). The error is the refusal, naming the family and the job.
+pub(crate) fn voids_cut(recipe: &FamilyRecipe) -> Result<(), String> {
+    if recipe.voids.is_empty() {
+        return Ok(());
+    }
+    let name = &recipe.name;
+    match recipe.hosting {
+        FamilyHosting::Floor | FamilyHosting::Ceiling => Ok(()),
+        FamilyHosting::Unhosted => Err(format!(
+            "{name} has voids and is hosted on nothing: it is a void family, which cuts only what \
+             it is told to, and telling it is not built yet (job 14.17), so it is not placed."
+        )),
+        FamilyHosting::Wall { .. } => Err(format!(
+            "{name} has voids, which its wall does not cut yet (job 14.17): a wall cuts a \
+             family's opening only, so placed, its voids would cut nothing."
+        )),
+        FamilyHosting::Face => Err(format!(
+            "{name} has voids, which the face it hangs on does not cut yet (job 14.17): placed, \
+             they would cut nothing."
+        )),
+    }
+}
+
 /// What a wall hosts, as a refusal says it: the family's own words for what is hung on it.
 fn what_hosts(recipe: &FamilyRecipe) -> &'static str {
     if recipe.hosting == FamilyHosting::Face {
@@ -591,18 +864,31 @@ fn whole_mm(what: &str, typed: &str) -> Result<i64, String> {
     })
 }
 
-/// A typed angle, with the metric display settings, as a heading. Interim: only whole quarter
-/// turns are built ([`Heading::quarter_turn`]), so any other angle is refused here in words.
+/// A typed angle, with the metric display settings, as a heading: any angle, as a family at a
+/// point on its host is built (construct-regen's `hosting::point`).
 fn heading_in(typed: &str) -> Result<Heading, String> {
     let id = Id::parse("family-turn").map_err(|e| e.to_string())?;
     let definition = Definition::new(id, "The turn", Kind::Angle, Holder::Instance)
         .map_err(|e| e.to_string())?;
-    let heading = match definition.parse(typed, &units()) {
-        Ok(Value::Angle(angle)) => Heading::of(angle),
-        Ok(_) => return Err("The turn takes an angle.".to_owned()),
-        Err(e) => return Err(e.to_string()),
-    };
+    match definition.parse(typed, &units()) {
+        Ok(Value::Angle(angle)) => Ok(Heading::of(angle)),
+        Ok(_) => Err("The turn takes an angle.".to_owned()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// A typed angle a family standing on a level is turned by, as a heading. Interim: such a family
+/// is built only at whole quarter turns ([`Heading::quarter_turn`]), so any other angle is refused
+/// here in words.
+fn quarter_in(typed: &str) -> Result<Heading, String> {
+    let heading = heading_in(typed)?;
     heading.quarter_turn().map(|_| heading)
+}
+
+/// Whether two headings face the same way: their angles the same, whole turns dropped.
+fn same_way(one: Heading, other: Heading) -> bool {
+    const WHOLE_TURN: i64 = 360 * Angle::UNITS_PER_DEGREE;
+    one.angle().units().rem_euclid(WHOLE_TURN) == other.angle().units().rem_euclid(WHOLE_TURN)
 }
 
 /// The level a standing family stands on and its offset above it, as `level` and `offset` say
@@ -653,7 +939,7 @@ async fn stand<T: Txn>(
         (Ok(x), Ok(y)) => (x, y),
         (Err(why), _) | (_, Err(why)) => return Ok(Err(why)),
     };
-    let heading = match args.turn.as_deref().map(heading_in).transpose() {
+    let heading = match args.turn.as_deref().map(quarter_in).transpose() {
         Ok(heading) => heading.unwrap_or_default(),
         Err(why) => return Ok(Err(why)),
     };
@@ -757,9 +1043,11 @@ async fn stand_to<T: Txn>(
     Ok(Ok(after))
 }
 
-/// `family.turn`: a family that stands on a level, turned to `turn` about its z axis.
+/// `family.turn`: a family that stands on a level, or sits on a floor or a ceiling, turned to
+/// `turn` about its z axis (then fitted again on its floor or ceiling, [`refit`]).
 fn turn_to(before: &Element, args: &Args) -> Result<Element, String> {
-    if !is_standing(before) {
+    let at_point = on_slab(before).is_some();
+    if !is_standing(before) && !at_point {
         return Err(format!(
             "{} is hosted on a wall, which turns it: flip it to the wall's other side with family.flip.",
             before.name
@@ -768,10 +1056,12 @@ fn turn_to(before: &Element, args: &Args) -> Result<Element, String> {
     let Some(typed) = &args.turn else {
         return Err("Which turn? Give the angle it should face, such as 90 degrees.".to_owned());
     };
-    let heading = heading_in(typed)?;
-    let current = Heading::read(before)?;
-    let (new, old) = (heading.quarter_turn()?, current.quarter_turn()?);
-    if new == old {
+    let heading = if at_point {
+        heading_in(typed)?
+    } else {
+        quarter_in(typed)?
+    };
+    if same_way(heading, Heading::read(before)?) {
         return Err(format!("{} already faces that way.", before.name));
     }
     let mut after = before.clone();
@@ -882,6 +1172,9 @@ async fn move_to<T: Txn>(
     if is_standing(before) {
         return stand_to(txn, project, document, before, args).await;
     }
+    if let Some(on) = on_slab(before) {
+        return rest_to(txn, project, document, before, on, args).await;
+    }
     if args.along.is_none() && args.up.is_none() && args.host.is_none() && args.side.is_none() {
         return Ok(Err(
             "A move needs a position along the wall, a height, another wall or another side."
@@ -942,6 +1235,12 @@ async fn flip<T: Txn>(
     document: &Id,
     before: &Element,
 ) -> Result<Result<Element, String>, StoreError> {
+    if on_slab(before).is_some() {
+        return Ok(Err(format!(
+            "{} is on a floor or a ceiling, which has no other side for it: turn it with family.turn.",
+            before.name
+        )));
+    }
     let what = what_of(txn, project, document, before).await?;
     let (host_id, face, along, up) = match hosted_on(before) {
         Ok(found) => found,
@@ -1007,7 +1306,8 @@ async fn set_values<T: Txn>(
     refit(txn, project, document, after).await
 }
 
-/// `after`, checked against the wall it is on now: where it sits, or why not.
+/// `after`, checked against the wall, the floor or the ceiling it is on now: where it sits, or why
+/// not.
 async fn refit<T: Txn>(
     txn: &mut T,
     project: &Id,
@@ -1016,6 +1316,12 @@ async fn refit<T: Txn>(
 ) -> Result<Result<Element, String>, StoreError> {
     if is_standing(&after) {
         return Ok(Ok(after));
+    }
+    if let Some((host_id, face, _)) = on_slab(&after) {
+        return match hosting::point_for(txn, project, document, &host_id, &face).await? {
+            Ok(host) => place_in(txn, project, document, &host, after).await,
+            Err(why) => Ok(Err(why)),
+        };
     }
     let what = what_of(txn, project, document, &after).await?;
     let (host_id, face, _, _) = match hosted_on(&after) {
@@ -1097,10 +1403,16 @@ pub async fn generic_rules<T: Txn>(
         return Ok(Ok(()));
     }
     let name = &record.name;
+    let at_point = matches!(placing::read(&record), Ok(Some(Hosting::AtPoint { .. })));
     Ok(Err(match what {
         "element.delete" => format!("{name} is a placed family: delete it with family.delete."),
         "element.set" => format!(
             "{name} is a placed family: change its type with family.retype or its values with family.set."
+        ),
+        // One at a point on a floor or a ceiling is moved to another point or host, and turned,
+        // by its own commands, its point and turn checked on its host; modify.move moves it too.
+        _ if at_point => format!(
+            "{name} is a placed family: move it to another point, or onto another floor or ceiling, with family.move."
         ),
         _ => format!(
             "{name} is a placed family: move it along its wall or to another wall with family.move."
@@ -1180,6 +1492,7 @@ fn hosting_name(hosting: &FamilyHosting) -> &'static str {
         FamilyHosting::Unhosted => "unhosted",
         FamilyHosting::Wall { .. } => "wall",
         FamilyHosting::Floor => "floor",
+        FamilyHosting::Ceiling => "ceiling",
         FamilyHosting::Face => "face",
     }
 }

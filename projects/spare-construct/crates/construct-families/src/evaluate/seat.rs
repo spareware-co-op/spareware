@@ -11,7 +11,9 @@
 //!
 //! - `base.x + nearest(((at.x + x) * way.x - (at.y + y) * way.y) / L)`,
 //! - `base.y + nearest(((at.x + x) * way.y + (at.y + y) * way.x) / L)`,
-//! - `z`, its height unchanged,
+//! - `z + lift`, its height raised by the seat's `lift`, whole steps (none but for a family whose
+//!   origin sits between whole millimetres up its host, piece A146: its placement holds the
+//!   millimetres and its seat the rest),
 //!
 //! where `nearest` is the nearest whole step, a half away from zero ([`nearest`]). That is the one
 //! rounding: each coordinate is worked out from whole numbers and rounded once, never from another
@@ -50,6 +52,7 @@ pub struct Seat {
     way: [i64; 2],
     base: [i64; 2],
     at: [i64; 2],
+    lift: i64,
 }
 
 /// The nearest whole number to `n / sqrt(dd)`, a half away from zero; `dd` above zero.
@@ -65,7 +68,12 @@ impl Seat {
     /// and to its left); `None` for a way of no length.
     #[must_use]
     pub fn new(way: [i64; 2], base: [i64; 2], at: [i64; 2]) -> Option<Seat> {
-        (way != [0, 0]).then_some(Seat { way, base, at })
+        (way != [0, 0]).then_some(Seat {
+            way,
+            base,
+            at,
+            lift: 0,
+        })
     }
 
     /// The plan direction the family's x axis runs along.
@@ -84,6 +92,19 @@ impl Seat {
     #[must_use]
     pub fn at(&self) -> [i64; 2] {
         self.at
+    }
+
+    /// The seat raised by `lift` grid steps: every point it puts is that much higher (this
+    /// module's header).
+    #[must_use]
+    pub fn lifted(self, lift: i64) -> Seat {
+        Seat { lift, ..self }
+    }
+
+    /// How far it raises every point it puts, in grid steps.
+    #[must_use]
+    pub fn lift(&self) -> i64 {
+        self.lift
     }
 
     /// Whether its way runs along an axis: a quarter turn, so every point lands exactly.
@@ -124,12 +145,13 @@ impl Seat {
         ])
     }
 
-    /// A grid point of the family's frame seated, its height kept.
+    /// A grid point of the family's frame seated, its height raised by its lift.
     pub(crate) fn point(&self, p: P3) -> Result<P3, Reason> {
         let [x, y] = self
             .plan([p.x.get(), p.y.get()])
             .ok_or(Reason::OutOfRange)?;
-        P3::new(x, y, p.z.get()).map_err(|_| Reason::OutOfRange)
+        let z = p.z.get().checked_add(self.lift).ok_or(Reason::OutOfRange)?;
+        P3::new(x, y, z).map_err(|_| Reason::OutOfRange)
     }
 }
 
@@ -176,6 +198,25 @@ mod tests {
         assert!(!angled.is_square());
         assert_eq!(angled.vector([1, 0]), None);
         assert_eq!(angled.vector([0, 0]), Some([0, 0]));
+    }
+
+    /// A lifted seat raises every point it puts by its lift and moves nothing in plan; a seat is
+    /// made unlifted.
+    #[test]
+    fn a_lifted_seat_raises_every_point_by_its_lift() {
+        let seat = Seat::new([0, 1], [10, 20], [0, 0]).unwrap();
+        assert_eq!(seat.lift(), 0);
+        let lifted = seat.clone().lifted(-3_200);
+        assert_eq!(lifted.lift(), -3_200);
+        assert_eq!(lifted.plan([5, 7]), seat.plan([5, 7]));
+        let p = P3::new(5, 7, 100).unwrap();
+        let up = lifted.point(p).unwrap();
+        assert_eq!(
+            [up.x.get(), up.y.get(), up.z.get()],
+            [10 - 7, 20 + 5, 100 - 3_200]
+        );
+        assert_eq!(seat.point(p).unwrap().z.get(), 100);
+        assert_ne!(lifted, seat);
     }
 
     /// On a 3:4:5 way a point on a multiple of five steps lands exactly: (5, 10) along (3, 4) is

@@ -21,20 +21,24 @@ use construct_model::element::Placement;
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{Length, Value};
 
-/// The argument a builder is handed with an element hosted on a wall at an angle: its seat in the
-/// wall's frame (construct-regen's `hosting` says how it is worked out),
-/// `{"way": [x, y], "base": [x, y], "at": [x, y]}` in grid steps. Derived from the host, never
-/// stored.
+/// The argument a builder is handed with an element hosted on a wall at an angle, or a family at a
+/// point on its host that is not a quarter turn on whole millimetres: its seat in the host's frame
+/// (construct-regen's `hosting` says how it is worked out),
+/// `{"way": [x, y], "base": [x, y], "at": [x, y]}` in grid steps, and `"lift": z` where it raises
+/// what it seats ([`Seat::lift`]). Derived from the host, never stored.
 pub const SEAT_ARG: &str = "seat";
 
 /// `recipe` with the seat a builder is handed ([`SEAT_ARG`]).
 #[must_use]
 pub fn with_seat(recipe: &Recipe, seat: &Seat) -> Recipe {
     let mut seated = recipe.clone();
-    seated.args.insert(
-        SEAT_ARG.to_owned(),
-        serde_json::json!({ "way": seat.way(), "base": seat.base(), "at": seat.at() }),
-    );
+    let mut held = serde_json::json!({ "way": seat.way(), "base": seat.base(), "at": seat.at() });
+    if seat.lift() != 0
+        && let Some(object) = held.as_object_mut()
+    {
+        object.insert("lift".to_owned(), serde_json::Value::from(seat.lift()));
+    }
+    seated.args.insert(SEAT_ARG.to_owned(), held);
     seated
 }
 
@@ -42,7 +46,8 @@ pub fn with_seat(recipe: &Recipe, seat: &Seat) -> Recipe {
 ///
 /// # Errors
 ///
-/// `BadSeat` for a seat that is not three pairs of whole grid steps, its way of some length.
+/// `BadSeat` for a seat that is not three pairs of whole grid steps, its way of some length, and
+/// a lift of whole grid steps or none.
 pub fn seat_of(recipe: &Recipe) -> Result<Option<Seat>, GeometryError> {
     let Some(value) = recipe.args.get(SEAT_ARG) else {
         return Ok(None);
@@ -51,13 +56,18 @@ pub fn seat_of(recipe: &Recipe) -> Result<Option<Seat>, GeometryError> {
         code: "BadSeat".to_owned(),
         message: format!(
             "{SEAT_ARG} must be a way, a base and an origin, each two whole numbers of grid \
-             steps, the way of some length"
+             steps, the way of some length, and a lift of whole grid steps or none"
         ),
     };
-    let object = value
-        .as_object()
-        .filter(|object| object.len() == 3)
-        .ok_or_else(bad)?;
+    let object = value.as_object().ok_or_else(bad)?;
+    let lift = match object.get("lift") {
+        None => 0,
+        Some(lift) => lift.as_i64().ok_or_else(bad)?,
+    };
+    let keys = if object.contains_key("lift") { 4 } else { 3 };
+    if object.len() != keys {
+        return Err(bad());
+    }
     let pair = |name: &str| {
         object
             .get(name)
@@ -69,7 +79,7 @@ pub fn seat_of(recipe: &Recipe) -> Result<Option<Seat>, GeometryError> {
             .ok_or_else(bad)
     };
     Seat::new(pair("way")?, pair("base")?, pair("at")?)
-        .map(Some)
+        .map(|seat| Some(seat.lifted(lift)))
         .ok_or_else(bad)
 }
 
