@@ -410,3 +410,7 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, the moved, copied, turned, mirrored and arrayed walls' and doors' included, matches the server's`);
 }
 await shot(ben, 'ben-modify-done');
+// Both plans go back to the zoom fitted to the whole plan, as the section found them, so the next
+// section's points are on the plan.
+for (const page of [anna, ben]) await page.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForTimeout(300);
