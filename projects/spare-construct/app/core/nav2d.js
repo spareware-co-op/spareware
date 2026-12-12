@@ -242,6 +242,15 @@ const movedFrom = (back, from) => [...back, from].slice(-MOST_BACK);
 const doubled = (first, second) =>
   Boolean(first) && second.at - first.at < DOUBLE_MS && Math.hypot(second.x - first.x, second.y - first.y) < DOUBLE_PX;
 
+/** The last two presses on the page, oldest first, after `press`: each the host of the view ZR took it
+ *  on, or null for a press ZR did not take. A double click is made of the last two presses. */
+const pressedLast = (presses, press) => [...presses, press].slice(-2);
+
+/** The host of the view ZR took one of the last two presses on, or null: a double click made of a
+ *  press ZR took is ZR's, however long the press was held (the browser counts the two clicks from
+ *  when they were pressed, so the time since the press is no test). */
+const regionDouble = (presses) => presses.slice(-2).find(Boolean) ?? null;
+
 // --- On the page ---
 
 /** The 2D view on screen, or null. */
@@ -267,8 +276,8 @@ let lastClick = null;
 let region = null;
 /** A press for ZR was heard: the click that follows it is not the view's. */
 let swallowClick = false;
-/** The last press ZR took ({ at, host }): a double click it is part of is not the view's. */
-let regionPress = null;
+/** The last two presses (pressedLast): a double click made of a press ZR took is not the view's. */
+let presses = [];
 
 /** Where the screen point (x, y) is in the drawing's own units, or null while it is not drawn: the
  *  point under it in the place shown now (S.zoom, S.zc), even before the frame that draws that place. */
@@ -474,12 +483,13 @@ function watchForRegion() {
     (event) => {
       if (!regionHolds(event)) {
         swallowClick = false;
+        presses = pressedLast(presses, null);
         return;
       }
       event.preventDefault();
       event.stopImmediatePropagation();
       swallowClick = true;
-      regionPress = { at: event.timeStamp, host: region.view.host() };
+      presses = pressedLast(presses, region.view.host());
       const at = [event.clientX, event.clientY];
       if (region.from) {
         zoomToRegion(at); // the second corner, clicked
@@ -530,12 +540,15 @@ function watchForRegion() {
       true,
     );
   }
-  // Nor is the double click two corners clicked close together make (it would open a section mark).
+  // Nor is a double click made of a press ZR took (two corners clicked close together, or the last
+  // corner and a click straight after it): it would open a section mark. Its target is on the view, or
+  // out of the page when ZR's zoom drew the view again under it.
   window.addEventListener(
     'dblclick',
     (event) => {
-      if (!regionPress || event.timeStamp - regionPress.at > DOUBLE_MS || !regionPress.host.contains(event.target)) return;
-      regionPress = null;
+      const host = regionDouble(presses);
+      if (!host || !(event.target instanceof Node) || (event.target.isConnected && !host.contains(event.target))) return;
+      presses = [];
       event.preventDefault();
       event.stopImmediatePropagation();
     },
@@ -752,5 +765,6 @@ register.menus({
 
 export {
   DRAG_PER_100_PX, FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, NOTCH, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf,
-  movedFrom, panBy, placeForBox, placeOnArrival, pointIn, refit, regionHolds, samePlace, showBox, takeOverNavigation, wheelIntent, zoomAbout, zoomWords,
+  movedFrom, panBy, placeForBox, placeOnArrival, pointIn, pressedLast, refit, regionDouble, regionHolds, samePlace, showBox, takeOverNavigation, wheelIntent, zoomAbout,
+  zoomWords,
 };
