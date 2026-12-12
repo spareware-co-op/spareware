@@ -996,8 +996,8 @@ async fn the_default_wall_types_are_made_through_the_log_and_listed_with_their_l
 }
 
 /// Joins and wrapping chosen through the log (job 6.1): a joint's choice is kept once, by the
-/// wall of the lower ID, and claimed like any other edit; a mitre at a corner is the default and
-/// keeps nothing; a T has nothing to choose and a cross is only ever a butt; joins are allowed or
+/// wall of the lower ID, and claimed like any other edit; a mitre at a corner is kept with no wall
+/// running through (a corner with no choice is a butt, piece A259); a T has nothing to choose and a cross is only ever a butt; joins are allowed or
 /// not at each end; a wall's own wrapping goes over its type's and `type` takes it away; a wall
 /// type's wrapping is its text's version 2. Each is refused in words where it does not apply, and
 /// each is one undo.
@@ -1041,10 +1041,18 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
     let refused = stack.edit_as("ben", "wall.join", butt).await.unwrap_err();
     assert_eq!(refused, "anna is working on this.");
     stack.later();
-    // A mitre at a corner is the default: the choice goes.
+    // A mitre at a corner is kept, no wall running through: a corner with no choice is a butt
+    // (piece A259), so the mitre is a choice like any other.
     let mitre = json!({ "element": "W-1", "with": "W-2", "kind": "mitre" });
     stack.edit_as("ben", "wall.join", mitre).await.unwrap();
-    assert_eq!(joining(&stack.record("W-1").await.unwrap()), None);
+    assert_eq!(
+        joining(&stack.record("W-1").await.unwrap()),
+        Some(json!({ "with": { "W-2": { "kind": "mitre" } } }))
+    );
+    assert_eq!(
+        filled_joins(&stack, "W-1").await["through"].get("W-2"),
+        None
+    );
     // A cross is a butt, either wall first; W-2 keeps it.
     let cross = json!({ "element": "W-4", "with": "W-2", "kind": "butt", "first": "W-4" });
     undone_and_redone(&stack, "wall.join", cross).await;
