@@ -1538,6 +1538,106 @@ async fn the_server_draws_a_door_in_a_wall_at_an_angle_seated_in_its_wall() {
     }
 }
 
+/// A lined concrete wall seen beyond a section, as the two-browser test's section 0168 draws it:
+/// the wall 2000 to 5000 mm along x at y 9500 mm, up to Level 2, a door in it, a corner wall from
+/// its end butting it (the corner wall running through, as 0160 leaves it); sections from x 1000 to
+/// 6000 mm looking to their left, toward the wall. One at y 8000 lies in the seed's north walls
+/// and sees nothing past them; one at y 8800 draws the wall.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lined_wall_beyond_a_section_is_drawn_on_the_kernel() {
+    let (store, files) = (Memory::new(), MemoryFiles::default());
+    let kernel = geometry(Builder::Kernel).unwrap();
+    let s = support::build(&store, &files, kernel).with_drawer(spare_server::geometry::drawer());
+    seed(&store, &s).await.unwrap();
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    let edit = |cmd: &'static str, args: serde_json::Value| {
+        let (s, anna, project, model) = (&s, &anna, &project, &model);
+        async move { s.edit(anna, project, model, cmd, args).await.unwrap() }
+    };
+    let layer = |function: &str, thickness: &str, material: &str| json!({ "function": function, "thickness": thickness, "material": material, "wraps": function == "finish" });
+    edit(
+        "wall.type.create",
+        json!({ "type": "wall-lined-concrete", "name": "Lined concrete", "assembly": {
+            "core": { "exterior": 1, "interior": 2 }, "layers": [
+                layer("finish", "12.5 mm", "plasterboard-gypsum"),
+                layer("structure", "200 mm", "concrete-regular"),
+                layer("finish", "12.5 mm", "plasterboard-gypsum"),
+            ] } }),
+    )
+    .await;
+    edit(
+        "wall.draw",
+        json!({ "element": "W-950", "type": "wall-lined-concrete", "start": ["2000 mm", "9500 mm"],
+                "end": ["5000 mm", "9500 mm"], "level": "1", "top": "2" }),
+    )
+    .await;
+
+    let (_, names, _) = layered(&s, &project, &model, "W-950").await;
+    let exterior = names
+        .iter()
+        .find(|n| n.role == "exterior")
+        .unwrap()
+        .name
+        .clone();
+    edit(
+        "hosted.place",
+        json!({ "element": "D-950", "host": "W-950", "face": exterior, "along": "1050 mm",
+                "recipe": kernel_suite::door_of(900, 2100, "x") }),
+    )
+    .await;
+    edit(
+        "wall.draw",
+        json!({ "element": "W-951", "type": "wall-lined-concrete", "start": ["5000 mm", "9500 mm"],
+                "end": ["5000 mm", "10300 mm"], "level": "1", "top": "2" }),
+    )
+    .await;
+    edit(
+        "wall.join",
+        json!({ "element": "W-950", "with": "W-951", "kind": "butt", "first": "W-951" }),
+    )
+    .await;
+    let drawn = |svg: &str, id: &str| svg.contains(&format!("data-element=\"{id}\""));
+    // At y 8000 the line lies in the seed's north walls (their lines at y 7900, the brick veneer
+    // reaching past 8000): the section cuts them along their length, and their cut face hides
+    // the wall beyond, as a section drawn inside a wall does.
+    edit(
+        "view.create",
+        json!({ "view": "VS-950", "kind": "section", "name": "Section 950", "look": "left",
+            "depth": "10 m", "from": { "x": "1000 mm", "y": "8000 mm" }, "to": { "x": "6000 mm", "y": "8000 mm" } }),
+    )
+    .await;
+    let inside = s
+        .section(&anna, &project, &model, &i("VS-950"))
+        .await
+        .unwrap();
+    assert!(inside.skipped.is_empty(), "{:?}", inside.skipped);
+    assert!(
+        drawn(&inside.svg, "W-102") && drawn(&inside.svg, "W-202"),
+        "the north walls are cut"
+    );
+    assert!(
+        !drawn(&inside.svg, "W-950"),
+        "the wall beyond is hidden behind them"
+    );
+    // At y 8800, clear of the house, it sees the wall beyond: drawn, not left out.
+    edit(
+        "view.create",
+        json!({ "view": "VS-951", "kind": "section", "name": "Section 951", "look": "left",
+            "depth": "10 m", "from": { "x": "1000 mm", "y": "8800 mm" }, "to": { "x": "6000 mm", "y": "8800 mm" } }),
+    )
+    .await;
+    let clear = s
+        .section(&anna, &project, &model, &i("VS-951"))
+        .await
+        .unwrap();
+    assert!(clear.skipped.is_empty(), "{:?}", clear.skipped);
+    assert!(drawn(&clear.svg, "W-950"), "the wall beyond is drawn");
+    assert!(
+        !drawn(&clear.svg, "W-102"),
+        "the house is behind the section"
+    );
+}
+
 /// A section across the house and its south elevation drawn on solidcore, as the page asks for
 /// them: the section cuts the walls it crosses on both levels (their layers hatched), outlines the
 /// inside wall it sees beyond, keeps to its width and names its two levels; the elevation cuts
