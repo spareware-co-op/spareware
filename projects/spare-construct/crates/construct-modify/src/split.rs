@@ -111,6 +111,8 @@ pub fn split(
             // Its start came where it was; its end, new at the cut, is stamped with the split's
             // entry (construct-api's arrivals).
             arrived: [start_arrived, 0],
+            // Each piece keeps the displays as it keeps the choices: read where it meets.
+            display: joining.display.clone(),
         },
     );
     let mut made = with_ends(record, [from, e])?;
@@ -130,6 +132,7 @@ pub fn split(
             // Its end is the wall's own, so it came there when the wall's did; its start, new at
             // the cut, is stamped with the split's entry (construct-api's arrivals).
             arrived: [0, end_arrived],
+            display: joining.display,
         },
     );
 

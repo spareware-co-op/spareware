@@ -931,6 +931,90 @@ async fn walls_drawn_to_meet_are_joined_and_a_change_to_one_rebuilds_the_other()
     assert_eq!(after, before, "a rebuild from empty gives the same joints");
 }
 
+/// Every stroke of a wall's plan lines (`joins.lines`): each layer's pieces' and the outline's.
+fn strokes(joins: &Json) -> Vec<Json> {
+    let lines = &joins["lines"];
+    let mut out: Vec<Json> = lines["outline"].as_array().cloned().unwrap_or_default();
+    for pieces in lines["layers"].as_array().into_iter().flatten() {
+        for piece in pieces.as_array().into_iter().flatten() {
+            out.extend(piece.as_array().cloned().unwrap_or_default());
+        }
+    }
+    out
+}
+
+/// Through the log (job 28.36, piece A215): an L of two walls of one type is cleaned in plan, no
+/// line between them; with Don't clean join kept for the joint (by W-1, the keeper), both walls'
+/// plans stroke every edge of their pieces along the other, and the joint itself is as made;
+/// Clean join is drawn as the view's setting draws it, and so is a display kept by the wall that
+/// is not the keeper (it is not read).
+#[tokio::test]
+async fn a_joint_not_cleaned_strokes_both_walls_whole_in_plan() {
+    let stack = Stack::new().await;
+    let context = context();
+    stack
+        .put(&parameters::table_record(&i(DOCUMENT), &table()).unwrap())
+        .await;
+    stack
+        .put(&wall_type(&context, PARTITION).to_record(&i(DOCUMENT)))
+        .await;
+    let shown = |display: Option<&str>, keeper: bool| {
+        let mut one = wall("W-1", PARTITION, [0, 0], [4000, 0]);
+        let mut two = wall("W-2", PARTITION, [4000, 0], [4000, 3000]);
+        if let Some(display) = display {
+            let (holder, other) = if keeper {
+                (&mut one, "W-2")
+            } else {
+                (&mut two, "W-1")
+            };
+            holder.recipe.args.insert(
+                "joining".to_owned(),
+                json!({ "display": { other: display } }),
+            );
+        }
+        (one, two)
+    };
+    let (one, two) = shown(None, true);
+    stack.put(&one).await;
+    stack.put(&two).await;
+    let clean = [stack.joins("W-1").await, stack.joins("W-2").await];
+    assert_eq!(clean[0]["with"], json!(["W-2"]), "{}", clean[0]);
+
+    let (one, _) = shown(Some("dont-clean"), true);
+    stack.put(&one).await;
+    let whole = [stack.joins("W-1").await, stack.joins("W-2").await];
+    for (k, (was, now)) in clean.iter().zip(&whole).enumerate() {
+        assert_eq!(
+            now["layers"], was["layers"],
+            "wall {k}: the joint is as made"
+        );
+        assert_eq!(now["solid"], was["solid"], "wall {k}: its solids too");
+        let (was, now) = (strokes(was), strokes(now));
+        assert!(
+            now.len() > was.len() && was.iter().all(|s| now.contains(s)),
+            "wall {k}: every cleaned stroke and more ({} then {})",
+            was.len(),
+            now.len()
+        );
+    }
+
+    let (one, _) = shown(Some("clean"), true);
+    stack.put(&one).await;
+    assert_eq!(
+        [stack.joins("W-1").await, stack.joins("W-2").await],
+        clean,
+        "Clean join is the view's setting"
+    );
+    let (one, two) = shown(Some("dont-clean"), false);
+    stack.put(&one).await;
+    stack.put(&two).await;
+    assert_eq!(
+        [stack.joins("W-1").await, stack.joins("W-2").await],
+        clean,
+        "only the keeper's display is read"
+    );
+}
+
 /// Through the log: a door moved from one wall to another is taken off the first wall's list of
 /// what it hosts and put on the second's, and the first is built again with no door in it.
 #[tokio::test]

@@ -82,7 +82,9 @@ pub use assembly::{Assembly, MOST_TOTAL, Side, Zone};
 pub use attach::{ATTACHED, Attached, End, Height, Part, Reach, groups, parts};
 pub use defaults::{DefaultWall, default_wall_types, default_walls};
 pub use error::WallError;
-pub use joining::{Choice, JOINING, JoinKind, Joining, OwnWrap, WRAPPING, WallEnd, keeper};
+pub use joining::{
+    Choice, JOINING, JoinDisplay, JoinKind, Joining, OwnWrap, WRAPPING, WallEnd, keeper,
+};
 pub use joins::{
     Joined, LayerLines, Meeting, Outline, PlanLayer, PlanRegion, PlanWall, Stroke, TOLERANCE,
     band_edges, lines_meet, meeting, plan_lines, sections, solids, through,

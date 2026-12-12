@@ -996,8 +996,9 @@ async fn the_default_wall_types_are_made_through_the_log_and_listed_with_their_l
 }
 
 /// Joins and wrapping chosen through the log (job 6.1): a joint's choice is kept once, by the
-/// wall of the lower ID, and claimed like any other edit; a mitre at a corner is the default and
-/// keeps nothing; a T has nothing to choose and a cross is only ever a butt; joins are allowed or
+/// wall of the lower ID, and claimed like any other edit; a mitre at a corner is kept as any other
+/// choice (a corner with none is a butt, piece A259); a joint's display (job 28.36, piece A215) is
+/// kept apart from its kind, at a corner or a T, and `view` takes it away; a T has nothing to choose and a cross is only ever a butt; joins are allowed or
 /// not at each end; a wall's own wrapping goes over its type's and `type` takes it away; a wall
 /// type's wrapping is its text's version 2. Each is refused in words where it does not apply, and
 /// each is one undo.
@@ -1041,10 +1042,45 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
     let refused = stack.edit_as("ben", "wall.join", butt).await.unwrap_err();
     assert_eq!(refused, "anna is working on this.");
     stack.later();
-    // A mitre at a corner is the default: the choice goes.
+    // A mitre at a corner is kept, with no wall that runs through: a corner with no choice is a
+    // butt, the wall there first running through (piece A259).
     let mitre = json!({ "element": "W-1", "with": "W-2", "kind": "mitre" });
     stack.edit_as("ben", "wall.join", mitre).await.unwrap();
-    assert_eq!(joining(&stack.record("W-1").await.unwrap()), None);
+    assert_eq!(
+        joining(&stack.record("W-1").await.unwrap()),
+        Some(json!({ "with": { "W-2": { "kind": "mitre" } } }))
+    );
+    // Its display, the Wall Joins tool's Don't clean join, is kept beside the kind, which stays;
+    // at a T too, where there is no kind to choose; `view` takes it away again.
+    stack.later();
+    let shown = json!({ "element": "W-2", "with": "W-1", "display": "dont-clean" });
+    undone_and_redone(&stack, "wall.join", shown).await;
+    assert_eq!(
+        joining(&stack.record("W-1").await.unwrap()),
+        Some(json!({
+            "display": { "W-2": "dont-clean" },
+            "with": { "W-2": { "kind": "mitre" } }
+        }))
+    );
+    let tee = json!({ "element": "W-3", "with": "W-1", "display": "clean" });
+    stack.edit("wall.join", tee).await.unwrap();
+    assert_eq!(
+        joining(&stack.record("W-1").await.unwrap()).unwrap()["display"],
+        json!({ "W-2": "dont-clean", "W-3": "clean" })
+    );
+    let both = json!({ "element": "W-1", "with": "W-2", "kind": "butt", "first": "W-2", "display": "view" });
+    stack.edit("wall.join", both).await.unwrap();
+    assert_eq!(
+        joining(&stack.record("W-1").await.unwrap()),
+        Some(json!({
+            "display": { "W-3": "clean" },
+            "with": { "W-2": { "first": "W-2", "kind": "butt" } }
+        }))
+    );
+    let undo = json!({ "element": "W-1", "with": "W-3", "display": "view" });
+    stack.edit("wall.join", undo).await.unwrap();
+    let mitre = json!({ "element": "W-1", "with": "W-2", "kind": "mitre" });
+    stack.edit("wall.join", mitre).await.unwrap();
     // A cross is a butt, either wall first; W-2 keeps it.
     let cross = json!({ "element": "W-4", "with": "W-2", "kind": "butt", "first": "W-4" });
     undone_and_redone(&stack, "wall.join", cross).await;
@@ -1080,6 +1116,22 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
         (
             json!({ "element": "W-1", "with": "W-1", "kind": "butt" }),
             "not joined with itself",
+        ),
+        (
+            json!({ "element": "W-1", "with": "W-2" }),
+            "needs a kind of joint or a display",
+        ),
+        (
+            json!({ "element": "W-1", "with": "W-2", "display": "tidy" }),
+            "not a display of a joint",
+        ),
+        (
+            json!({ "element": "W-1", "with": "W-2", "display": "clean", "first": "W-2" }),
+            "chosen with a kind of joint",
+        ),
+        (
+            json!({ "element": "W-1", "with": "W-9", "display": "clean" }),
+            "do not meet",
         ),
     ] {
         let refused = stack.edit("wall.join", args.clone()).await.unwrap_err();

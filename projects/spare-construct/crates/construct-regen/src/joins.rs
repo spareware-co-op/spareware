@@ -19,6 +19,8 @@
 //!   argument [`JOINING`]: joins allowed or not at each end, and the choice of each joint it
 //!   keeps) and its wrapping at free ends ([`wall_plan::WRAP`]), so the rule makes the joints
 //!   and wraps the ends a person chose (job 6.1).
+//! - A joint a person chose not to clean (construct-walls' [`JoinDisplay`], job 28.36) is made as
+//!   any other, but the plan's lines of each of its two walls are not cleaned against the other.
 //! - [`fill`] also gives the IDs of every wall it read (the walls it meets, and the walls they
 //!   meet): the regenerator lists them in the wall's `reads` row, so a change to any of them
 //!   builds it again.
@@ -55,8 +57,8 @@ use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{Length, Value};
 use construct_walls::joins::join;
 use construct_walls::{
-    AtEnds, Function, JOINING, Joined, Joining, LayerLines, Meeting, PlanLayer, PlanRegion,
-    PlanWall, Stroke, band_edges, plan_lines, sections, solids, through,
+    AtEnds, Function, JOINING, JoinDisplay, Joined, Joining, LayerLines, Meeting, PlanLayer,
+    PlanRegion, PlanWall, Stroke, band_edges, plan_lines, sections, solids, through,
 };
 
 /// The key a curved wall's end line is listed under in a level's [`Grid`]: its ID and the end.
@@ -319,6 +321,36 @@ fn through_arg(walls: &[PlanWall], at: usize) -> serde_json::Map<String, Json> {
     out
 }
 
+/// The lines wall `at` of `walls` strokes in plan (construct-walls' `plan_lines`, each wall's plan
+/// joints in `joined`), with each joint a person chose not to clean (job 28.36, piece A215,
+/// construct-walls' [`JoinDisplay::DontClean`]) drawn whole: the other wall of such a joint is
+/// left out of what this wall's edges are cleaned against, so every edge of this wall's pieces
+/// along it is stroked. Its joints themselves are as made; only the lines change.
+fn cleaned_lines(
+    walls: &[PlanWall],
+    joined: &[Joined],
+    at: usize,
+) -> Option<(LayerLines, Vec<Stroke>)> {
+    let me = walls.get(at)?;
+    let drawn = |k: usize, other: &PlanWall| {
+        k == at
+            || Joining::display_of((&me.id, &me.joining), (&other.id, &other.joining))
+                != Some(JoinDisplay::DontClean)
+    };
+    if walls.iter().enumerate().all(|(k, w)| drawn(k, w)) {
+        return plan_lines(walls, joined, at);
+    }
+    let (kept, plans): (Vec<PlanWall>, Vec<Joined>) = walls
+        .iter()
+        .zip(joined)
+        .enumerate()
+        .filter(|&(k, (w, _))| drawn(k, w))
+        .map(|(_, (w, j))| (w.clone(), j.clone()))
+        .unzip();
+    let mine = kept.iter().position(|w| w.id == me.id)?;
+    plan_lines(&kept, &plans, mine)
+}
+
 /// `arg` (a [`joins_arg`] with joints) given the plan's `lines` (construct-walls' `plan_lines`)
 /// under `lines`, in the element's frame: `{"layers":[[[<stroke>...]...]...],"outline":
 /// [<stroke>...]}`, each stroke two points; `None` only past the grid.
@@ -422,7 +454,7 @@ fn with_bands(
         let plans: Vec<Joined> = (0..walls.len()).map(|k| join(&walls, k)).collect();
         let mut band = joins_arg(plans.get(at)?, origin);
         with_solid(&mut band, &join(&solids(&walls), at), None, origin)?;
-        with_lines(&mut band, plan_lines(&walls, &plans, at), origin)?;
+        with_lines(&mut band, cleaned_lines(&walls, &plans, at), origin)?;
         let Some(Json::Object(mut band)) = band else {
             return None;
         };
@@ -579,7 +611,7 @@ fn joins_of(walls: &[Of], me: &Of, origin: [i64; 2]) -> Option<Json> {
                 let mut arg = joins_arg(plans.get(at)?, origin);
                 with_solid(&mut arg, &solid(&list), None, origin)?;
                 with_through(&mut arg, runs);
-                with_lines(&mut arg, plan_lines(&list, &plans, at), origin)?;
+                with_lines(&mut arg, cleaned_lines(&list, &plans, at), origin)?;
                 // Band by band where a wall of the joint has regions (piece A261); not with a
                 // curved wall, whose joints are its stubs' at every height: a wall with regions
                 // joined so is refused by name (construct-regen's `wall_regions::holds`).

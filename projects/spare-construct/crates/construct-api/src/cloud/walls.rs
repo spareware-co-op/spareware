@@ -130,10 +130,10 @@ use construct_regen::wall_plan::{self, Layered};
 use construct_regen::walls::type_arg;
 use construct_types::{ElementType, Instance, SYSTEM_KEY_PREFIX, TypeError, Types};
 use construct_walls::{
-    Assembly, AtEnds, AtInserts, Choice, Edge, Extends, FLIPPED, Function, JOINING, JoinKind,
-    Joining, LOCATION_LINE, Layer, LocationLine, Meeting, OwnWrap, Region, Rise, SAMPLE, Side,
-    WRAPPING, WallEnd, WallError, Wrapping, assembly_of, default_walls, is_stacked_type, keeper,
-    location_line_value, new_wall_type, parameter_definitions, vertical, with_assembly,
+    Assembly, AtEnds, AtInserts, Choice, Edge, Extends, FLIPPED, Function, JOINING, JoinDisplay,
+    JoinKind, Joining, LOCATION_LINE, Layer, LocationLine, Meeting, OwnWrap, Region, Rise, SAMPLE,
+    Side, WRAPPING, WallEnd, WallError, Wrapping, assembly_of, default_walls, is_stacked_type,
+    keeper, location_line_value, new_wall_type, parameter_definitions, vertical, with_assembly,
 };
 use kit_core::Id;
 use kit_ops::{Change, Claim, ClaimChange, Edit};
@@ -263,6 +263,8 @@ struct Args {
     /// `wall.join`'s wall that runs through.
     #[serde(default, with = "kit_ops::id::option")]
     first: Option<Id>,
+    /// `wall.join`'s display: `view` (the view's setting), `clean` or `dont-clean`.
+    display: Option<String>,
     /// `wall.drag`'s pull, `[x, y]` as typed text: only its part square to the wall's line counts.
     by: Option<[String; 2]>,
     /// `wall.join.end`'s end: `start` or `end`.
@@ -949,20 +951,45 @@ fn joining_of(record: &Element) -> Result<Joining, String> {
     Joining::from_json(record.recipe.args.get(JOINING)).map_err(|e| format!("{}: {e}", record.name))
 }
 
-async fn join<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
-    let sent = (|| {
-        let a = need(args.element.clone(), "a wall")?;
-        let b = need(args.with.clone(), "the wall it meets")?;
-        let kind = need(args.kind.clone(), "a kind of joint")?;
-        let kind = JoinKind::from_key(&kind).ok_or_else(|| {
+/// `wall.join`'s display as sent: `None` for none sent, `Some(None)` for the view's setting.
+type Shown = Option<Option<JoinDisplay>>;
+
+/// What `wall.join` was sent: the two walls, the kind of joint (if one) and the display (if one),
+/// or why it is refused before any wall is read.
+fn join_sent(args: &Args) -> Result<(Id, Id, Option<JoinKind>, Shown), String> {
+    let a = need(args.element.clone(), "a wall")?;
+    let b = need(args.with.clone(), "the wall it meets")?;
+    let kind = match &args.kind {
+        None => None,
+        Some(kind) => Some(JoinKind::from_key(kind).ok_or_else(|| {
             format!("{kind:?} is not a kind of joint: butt, mitre or square-off.")
-        })?;
-        if a == b {
-            return Err("A wall is not joined with itself.".to_owned());
-        }
-        Ok::<_, String>((a, b, kind))
-    })();
-    let (a, b, kind) = match sent {
+        })?),
+    };
+    let display = match args.display.as_deref() {
+        None => None,
+        Some("view") => Some(None),
+        Some(shown) => Some(Some(JoinDisplay::from_key(shown).ok_or_else(|| {
+            format!("{shown:?} is not a display of a joint: view, clean or dont-clean.")
+        })?)),
+    };
+    if kind.is_none() && display.is_none() {
+        return Err("This command needs a kind of joint or a display.".to_owned());
+    }
+    if kind.is_none() && args.first.is_some() {
+        return Err("The wall that runs through is chosen with a kind of joint.".to_owned());
+    }
+    if a == b {
+        return Err("A wall is not joined with itself.".to_owned());
+    }
+    Ok((a, b, kind, display))
+}
+
+/// `wall.join`: the joint of two walls made a kind (`butt`, `mitre` or `square-off`, `first` the
+/// wall that runs through) and drawn a way (`display`), each as the Wall Joins tool chooses
+/// (job 28.36). Kept by the wall of the lower ID. A kind is chosen at a corner or, as a butt, at
+/// a cross; a display at any joint.
+async fn join<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
+    let (a, b, kind, display) = match join_sent(&args) {
         Ok(sent) => sent,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -975,6 +1002,9 @@ async fn join<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Err(refusal) => return Ok(Err(refusal)),
     };
     let met = meeting_of(run.txn, run.project, run.document, (&one, &two), At::Now).await?;
+    let Some(met) = met else {
+        return Ok(Err(format!("{} and {} do not meet.", one.name, two.name)));
+    };
     let first = args.first.clone().unwrap_or_else(|| a.clone());
     if first != a && first != b {
         return Ok(Err(format!(
@@ -982,29 +1012,32 @@ async fn join<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
             one.name, two.name
         )));
     }
-    let choice = match (met, kind) {
-        (None, _) => return Ok(Err(format!("{} and {} do not meet.", one.name, two.name))),
-        (Some(Meeting::Tee { through }), _) => {
+    let choice = match (&met, kind) {
+        (_, None) => None,
+        (Meeting::Tee { through }, Some(_)) => {
             return Ok(Err(format!(
-                "{} and {} meet at a T: {through} runs through, as their layers' priorities \
-                 have it, and there is nothing to choose.",
+                "{} and {} meet at a T: {through} runs through, as their layers' priorities                  have it, and there is nothing to choose.",
                 one.name, two.name
             )));
         }
-        (Some(Meeting::Cross), JoinKind::Mitre | JoinKind::SquareOff) => {
+        (Meeting::Cross, Some(JoinKind::Mitre | JoinKind::SquareOff)) => {
             return Ok(Err(format!(
                 "{} and {} cross: a cross is a butt, one wall running through.",
                 one.name, two.name
             )));
         }
-        (Some(Meeting::Corner), JoinKind::Mitre) if args.first.is_some() => {
+        (Meeting::Corner, Some(JoinKind::Mitre)) if args.first.is_some() => {
             return Ok(Err(
                 "A mitre has no wall that runs through: the two meet on it.".to_owned(),
             ));
         }
-        // A mitre at a corner is the default: nothing is kept.
-        (Some(Meeting::Corner), JoinKind::Mitre) => None,
-        (Some(_), kind) => Some(Choice {
+        // A mitre is kept as any other choice: a corner with none is a butt, the wall there
+        // first running through (piece A259).
+        (Meeting::Corner, Some(JoinKind::Mitre)) => Some(Choice {
+            kind: JoinKind::Mitre,
+            first: None,
+        }),
+        (_, Some(kind)) => Some(Choice {
             kind,
             first: Some(first.to_string()),
         }),
@@ -1019,13 +1052,17 @@ async fn join<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Ok(joining) => joining,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    match choice {
-        Some(choice) => {
-            joining.with.insert(other, choice);
+    if let Some(choice) = choice {
+        joining.with.insert(other.clone(), choice);
+    }
+    match display {
+        Some(Some(display)) => {
+            joining.display.insert(other, display);
         }
-        None => {
-            joining.with.remove(&other);
+        Some(None) => {
+            joining.display.remove(&other);
         }
+        None => {}
     }
     let record = with_arg(&kept, JOINING, joining.to_json());
     run.put_checked(&record).await
