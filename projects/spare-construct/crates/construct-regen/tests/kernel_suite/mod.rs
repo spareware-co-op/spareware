@@ -35,6 +35,7 @@
 
 pub mod attached;
 pub mod extended;
+pub mod regions;
 pub mod slanted;
 pub mod stacked;
 

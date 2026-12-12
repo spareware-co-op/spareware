@@ -66,17 +66,23 @@ pub fn reads_type(recipe: &Recipe) -> bool {
     recipe.args.values().any(is_type_arg)
 }
 
-/// The layers of `element`, of the wall type `ty`, as a filled recipe lists them.
+/// The layers of `element`, of the wall type `ty`, as a filled recipe lists them, and its regions
+/// where the type's layers change up its height ([`crate::wall_regions::REGIONS`], job 28.35).
 ///
 /// # Errors
 /// `BadWallType` for a type that is not a wall type, layers its block does not hold, or a
 /// location line or side the element's values do not choose, in construct-walls' words.
-fn layers(context: &Context, element: &Element, ty: &ElementType) -> Result<Json, GeometryError> {
+fn layers(
+    context: &Context,
+    element: &Element,
+    ty: &ElementType,
+) -> Result<(Json, Option<Json>), GeometryError> {
     let bad = |why: String| failure("BadWallType", format!("its type {}: {why}", ty.id()));
     let instance = context.instance(element, ty).map_err(bad)?;
     let assembly = assembly_of(ty).map_err(|e| bad(e.to_string()))?;
     let offsets = offsets_of(&context.params, ty, &instance).map_err(|e| bad(e.to_string()))?;
-    listed(&assembly, &offsets).map_err(bad)
+    let regions = crate::wall_regions::arg(&assembly, &offsets).map_err(bad)?;
+    Ok((listed(&assembly, &offsets).map_err(bad)?, regions))
 }
 
 /// The layers of `assembly`, their faces where `offsets` lays them, as a filled recipe lists them:
@@ -166,9 +172,14 @@ pub fn filled(
             "its layers are read from its wall type, and it names none".to_owned(),
         ));
     };
-    let read = layers(context, element, ty)?;
+    let (read, regions) = layers(context, element, ty)?;
     let mut out = recipe.clone();
     out.args.remove(WRAP);
+    out.args.remove(crate::wall_regions::REGIONS);
+    if let Some(regions) = regions {
+        out.args
+            .insert(crate::wall_regions::REGIONS.to_owned(), regions);
+    }
     for arg in out.args.values_mut() {
         if is_type_arg(arg) {
             *arg = read.clone();

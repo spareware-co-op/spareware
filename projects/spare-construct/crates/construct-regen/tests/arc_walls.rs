@@ -197,6 +197,26 @@ fn a_door_stands_square_to_the_arc_at_its_middle_and_moves_along_it() {
     }
 }
 
+/// A curved wall whose type's layers change up its height (job 28.35) is refused by name until it
+/// is read in the other program and built: never built as though its layers ran its whole height.
+#[test]
+fn a_curved_wall_with_regions_is_refused_by_name() {
+    let regions = json!([{
+        "layer": 0,
+        "exterior": q0(100 * MM),
+        "interior": q0(0),
+        "up": [{ "base": q0(0) }, { "top": q0(0) }],
+    }]);
+    let refused = ArcWall::of(&arc_wall(&json!({ "regions": regions }))).unwrap_err();
+    assert_eq!(
+        (refused.code.as_str(), refused.message.as_str()),
+        (
+            "RegionsNotYet",
+            "a curved wall whose type's layers change up its height is not built yet (job 28.35)"
+        )
+    );
+}
+
 #[test]
 fn its_quantities_are_along_its_arc_with_the_door_taken_out() {
     let filled = arc_wall(&json!({}));

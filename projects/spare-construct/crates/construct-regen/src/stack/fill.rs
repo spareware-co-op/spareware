@@ -9,7 +9,8 @@
 //!   type's, replaced by the wall's own where its record gives one, as a layered wall's is.
 //! - A part whose type is missing, is not a wall type of layers, or is itself stacked is the build
 //!   failure `BadWallType`, naming the part: a stack is made of wall types, never of another
-//!   stack.
+//!   stack. So is a part whose type's layers change up its height (job 28.35): not built in a
+//!   stack yet.
 //! - [`reads`]: what a stacked wall reads beyond its own type: each part's type, so a change to
 //!   one builds every stacked wall of a stack that holds it again.
 
@@ -141,6 +142,12 @@ impl Parts<'_> {
             Ok(assembly) => assembly,
             Err(e) => return Ok(Err(e.to_string())),
         };
+        if !assembly.regions().is_empty() {
+            return Ok(Err(format!(
+                "part {at}'s type changes its layers up its height, which a stacked wall does not \
+                 build yet (job 28.35)"
+            )));
+        }
         let layers = match stack
             .part_offsets(at, &assembly, flipped)
             .map_err(|e| e.to_string())

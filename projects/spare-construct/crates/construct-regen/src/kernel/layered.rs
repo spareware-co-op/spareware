@@ -101,6 +101,7 @@ use super::{
 use crate::families::{self, FamilySource};
 use crate::seating;
 use crate::wall_plan::{Axis, Extension, Layered, Strip};
+use crate::wall_regions::{self, Column};
 use cells::{Cell, Cutting};
 use construct_families::Seat;
 use construct_model::geometry::{
@@ -2151,7 +2152,13 @@ fn add_layers<E: Engine>(
         Some(attached) => Some(attached_in_steps(attached, units)?),
         None => None,
     };
-    for (at, layer) in wall.layers.iter().enumerate() {
+    // Each layer, or each region of a type whose layers change up the height (job 28.35).
+    for Column {
+        at,
+        strip: layer,
+        up,
+    } in wall_regions::columns(wall)?
+    {
         if layer.thickness() == 0 {
             continue;
         }
@@ -2191,20 +2198,7 @@ fn add_layers<E: Engine>(
         for (k, corners) in pieces.iter().enumerate() {
             let top = tops.as_ref().and_then(|t| t.get(k));
             let (steps, outer, high) = rings(corners, top.map(Vec::as_slice), height, units)?;
-            // Where the wall is attached, the piece in its parts, each with its own base and top;
-            // a piece nothing reaches over is built whole, as it always was.
-            let parts = match &attached {
-                Some((tops, bases)) => {
-                    let parts = construct_walls::parts(&steps, height, tops, bases)
-                        .map_err(attach_fault)?;
-                    let whole = matches!(
-                        parts.as_slice(),
-                        [one] if one.base == Height::Flat(0) && one.top == Height::Flat(height)
-                    );
-                    (!whole).then_some(parts)
-                }
-                None => None,
-            };
+            let parts = parts_at(attached.as_ref(), up, &steps, height, units)?;
             let parts = extended(parts, &steps, height, lifts)?;
             if parts.as_ref().is_some_and(Vec::is_empty) {
                 continue;
@@ -2248,6 +2242,40 @@ fn add_layers<E: Engine>(
     Ok(())
 }
 
+/// The parts a piece whose plan corners are `steps` stands in, in the engine's steps: where the
+/// wall is attached (`attached`, its tops and bases), its parts, each with its own base and top; a
+/// region's (job 28.35, its bottom and top `up` above the wall's base, in steps of the grid) from
+/// its own bottom to its own top, as nothing is attached to it; `None` for a piece built whole, as
+/// it always was.
+///
+/// # Errors
+///
+/// `AttachedThrough` and the rest of [`attach_fault`]'s, and `TooBig` beyond the grid.
+fn parts_at(
+    attached: Option<&(Vec<construct_walls::Reach>, Vec<construct_walls::Reach>)>,
+    up: Option<[i64; 2]>,
+    steps: &[[i64; 2]],
+    height: i64,
+    units: Units,
+) -> Result<Option<Vec<construct_walls::Part>>, GeometryError> {
+    if let Some([low, high]) = up {
+        return Ok(Some(vec![construct_walls::Part {
+            corners: steps.to_vec(),
+            base: Height::Flat(units.from_q0(low)?),
+            top: Height::Flat(units.from_q0(high)?),
+        }]));
+    }
+    let Some((tops, bases)) = attached else {
+        return Ok(None);
+    };
+    let parts = construct_walls::parts(steps, height, tops, bases).map_err(attach_fault)?;
+    let whole = matches!(
+        parts.as_slice(),
+        [one] if one.base == Height::Flat(0) && one.top == Height::Flat(height)
+    );
+    Ok((!whole).then_some(parts))
+}
+
 /// Where each opening of the elements `hosted` stands up `wall`, by key: its foot and its head in
 /// the building grid's steps from the wall's base, asked by the rules [`build`] cuts it by. How a
 /// stacked wall ([`super::stacked`]) finds the parts each opening cuts.
@@ -2279,6 +2307,9 @@ pub(super) fn spans(
 /// joints clean them by layer priority, with each piece's outline at its top among slanted walls,
 /// when its solids are joined apart from them; none where the plan draws its parts.
 fn plan_parts(wall: &Layered, units: Units) -> Result<Vec<PlanPart>, GeometryError> {
+    if !wall.regions.is_empty() {
+        return region_plan(wall, units);
+    }
     let Some(joints) = wall.joined.as_ref().filter(|j| j.solid.is_some()) else {
         return Ok(Vec::new());
     };
@@ -2305,8 +2336,38 @@ fn plan_parts(wall: &Layered, units: Units) -> Result<Vec<PlanPart>, GeometryErr
                 outline: outline(piece, units)?,
                 top,
                 lines,
+                up: None,
             });
         }
+    }
+    Ok(out)
+}
+
+/// The plan pieces of a wall whose type's layers change up its height (job 28.35): each region's
+/// strip, with its bottom and top where they are not the wall's (to the nearest millimetre, as its
+/// mesh), so a plan draws the regions its cut plane crosses. Its extension is left out: a plan cuts
+/// within the wall's own height.
+fn region_plan(wall: &Layered, units: Units) -> Result<Vec<PlanPart>, GeometryError> {
+    let mut out = Vec::new();
+    for column in wall_regions::columns(wall)? {
+        let (corners, _) = wall
+            .plan
+            .strip(column.strip.exterior, column.strip.interior)?;
+        let up = match column.up {
+            Some([low, high]) => Some([
+                units.nearest_mm(units.from_q0(low)?).0,
+                units.nearest_mm(units.from_q0(high)?).0,
+            ]),
+            None => None,
+        };
+        out.push(PlanPart {
+            material: column.strip.material.clone(),
+            function: column.strip.function.clone(),
+            outline: outline(&corners, units)?,
+            top: Vec::new(),
+            lines: None,
+            up,
+        });
     }
     Ok(out)
 }
@@ -2573,28 +2634,19 @@ pub(super) fn solids_hosting<E: Engine>(
     solids_cut(engine, recipe, wall, units, &cutters, fit)
 }
 
-/// The named faces of layer `k`'s strip, whose plan `corners` are `steps` in the engine's units,
-/// standing from `low` to `high`: its base and top, its exterior (or `face.<k>`), its interior (or
-/// `face.<k+1>`) and its two ends.
+/// The named faces of solid `k` (layer `k`, or region `k` of a type whose layers change up the
+/// height), whose plan `corners` are `steps` in the engine's units, standing from `low` to `high`:
+/// its base and top, its exterior and interior and its two ends ([`face_names`]).
 fn strip_faces(
     op: OpId,
     wall: &Layered,
-    k: usize,
+    (k, column): (usize, &Column<'_>),
     corners: [[i64; 2]; 4],
     steps: &[[i64; 2]],
     (low, high): (i64, i64),
 ) -> Result<Vec<NamedFace>, GeometryError> {
-    let layer = wall.layers.get(k).ok_or_else(super::too_big)?;
-    let outside = if k == 0 {
-        "exterior".to_owned()
-    } else {
-        format!("face.{k}")
-    };
-    let inside = if k == wall.layers.len().saturating_sub(1) {
-        "interior".to_owned()
-    } else {
-        format!("face.{}", k.saturating_add(1))
-    };
+    let layer = column.strip;
+    let [outside, inside, bottom, top] = face_names(wall, k, column);
     // The strip's corners run counter-clockwise; whether its first edge is the layer's exterior
     // face or its start end depends on which way the layer's faces turn.
     let exterior_face = wall.plan.face(layer.exterior)?;
@@ -2611,11 +2663,11 @@ fn strip_faces(
                 [0, 0, -1],
                 i128::from(low).checked_neg().ok_or_else(super::too_big)?,
             )?,
-            name: name(op, "base")?,
+            name: name(op, &bottom)?,
         },
         NamedFace {
             plane: carrier([0, 0, 1], i128::from(high))?,
-            name: name(op, "top")?,
+            name: name(op, &top)?,
         },
     ];
     for (i, role) in roles.iter().enumerate() {
@@ -2628,6 +2680,81 @@ fn strip_faces(
         });
     }
     Ok(faces)
+}
+
+/// The names of solid `k`'s exterior, interior, base and top faces. A layer's: `exterior` (or
+/// `face.<k>`), `interior` (or `face.<k+1>`), `base` and `top`. A region's (job 28.35): where a face
+/// lies on a layer face or on the wall's base or top, that face's name; elsewhere (a split within a
+/// layer) `region.<k>.<exterior|interior|bottom|top>`.
+fn face_names(wall: &Layered, k: usize, column: &Column<'_>) -> [String; 4] {
+    let last = wall.layers.len();
+    let named = |at: usize| match at {
+        0 => "exterior".to_owned(),
+        _ if at == last => "interior".to_owned(),
+        _ => format!("face.{at}"),
+    };
+    if wall.regions.is_empty() {
+        return [
+            named(k),
+            named(k.saturating_add(1)),
+            "base".to_owned(),
+            "top".to_owned(),
+        ];
+    }
+    let own = |side: &str| format!("region.{k}.{side}");
+    let [low, high] = column.up.unwrap_or([0, wall.height]);
+    [
+        layer_face(wall, column.strip.exterior).map_or_else(|| own("exterior"), named),
+        layer_face(wall, column.strip.interior).map_or_else(|| own("interior"), named),
+        if low == 0 {
+            "base".to_owned()
+        } else {
+            own("bottom")
+        },
+        if high == wall.height {
+            "top".to_owned()
+        } else {
+            own("top")
+        },
+    ]
+}
+
+/// Which layer face of `wall` lies `offset` from its line: the first, from the exterior face.
+fn layer_face(wall: &Layered, offset: i64) -> Option<usize> {
+    let mut faces = wall
+        .layers
+        .iter()
+        .map(|layer| layer.exterior)
+        .chain(wall.layers.last().map(|layer| layer.interior));
+    faces.position(|face| face == offset)
+}
+
+/// Where solid `column` stands, in the engine's steps from the wall's base: a layer's [`span_of`];
+/// a region's from its own bottom to its own top, moved at the edges it extends at as a layer's
+/// is; `None` for one whose top comes to or below its base.
+///
+/// # Errors
+///
+/// `TooBig` beyond the grid.
+fn column_span(
+    extension: Extension,
+    column: &Column<'_>,
+    height: i64,
+    units: Units,
+) -> Result<Option<(i64, i64)>, GeometryError> {
+    let Some([low, high]) = column.up else {
+        return span_of(extension, column.strip, height, units);
+    };
+    let (base, top) = extension.of(column.strip);
+    let low = units
+        .from_q0(low)?
+        .checked_add(units.from_q0(base)?)
+        .ok_or_else(super::too_big)?;
+    let high = units
+        .from_q0(high)?
+        .checked_add(units.from_q0(top)?)
+        .ok_or_else(super::too_big)?;
+    Ok((high > low).then_some((low, high)))
 }
 
 /// [`solids`], with `cutters` subtracted from each layer whose strip they reach (an extending
@@ -2646,11 +2773,13 @@ fn solids_cut<E: Engine>(
     let op = op_id(recipe)?;
     let height = units.from_q0(wall.height)?;
     let mut found = Vec::new();
-    for (k, layer) in wall.layers.iter().enumerate() {
+    let columns = wall_regions::columns(wall)?;
+    for (k, column) in columns.iter().enumerate() {
+        let layer = column.strip;
         if layer.thickness() == 0 {
             continue;
         }
-        let Some((low, high)) = span_of(wall.extension, layer, height, units)? else {
+        let Some((low, high)) = column_span(wall.extension, column, height, units)? else {
             continue;
         };
         let (corners, _) = wall.plan.strip(layer.exterior, layer.interior)?;
@@ -2690,7 +2819,7 @@ fn solids_cut<E: Engine>(
             opened.extend(cutter.faces.iter().cloned());
         }
         let left = super::subtract_all(engine, solid, &tools)?;
-        let mut faces = strip_faces(op, wall, k, corners, &steps, (low, high))?;
+        let mut faces = strip_faces(op, wall, (k, column), corners, &steps, (low, high))?;
         faces.extend(opened);
         for solid in left {
             found.push(LayerSolid {

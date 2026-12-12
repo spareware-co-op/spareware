@@ -156,6 +156,7 @@ fn frame_of(wall: &ArcWall, hosted: &Hosted<'_>, units: Units) -> Result<Layered
         extension: wall.extension,
         slant: 0,
         lift: 0,
+        regions: Vec::new(),
     })
 }
 

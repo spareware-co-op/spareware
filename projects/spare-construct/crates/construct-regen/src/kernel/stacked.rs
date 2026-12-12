@@ -180,6 +180,7 @@ fn whole(wall: &Stacked) -> Layered {
         extension: crate::wall_plan::Extension::default(),
         slant: 0,
         lift: 0,
+        regions: Vec::new(),
     }
 }
 

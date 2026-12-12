@@ -91,6 +91,8 @@ pub enum MeasureError {
     Attached(String),
     /// An opening passes the top or the base of the attached wall's part it stands in.
     OpeningPastAttached(String),
+    /// Its type's regions do not stand in it (job 28.35), in the builder's words.
+    Regions(String),
 }
 
 impl fmt::Display for MeasureError {
@@ -110,6 +112,7 @@ impl fmt::Display for MeasureError {
                 f,
                 "{who} passes the top or the base where the wall is attached: its cut is not a plain box"
             ),
+            Self::Regions(why) => f.write_str(why),
         }
     }
 }
@@ -532,83 +535,25 @@ pub fn quantities(
     inserts: &[Insert],
 ) -> Result<Quantities, MeasureError> {
     let (length, area) = face(wall, origin, inserts)?;
-    let height = Length::from_steps(wall.height);
-    let axis = wall.plan.axis().map(crate::wall_plan::Axis::index);
-    let start = wall.plan.start();
+    // Each layer's volume, or, where its type's layers change up its height (job 28.35), each
+    // region's, counted to the layer that owns it.
+    let columns =
+        crate::wall_regions::columns(wall).map_err(|e| MeasureError::Regions(e.message))?;
+    let mut shares = vec![Volume::ZERO; wall.layers.len()];
+    for column in &columns {
+        if column.strip.thickness() == 0 {
+            continue;
+        }
+        let share = column_share(wall, origin, inserts, column)?;
+        let slot = shares.get_mut(column.at).ok_or(MeasureError::OutOfRange)?;
+        *slot = slot.checked_add(share).ok_or(MeasureError::OutOfRange)?;
+    }
     let mut layers = Vec::with_capacity(wall.layers.len());
     let mut volume = Volume::ZERO;
-    for (at, layer) in wall.layers.iter().enumerate() {
-        let number = at.saturating_add(1);
+    for (layer, share) in wall.layers.iter().zip(shares) {
         let thickness = Length::from_steps(
             i64::try_from(layer.thickness()).map_err(|_| MeasureError::OutOfRange)?,
         );
-        let mut share = Volume::ZERO;
-        if layer.thickness() != 0 {
-            // Its solids' pieces (piece A259): the other program's quantities are its solids',
-            // plain butts at a joint.
-            let pieces: Vec<Vec<[i64; 2]>> = if let Some(joined) = &wall.joined {
-                joined.solids().layers.get(at).cloned().unwrap_or_default()
-            } else {
-                let (corners, _) = wall
-                    .plan
-                    .strip(layer.exterior, layer.interior)
-                    .map_err(|_| MeasureError::Degenerate)?;
-                vec![corners.to_vec()]
-            };
-            let (whole, parted) = pieces_volume(wall, &pieces, height)?;
-            share = whole;
-            if let Some(axis) = axis {
-                let across_index = 1_usize.saturating_sub(axis);
-                let line = start.get(across_index).copied().unwrap_or_default();
-                let face = |offset: i64| {
-                    wall.plan
-                        .across(offset)
-                        .ok()
-                        .and_then(|r| r.get(across_index).copied())
-                        .and_then(|r| r.checked_add(line))
-                };
-                let (Some(c0), Some(c1)) = (face(layer.exterior), face(layer.interior)) else {
-                    return Err(MeasureError::OutOfRange);
-                };
-                let band = [c0.min(c1), c0.max(c1)];
-                for insert in inserts {
-                    let along = |v: i64| v.checked_sub(origin.get(axis).copied().unwrap_or(0));
-                    let (Some(from), Some(to)) = (along(insert.low), along(insert.high)) else {
-                        return Err(MeasureError::OutOfRange);
-                    };
-                    let rect = corners_of(axis, [from, to], band);
-                    if past_attached(&parted, axis, [from, to], [insert.foot, insert.head]) {
-                        return Err(MeasureError::OpeningPastAttached(insert.who.clone()));
-                    }
-                    if !pieces
-                        .iter()
-                        .any(|piece| rect.iter().all(|p| inside(piece, *p)))
-                    {
-                        return Err(MeasureError::OpeningInJoint {
-                            who: insert.who.clone(),
-                            layer: number,
-                        });
-                    }
-                    let across = Length::from_steps(
-                        band[1]
-                            .checked_sub(band[0])
-                            .ok_or(MeasureError::OutOfRange)?,
-                    );
-                    let width =
-                        Length::from_steps(to.checked_sub(from).ok_or(MeasureError::OutOfRange)?);
-                    let tall = Length::from_steps(
-                        insert
-                            .head
-                            .checked_sub(insert.foot)
-                            .ok_or(MeasureError::OutOfRange)?,
-                    );
-                    let cut = product(width, across)?
-                        .checked_mul(tall)
-                        .ok_or(MeasureError::OutOfRange)?;
-                    share = share.checked_sub(cut).ok_or(MeasureError::OutOfRange)?;
-                }
-            }
-        }
         volume = volume.checked_add(share).ok_or(MeasureError::OutOfRange)?;
         layers.push(LayerQuantity {
             function: layer.function.clone(),
@@ -623,6 +568,95 @@ pub fn quantities(
         volume,
         layers,
     })
+}
+
+/// The volume of one solid of `wall` (a layer, or a region of a type whose layers change up its
+/// height, job 28.35), less each opening's box where it reaches into it: a region's from its own
+/// bottom to its own top, an opening's cut the part of its height within them.
+///
+/// # Errors
+/// [`MeasureError`], as its variants say.
+fn column_share(
+    wall: &Layered,
+    origin: [i64; 2],
+    inserts: &[Insert],
+    column: &crate::wall_regions::Column<'_>,
+) -> Result<Volume, MeasureError> {
+    let (at, layer) = (column.at, column.strip);
+    let [low, high] = column.up.unwrap_or([0, wall.height]);
+    let height = Length::from_steps(high.checked_sub(low).ok_or(MeasureError::OutOfRange)?);
+    // Its solids' pieces (piece A259): the other program's quantities are its solids', plain
+    // butts at a joint.
+    let pieces: Vec<Vec<[i64; 2]>> = if let Some(joined) = &wall.joined {
+        joined.solids().layers.get(at).cloned().unwrap_or_default()
+    } else {
+        let (corners, _) = wall
+            .plan
+            .strip(layer.exterior, layer.interior)
+            .map_err(|_| MeasureError::Degenerate)?;
+        vec![corners.to_vec()]
+    };
+    let (mut share, parted) = pieces_volume(wall, &pieces, height)?;
+    let Some(axis) = wall.plan.axis().map(crate::wall_plan::Axis::index) else {
+        return Ok(share);
+    };
+    let across_index = 1_usize.saturating_sub(axis);
+    let line = wall
+        .plan
+        .start()
+        .get(across_index)
+        .copied()
+        .unwrap_or_default();
+    let face = |offset: i64| {
+        wall.plan
+            .across(offset)
+            .ok()
+            .and_then(|r| r.get(across_index).copied())
+            .and_then(|r| r.checked_add(line))
+    };
+    let (Some(c0), Some(c1)) = (face(layer.exterior), face(layer.interior)) else {
+        return Err(MeasureError::OutOfRange);
+    };
+    let band = [c0.min(c1), c0.max(c1)];
+    for insert in inserts {
+        // The part of its height within the solid: all of it in a layer, as it always was.
+        let tall = match column.up {
+            None => insert.head.checked_sub(insert.foot),
+            Some(_) => insert.head.min(high).checked_sub(insert.foot.max(low)),
+        }
+        .ok_or(MeasureError::OutOfRange)?;
+        if column.up.is_some() && tall <= 0 {
+            continue;
+        }
+        let along = |v: i64| v.checked_sub(origin.get(axis).copied().unwrap_or(0));
+        let (Some(from), Some(to)) = (along(insert.low), along(insert.high)) else {
+            return Err(MeasureError::OutOfRange);
+        };
+        let rect = corners_of(axis, [from, to], band);
+        if past_attached(&parted, axis, [from, to], [insert.foot, insert.head]) {
+            return Err(MeasureError::OpeningPastAttached(insert.who.clone()));
+        }
+        if !pieces
+            .iter()
+            .any(|piece| rect.iter().all(|p| inside(piece, *p)))
+        {
+            return Err(MeasureError::OpeningInJoint {
+                who: insert.who.clone(),
+                layer: at.saturating_add(1),
+            });
+        }
+        let across = Length::from_steps(
+            band[1]
+                .checked_sub(band[0])
+                .ok_or(MeasureError::OutOfRange)?,
+        );
+        let width = Length::from_steps(to.checked_sub(from).ok_or(MeasureError::OutOfRange)?);
+        let cut = product(width, across)?
+            .checked_mul(Length::from_steps(tall))
+            .ok_or(MeasureError::OutOfRange)?;
+        share = share.checked_sub(cut).ok_or(MeasureError::OutOfRange)?;
+    }
+    Ok(share)
 }
 
 /// What the curved wall `wall` reads back, its layers cut round its openings as `cells` gives them

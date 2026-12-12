@@ -343,6 +343,24 @@ fn a_curved_walls_extending_layers_move_with_its_distances() {
     kernel_suite::extended::a_curved_walls_extending_layers_move_with_its_distances(engine);
 }
 
+/// A wall whose type's layers change up its height on solidcore (job 28.35, piece A260): each
+/// region from its own bottom to its own top, a door cut from each by its height within it, and a
+/// wall no taller than its type's least height refused.
+#[test]
+fn a_walls_regions_stand_from_their_own_bottom_to_their_own_top() {
+    kernel_suite::regions::a_walls_regions_stand_from_their_own_bottom_to_their_own_top(engine);
+}
+
+#[test]
+fn a_door_cuts_each_region_by_its_height_within_it() {
+    kernel_suite::regions::a_door_cuts_each_region_by_its_height_within_it(engine);
+}
+
+#[test]
+fn a_wall_no_taller_than_its_types_least_height_is_refused() {
+    kernel_suite::regions::a_wall_no_taller_than_its_types_least_height_is_refused(engine);
+}
+
 /// A slanted wall on solidcore (job 28.32, piece A253): each layer widened at its base and risen
 /// along its lean.
 #[test]

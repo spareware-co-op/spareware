@@ -199,6 +199,7 @@ pub mod wall_index;
 #[cfg(feature = "server")]
 pub mod wall_measure;
 pub mod wall_plan;
+pub mod wall_regions;
 #[cfg(feature = "server")]
 pub mod walls;
 

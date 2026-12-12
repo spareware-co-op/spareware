@@ -94,7 +94,8 @@ use crate::stair_plan::{self, PieceSolid, StairPlan};
 use crate::wall_plan::{self, Layered};
 use construct_families::{Limits, Seat, extents};
 use construct_model::geometry::{
-    Bounds, Built, Display, Edition, FaceName, Geometry, GeometryError, Hosted, Mesh, Part, Recipe,
+    Bounds, Built, Display, Edition, FaceName, Geometry, GeometryError, Hosted, Mesh, Part,
+    PlanPart, Recipe,
 };
 use construct_params::{Length, Value as ParamValue};
 use serde::Serialize;
@@ -1609,24 +1610,71 @@ fn box_of(reach: &[[i64; 2]], low: i64, high: i64) -> Bounds {
 }
 
 /// Each layer with a thickness from its own base to its own top, the wall rising from `low` to
-/// `high`: an extending layer's moved at the edges it is unlocked at, one whose top comes to or
-/// below its base left out.
-fn spans_of(
-    wall: &Layered,
-    low: i64,
-    high: i64,
-) -> Result<Vec<(&wall_plan::Strip, i64, i64)>, GeometryError> {
+/// `high` (or each region of a type whose layers change up the height, job 28.35, from its own
+/// bottom to its own top, with them as heights above `low`): an extending one's moved at the edges
+/// it is unlocked at, one whose top comes to or below its base left out. Each with its bottom and
+/// top above the wall's base where they are not the wall's.
+fn spans_of(wall: &Layered, low: i64, high: i64) -> Result<Vec<Span3<'_>>, GeometryError> {
     let mut spans = Vec::new();
-    for layer in wall.layers.iter().filter(|layer| layer.thickness() > 0) {
+    for column in crate::wall_regions::columns(wall)? {
+        let layer = column.strip;
+        if layer.thickness() == 0 {
+            continue;
+        }
+        let (from, to) = match column.up {
+            Some([bottom, top]) => (
+                low.checked_add(bottom).ok_or_else(too_far)?,
+                low.checked_add(top).ok_or_else(too_far)?,
+            ),
+            None => (low, high),
+        };
         let (lift_base, lift_top) = wall.extension.of(layer);
-        let lo = low.checked_add(lift_base).ok_or_else(too_far)?;
-        let hi = high.checked_add(lift_top).ok_or_else(too_far)?;
+        let lo = from.checked_add(lift_base).ok_or_else(too_far)?;
+        let hi = to.checked_add(lift_top).ok_or_else(too_far)?;
         if hi > lo {
-            spans.push((layer, lo, hi));
+            spans.push((layer, lo, hi, column.up));
         }
     }
     Ok(spans)
 }
+
+/// A slanted wall's outline at its top (job 28.32), its `corners` there to the nearest millimetre
+/// by `near`; none for an upright wall.
+///
+/// # Errors
+///
+/// `TooBig` beyond the grid.
+fn leaned_outline(
+    wall: &Layered,
+    corners: &[[i64; 2]],
+    near: &mut dyn FnMut(i64) -> i64,
+) -> Result<Vec<[i64; 2]>, GeometryError> {
+    if wall.slant == 0 {
+        return Ok(Vec::new());
+    }
+    Ok(wall
+        .leaned(corners)?
+        .iter()
+        .map(|&[x, y]| [near(x), near(y)])
+        .collect())
+}
+
+/// A region's plan piece (job 28.35): its outline `shape` and its bottom and top `up` above the
+/// wall's base in whole millimetres where they are not the wall's, as the kernel's builder lists it.
+fn region_piece(layer: &wall_plan::Strip, shape: &[[i64; 2]], up: Option<[i64; 2]>) -> PlanPart {
+    PlanPart {
+        material: layer.material.clone(),
+        function: layer.function.clone(),
+        outline: shape.to_vec(),
+        top: Vec::new(),
+        lines: None,
+        up,
+    }
+}
+
+/// A solid of a stand-in layered wall: what it is built as, its bottom and top in steps, and its
+/// own bottom and top above the wall's base where they are not the wall's (a region's).
+type Span3<'a> = (&'a wall_plan::Strip, i64, i64, Option<[i64; 2]>);
 
 fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
     let wall = Layered::of(recipe)?;
@@ -1643,25 +1691,21 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
         mm
     };
     let outline: Vec<[i64; 2]> = corners.iter().map(|&[x, y]| [near(x), near(y)]).collect();
-    let top_outline: Vec<[i64; 2]> = match wall.slant {
-        0 => Vec::new(),
-        _ => wall
-            .leaned(&corners)?
-            .iter()
-            .map(|&[x, y]| [near(x), near(y)])
-            .collect(),
-    };
+    let top_outline = leaned_outline(&wall, &corners, &mut near)?;
     let (low, high, parted) = rise(&wall, &corners)?;
     let spans = spans_of(&wall, low, high)?;
-    let extended = spans.iter().any(|&(_, lo, hi)| (lo, hi) != (low, high));
-    let low = spans.iter().map(|&(_, lo, _)| lo).min().unwrap_or(low);
-    let high = spans.iter().map(|&(_, _, hi)| hi).max().unwrap_or(high);
+    let extended = spans
+        .iter()
+        .any(|&(layer, ..)| wall.extension.of(layer) != (0, 0));
+    let low = spans.iter().map(|&(_, lo, _, _)| lo).min().unwrap_or(low);
+    let high = spans.iter().map(|&(_, _, hi, _)| hi).max().unwrap_or(high);
     let parted = parted || extended;
     let (base_mm, height) = (near(low), near(high));
     let mut positions = Vec::new();
     let mut indices = Vec::new();
     let mut parts = Vec::new();
-    for (layer, lo, hi) in spans {
+    let mut plan = Vec::new();
+    for (layer, lo, hi, up) in spans {
         let (strip, _) = wall
             .plan
             .strip(wall.widened(layer.exterior)?, wall.widened(layer.interior)?)?;
@@ -1681,6 +1725,13 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
         }
         for index in TRIANGLES {
             indices.push(base.checked_add(index).ok_or_else(too_many)?);
+        }
+        if !wall.regions.is_empty() {
+            plan.push(region_piece(
+                layer,
+                &shape,
+                up.map(|[b, t]| [near(b), near(t)]),
+            ));
         }
         parts.push(Part {
             material: layer.material.clone(),
@@ -1717,7 +1768,7 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
             outline: outline.clone(),
             top: top_outline.clone(),
             parts: parts.clone(),
-            plan: Vec::new(),
+            plan: plan.clone(),
             lines: Vec::new(),
         })
         .collect();

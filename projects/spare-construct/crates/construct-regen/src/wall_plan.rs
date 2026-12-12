@@ -446,6 +446,9 @@ pub struct Layered {
     /// How far its base is above the level it turns about, in steps ([`SLANT_LIFT`]); 0 when it
     /// is upright or stands on the level.
     pub lift: i64,
+    /// Where its type's layers change up its height (job 28.35), its regions
+    /// ([`crate::wall_regions`]); none where each layer runs its whole height.
+    pub regions: Vec<crate::wall_regions::Region>,
 }
 
 /// The recipe argument a wall's Angle From Vertical is kept in (job 28.32): a stored angle
@@ -1022,7 +1025,8 @@ impl Layered {
             Some(lift) => stored_length(Some(lift), SLANT_LIFT)?,
             None => 0,
         };
-        Ok(Layered {
+        let regions = crate::wall_regions::read(args.get(crate::wall_regions::REGIONS), &layers)?;
+        let wall = Layered {
             plan,
             height,
             layers,
@@ -1032,7 +1036,10 @@ impl Layered {
             extension,
             slant,
             lift,
-        })
+            regions,
+        };
+        crate::wall_regions::holds(&wall)?;
+        Ok(wall)
     }
 
     /// Where a face `offset` from its line upright cuts its base once it is slanted ([`SLANT`]):
@@ -1337,6 +1344,7 @@ mod tests {
                 extension: Extension::default(),
                 slant: 0,
                 lift: 0,
+                regions: Vec::new(),
             };
             // 100 steps right of a line along +x: y = -100.
             wall.joined_face(100).unwrap()

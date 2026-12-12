@@ -519,6 +519,87 @@ fn a_curved_walls_extending_layers_move_with_its_distances() {
     kernel_suite::extended::a_curved_walls_extending_layers_move_with_its_distances(|| Prisms);
 }
 
+/// A wall whose type's layers change up its height (job 28.35, piece A260), on prisms: each region
+/// from its own bottom to its own top in its owner's material, its plan pieces with their heights,
+/// its quantities by owner, and a wall no taller than its type's least height refused in the other
+/// program's words. (A door through them is cut on solidcore, in the server's kernel tests.)
+#[test]
+fn a_walls_regions_stand_from_their_own_bottom_to_their_own_top() {
+    kernel_suite::regions::a_walls_regions_stand_from_their_own_bottom_to_their_own_top(|| Prisms);
+}
+
+#[test]
+fn a_wall_no_taller_than_its_types_least_height_is_refused() {
+    kernel_suite::regions::a_wall_no_taller_than_its_types_least_height_is_refused(|| Prisms);
+}
+
+/// A region's drawing solid (job 28.35) stands from its own bottom to its own top, its faces named
+/// by the layer faces and the wall's base and top they lie on, a face elsewhere by its region.
+#[test]
+fn a_regions_drawing_solid_stands_from_its_own_bottom_to_its_own_top() {
+    let k = construct_regen::kernel::Kernel::new(Recording::default()).unwrap();
+    let mm = |v: i64| v * 6400;
+    let solids = k
+        .layers(&kernel_suite::regions::with_regions(2700))
+        .unwrap();
+    let rises: Vec<[i64; 2]> = solids
+        .iter()
+        .map(|layer| [layer.solid.solid.lo[2], layer.solid.solid.hi[2]])
+        .collect();
+    assert_eq!(
+        rises,
+        [
+            [0, mm(2700)],
+            [0, mm(1000)],
+            [mm(1000), mm(2700)],
+            [mm(2100), mm(2700)],
+            [0, mm(2100)]
+        ]
+    );
+    let roles = |at: usize| -> Vec<String> {
+        let mut roles: Vec<String> = solids[at]
+            .solid
+            .faces
+            .iter()
+            .map(|face| face.name.role.clone())
+            .collect();
+        roles.sort();
+        roles
+    };
+    let sorted = |list: &[&str]| -> Vec<String> {
+        let mut list: Vec<String> = list.iter().map(|s| (*s).to_owned()).collect();
+        list.sort();
+        list
+    };
+    assert_eq!(
+        roles(0),
+        sorted(&["base", "top", "exterior", "face.1", "end0", "end1"])
+    );
+    assert_eq!(
+        roles(1),
+        sorted(&["base", "region.1.top", "face.1", "face.2", "end0", "end1"])
+    );
+    assert_eq!(
+        roles(3),
+        sorted(&[
+            "region.3.bottom",
+            "top",
+            "face.2",
+            "interior",
+            "end0",
+            "end1"
+        ])
+    );
+    let materials: Vec<String> = solids
+        .iter()
+        .map(|layer| layer.material.clone().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        materials,
+        ["cladding", "cladding", "concrete", "concrete", "plaster"]
+    );
+}
+
 /// An extending layer's drawing solid (job 28.35) stands from its own base to its own top, and a
 /// door to the floor is cut from it from its own foot (the interior finish run 300 mm under the
 /// base is cut from 0, not from 100 mm under it), its sill then named; the layers that do not

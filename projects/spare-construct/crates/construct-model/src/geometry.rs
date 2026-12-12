@@ -211,6 +211,12 @@ pub struct PlanPart {
     /// `None`, and left out of its bytes, where every edge is drawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<Vec<[[i64; 2]; 2]>>,
+    /// Its bottom and its top in whole millimetres above the shape's base, where they are not the
+    /// shape's own: a region of a wall type whose layers change up its height (job 28.35), which a
+    /// plan draws only where its cut plane crosses it. `None`, and left out of its bytes, for a
+    /// piece that stands the shape's whole height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<[i64; 2]>,
 }
 
 impl Display {
@@ -228,6 +234,7 @@ impl Display {
                 outline: part.outline.clone(),
                 top: part.top.clone(),
                 lines: None,
+                up: None,
             })
             .collect()
     }

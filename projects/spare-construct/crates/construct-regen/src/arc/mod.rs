@@ -591,6 +591,13 @@ impl ArcWall {
             extension,
             slant,
         } = Body::of(recipe)?;
+        if recipe.args.contains_key(crate::wall_regions::REGIONS) {
+            return Err(fault(
+                "RegionsNotYet",
+                "a curved wall whose type's layers change up its height is not built yet (job \
+                 28.35)",
+            ));
+        }
         if slant != 0 {
             // The other program slants a curved wall too (read 12 Dec 2026); built in piece A257.
             return Err(fault(
@@ -731,6 +738,7 @@ impl ArcWall {
             extension: self.extension,
             slant: 0,
             lift: 0,
+            regions: Vec::new(),
         })
     }
 }
