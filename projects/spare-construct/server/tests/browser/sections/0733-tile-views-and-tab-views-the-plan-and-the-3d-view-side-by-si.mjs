@@ -246,6 +246,37 @@ check(
 await anna.click('#ribbon [data-act="stacktile"]');
 await anna.waitForSelector('#main.tiled');
 check((await anna.evaluate(() => localStorage.getItem('sw-windows:construct'))) === 'tiled', 'Tile views tiles them again, and the choice is kept for the next visit');
+
+// A narrow window (640 px wide or less) keeps the views as tabs, Tile views on; wide again, they tile.
+const wvSize = anna.viewportSize();
+await anna.setViewportSize({ width: 600, height: wvSize.height });
+await anna.waitForSelector('#main.tiled', { state: 'detached' });
+check(
+  (await anna.evaluate(() => localStorage.getItem('sw-windows:construct'))) === 'tiled' &&
+    (await anna.evaluate(() => [...document.querySelectorAll('.views > .screen.on')].length)) === 1,
+  'a window 600 px wide shows the views as tabs, one at a time, though Tile views stays on',
+);
+await anna.setViewportSize(wvSize);
+await anna.waitForSelector('#main.tiled');
+pass('wide again, the views are tiled again');
+
+// A press that activates a view and never ends in a click (here one the page is sent alone, as a
+// press dragged off the window leaves it) does not take the next click made from the keyboard.
+await anna.evaluate(() => {
+  const tile = document.querySelector('.views.tiled > .screen.tile:not(.tile-on)');
+  tile.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, cancelable: true, button: 0, isPrimary: true, pointerId: 7 }));
+  tile.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, composed: true, pointerId: 7 }));
+});
+await anna.locator('#ribbon [data-act="stacktabs"]').focus();
+await anna.keyboard.press('Enter');
+await anna.waitForSelector('#main.tiled', { state: 'detached', timeout: 15000 }).catch(async () => {
+  throw new Error(`FAILED: Enter on Tab views after a press with no click runs it (the page still tiles: ${await anna.locator('#main.tiled').count()})`);
+});
+pass('Enter on Tab views runs it, after a press on an inactive view that ended with no click');
+await anna.click('#ribbon [data-act="stacktile"]');
+await anna.waitForSelector('#main.tiled');
+await anna.click('.views.tiled > .tile-bar[data-tile="plan:l1"] button[data-act="stackvwin"]');
+await anna.waitForFunction(() => curView() === 'plan:l1');
 await anna.click('#ribbon [data-act="vcloseothers"]');
 await anna.waitForFunction(() => OPEN.length === 1 && OPEN[0] === 'plan:l1');
 check((await anna.locator('.views.tiled > .tile-bar').count()) === 1, 'Close inactive views leaves the active view alone, filling the area');

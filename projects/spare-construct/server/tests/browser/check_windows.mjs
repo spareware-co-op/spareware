@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const core = (file) => import(pathToFileURL(resolve(here, '../../../app/core', file)).href);
-const { gridOf, hoverWords, nextOf, screenOf, tilePlaces, tilesFor } = await core('windows.js');
+const { NARROW, gridOf, hoverWords, nextOf, screenOf, swallows, tilePlaces, tilesFor, tilesNow } = await core('windows.js');
 const { entries } = await core('registry.js');
 
 let passed = 0;
@@ -78,6 +78,17 @@ check('with none open, nowhere; from a view not open, the first', nextOf([], 'pl
 // --- Hovered ---
 check('a hovered tab says the model and the view', hoverWords('House', 'Level 1') === 'House : Level 1', hoverWords('House', 'Level 1'));
 check('with no model open, the view', hoverWords(undefined, 'Start') === 'Start', '');
+
+// --- Tiled or tabs ---
+check('Tile views on, a wide window and a view open: tiles', tilesNow(true, false, 2), '');
+check('a narrow window keeps tabs, Tile views on or not', !tilesNow(true, true, 2) && !tilesNow(false, true, 2), '');
+check('no view open, or Tile views off: tabs', !tilesNow(true, false, 0) && !tilesNow(false, false, 2), '');
+check('narrow is 640 px wide or less', NARROW === '(max-width: 640px)', NARROW);
+
+// --- The press that activates a view ---
+check("its own mousedown, mouseup and click are not the view's", ['mousedown', 'mouseup'].every((kind) => swallows(true, kind, 0)) && swallows(true, 'click', 1), '');
+check('a click made from the keyboard (detail 0) always reaches the page', !swallows(true, 'click', 0), '');
+check('with no press held, nothing is taken', ['mousedown', 'mouseup', 'click'].every((kind) => !swallows(false, kind, 1)), '');
 
 // --- The shortcuts ---
 const shortcuts = new Map(entries('shortcuts').map((entry) => [entry.id, entry]));

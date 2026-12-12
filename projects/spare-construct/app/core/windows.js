@@ -87,13 +87,22 @@ const hoverWords = (model, view) => (model ? `${model} : ${view}` : view);
 /** The attributes a picture of a view keeps from its drawing: none that picks, claims or runs anything. */
 const PICKS = ['data-id', 'data-act', 'data-a', 'data-chg', 'data-key', 'tabindex', 'role'];
 
+/** Whether the views are laid out as tiles: Tile views is on, the window is wide enough (a narrow one
+ *  keeps tabs) and a view is open. */
+const tilesNow = (tiledOn, narrowNow, openCount) => tiledOn && !narrowNow && openCount > 0;
+
+/** Whether a mouse event of `kind` ('mousedown', 'mouseup' or 'click') is the press's that activated a
+ *  view (`held`: from that press until just after it is let go), and so not the view's. A click made
+ *  from the keyboard (Enter or Space on a button: `detail` 0, no press at all) never is. */
+const swallows = (held, kind, detail) => held && (kind !== 'click' || detail > 0);
+
 // --- On the page ---
 
 let tiled = false;
 const lastOn = {};
 /** Each plan view's last drawing, taken from the plan pane as it drew another over it (by its key). */
 const pictures = new Map();
-/** A press that activated a view: the click that follows it is not the view's. */
+/** A press that activated a view is held (until just after it is let go): its own click is not the view's. */
 let swallowClick = false;
 
 const narrow = () => typeof matchMedia === 'function' && matchMedia(NARROW).matches;
@@ -178,7 +187,7 @@ function arrange() {
   if (!views) return;
   for (const made of views.querySelectorAll(':scope > .tile-bar, :scope > .vpic')) made.remove();
   const screens = [...views.querySelectorAll(':scope > .screen')];
-  const tiling = tiled && !narrow() && OPEN.length > 0;
+  const tiling = tilesNow(tiled, narrow(), OPEN.length);
   $('#main').classList.toggle('tiled', tiling);
   views.classList.toggle('tiled', tiling);
   for (const screen of screens) {
@@ -331,14 +340,21 @@ function takeOverWindows() {
     window.addEventListener(
       kind,
       (event) => {
-        if (!swallowClick) return;
+        const own = swallows(swallowClick, kind, event.detail);
         if (kind === 'click') swallowClick = false;
+        if (!own) return;
         event.preventDefault();
         event.stopImmediatePropagation();
       },
       true,
     );
   }
+  // The press ends when it is let go, just after its own click (the browser sends the click in the
+  // same turn), or when the browser gives it up: a press dragged off the page leaves nothing held.
+  window.addEventListener('pointerup', () => {
+    if (swallowClick) setTimeout(() => { swallowClick = false; }, 0);
+  }, true);
+  window.addEventListener('pointercancel', () => { swallowClick = false; }, true);
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Tab' || !event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented) return;
     const next = nextOf(OPEN, curView(), event.shiftKey ? -1 : 1);
@@ -355,4 +371,4 @@ register.models({ id: 'view-windows', order: 96, forget: () => pictures.clear() 
 register.shortcuts({ id: 'tile-views', label: 'Tile views', keys: ['WT'], run: () => setTiled(true) });
 register.shortcuts({ id: 'tab-views', label: 'Tab views', keys: ['TW'], run: () => setTiled(false) });
 
-export { KEPT_AS, PICKS, gridOf, hoverWords, nextOf, screenOf, takeOverWindows, tilePlaces, tilesFor };
+export { KEPT_AS, NARROW, PICKS, gridOf, hoverWords, nextOf, screenOf, swallows, takeOverWindows, tilePlaces, tilesFor, tilesNow };
