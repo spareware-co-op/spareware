@@ -14,7 +14,7 @@ use std::fmt;
 pub enum SlabError {
     /// A floor type needs at least one layer.
     NoLayers,
-    /// Only a membrane may be 0 thick.
+    /// Only a membrane or a structural deck may be 0 thick.
     ZeroThickness {
         /// The layer's index from the top.
         layer: usize,
@@ -22,6 +22,18 @@ pub enum SlabError {
     /// A membrane is always 0 thick, as in the other program ("'Membrane Layer' Function
     /// requires zero Thickness", read from its 2027 on 12 Dec 2026).
     MembraneThick {
+        /// The layer's index from the top.
+        layer: usize,
+    },
+    /// A core layer may not wrap: only the layers above and below the core wrap (piece A300, as
+    /// a wall's core layer cannot).
+    CoreLayerWraps {
+        /// The layer's index from the top.
+        layer: usize,
+    },
+    /// The type's structural material comes from a core layer: this one is outside the core, or
+    /// past the last layer (piece A300, as a wall's).
+    StructuralOutsideCore {
         /// The layer's index from the top.
         layer: usize,
     },
@@ -300,8 +312,15 @@ impl fmt::Display for SlabError {
         match self {
             Self::NoLayers => write!(f, "a floor type needs at least one layer"),
             Self::ZeroThickness { layer } => {
-                write!(f, "layer {layer} is 0 thick; only a membrane may be 0")
+                write!(f, "layer {layer} is 0 thick; only a membrane or a structural deck may be 0")
             }
+            Self::CoreLayerWraps { layer } => {
+                write!(f, "layer {layer} is in the core and so cannot wrap")
+            }
+            Self::StructuralOutsideCore { layer } => write!(
+                f,
+                "layer {layer} is outside the core and so cannot give the structural material"
+            ),
             Self::MembraneThick { layer } => {
                 write!(f, "layer {layer} is a membrane, which is always 0 thick")
             }

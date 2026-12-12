@@ -341,7 +341,7 @@ async fn floor_types_are_made_and_changed_by_their_own_commands() {
         (
             json!({ "type": "F-4", "name": "Flat", "layers": [{ "function": "structure",
                     "thickness": "0", "material": "concrete-regular" }] }),
-            "layer 0 is 0 thick; only a membrane may be 0",
+            "layer 0 is 0 thick; only a membrane or a structural deck may be 0",
         ),
         (
             json!({ "type": "F-5", "name": "Odd", "layers": [{ "function": "structure",

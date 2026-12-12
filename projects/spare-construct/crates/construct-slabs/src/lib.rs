@@ -112,6 +112,6 @@ pub use measure::{
 pub use overlap::areas_overlap;
 pub use shape::{EdgePiece, EdgeProfile, Rise, Shape, SlabEdge, SlopeArrow, TopArea};
 pub use square::Depths;
-pub use stored::{CORE_VERSION, FORMAT_VERSION, OWNER, VARIABLE_VERSION};
+pub use stored::{CORE_VERSION, FLAGS_VERSION, FORMAT_VERSION, OWNER, VARIABLE_VERSION};
 pub use tiles::{Grid, MOST_TILES, Tiles, contains, interior_point};
 pub use top::{EditError, Edits, Face, SplitLine, Top, TopPoint};
