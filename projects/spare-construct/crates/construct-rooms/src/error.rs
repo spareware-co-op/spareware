@@ -9,6 +9,36 @@
 use kit_core::Id;
 use std::fmt;
 
+/// How a ceiling over a room slopes, for the words of [`RoomError::SlopedCeiling`] and
+/// [`RoomError::UnreadableCeiling`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sloping {
+    /// Its top's shape is edited by points and split lines (piece A121).
+    Edited,
+    /// It slopes by a slope arrow (piece A172).
+    Arrow,
+}
+
+impl Sloping {
+    /// What the ceiling has, in the words of a refusal.
+    #[must_use]
+    pub const fn has(self) -> &'static str {
+        match self {
+            Self::Edited => "has its shape edited",
+            Self::Arrow => "slopes by a slope arrow",
+        }
+    }
+
+    /// What makes it flat again, in the words of a refusal.
+    #[must_use]
+    pub const fn undo(self) -> &'static str {
+        match self {
+            Self::Edited => "reset the ceiling's shape",
+            Self::Arrow => "take the ceiling's slope arrow off",
+        }
+    }
+}
+
 /// Why a room could not be found, measured or written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RoomError {
@@ -36,19 +66,24 @@ pub enum RoomError {
     /// A sloped upper limit (a roof, a sloped ceiling): refused until the kernel can bound a
     /// room's volume by a sloped plane.
     SlopedLimit,
-    /// A ceiling that bounds the room has its shape edited (piece A121), so its underside is not
-    /// flat: a room is capped by a flat ceiling only, so it is refused by name until the kernel
-    /// can bound a room's volume by it.
+    /// A ceiling that bounds the room has its shape edited (piece A121) or a slope arrow (piece
+    /// A172), so its underside is not flat: a room is capped by a flat ceiling only, so it is
+    /// refused by name until the kernel can bound a room's volume by it.
     SlopedCeiling {
         /// The ceiling's name.
         ceiling: String,
+        /// How it slopes.
+        by: Sloping,
     },
-    /// A ceiling that bounds the room has its shape edited (piece A121) and something it needs to
-    /// say how far down it reaches did not read (its place, its type's layers), so the room is
-    /// refused rather than built uncapped under a ceiling that could not be read.
+    /// A ceiling that bounds the room has its shape edited (piece A121) or a slope arrow (piece
+    /// A172) and something it needs to say how far down it reaches did not read (its place, its
+    /// type's layers), so the room is refused rather than built uncapped under a ceiling that
+    /// could not be read.
     UnreadableCeiling {
         /// The ceiling's name.
         ceiling: String,
+        /// How it slopes.
+        by: Sloping,
         /// What did not read, in words.
         what: String,
     },
@@ -112,13 +147,16 @@ impl fmt::Display for RoomError {
             Self::SlopedLimit => f.write_str(
                 "A sloped upper limit is not taken yet: give the room a level above or a height.",
             ),
-            Self::SlopedCeiling { ceiling } => write!(
+            Self::SlopedCeiling { ceiling, by } => write!(
                 f,
-                "Ceiling {ceiling} over the room has its shape edited, so its underside is not flat, and a room is not capped by a sloped ceiling yet: reset the ceiling's shape, or set the ceiling not to bound rooms."
+                "Ceiling {ceiling} over the room {}, so its underside is not flat, and a room is not capped by a sloped ceiling yet: {}, or set the ceiling not to bound rooms.",
+                by.has(),
+                by.undo()
             ),
-            Self::UnreadableCeiling { ceiling, what } => write!(
+            Self::UnreadableCeiling { ceiling, by, what } => write!(
                 f,
-                "Ceiling {ceiling} over the room has its shape edited, and {what} could not be read, so how far down it reaches is not known and the room is not built under it: put right what did not read, or set the ceiling not to bound rooms."
+                "Ceiling {ceiling} over the room {}, and {what} could not be read, so how far down it reaches is not known and the room is not built under it: put right what did not read, or set the ceiling not to bound rooms.",
+                by.has()
             ),
             Self::NoOutline { wall } => {
                 write!(f, "Wall {wall} has no outline in plan with an area.")
@@ -135,3 +173,38 @@ impl fmt::Display for RoomError {
 }
 
 impl std::error::Error for RoomError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ceiling_sloped_by_an_arrow_is_named_as_one_and_how_to_flatten_it() {
+        let arrow = RoomError::SlopedCeiling {
+            ceiling: "C-1".to_owned(),
+            by: Sloping::Arrow,
+        };
+        assert_eq!(arrow.code(), "SlopedCeiling");
+        assert_eq!(
+            arrow.to_string(),
+            "Ceiling C-1 over the room slopes by a slope arrow, so its underside is not flat, and a room is not capped by a sloped ceiling yet: take the ceiling's slope arrow off, or set the ceiling not to bound rooms."
+        );
+        let edited = RoomError::SlopedCeiling {
+            ceiling: "C-1".to_owned(),
+            by: Sloping::Edited,
+        };
+        assert_eq!(
+            edited.to_string(),
+            "Ceiling C-1 over the room has its shape edited, so its underside is not flat, and a room is not capped by a sloped ceiling yet: reset the ceiling's shape, or set the ceiling not to bound rooms."
+        );
+        let unread = RoomError::UnreadableCeiling {
+            ceiling: "C-1".to_owned(),
+            by: Sloping::Arrow,
+            what: "its height".to_owned(),
+        };
+        assert_eq!(unread.code(), "UnreadableCeiling");
+        assert!(unread.to_string().starts_with(
+            "Ceiling C-1 over the room slopes by a slope arrow, and its height could not be read"
+        ));
+    }
+}

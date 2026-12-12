@@ -20,6 +20,8 @@
 //! | `ceiling.boundary` | `element`, `boundary` or `at` | The ceiling: its outline |
 //! | `ceiling.grid` | `element`, `grid`: `{"width","depth","origin":[x, y],"angle":degrees}` | The ceiling: its grid pattern, set or changed |
 //! | `ceiling.grid.clear` | `element` | The ceiling: its grid taken away |
+//! | `ceiling.slope` | `element`, `slope` as `floor.slope` takes it | The ceiling: its slope arrow, set or changed (piece A172) |
+//! | `ceiling.slope.clear` | `element` | The ceiling: its slope arrow taken away |
 //! | `ceiling.shape.*` | see `shape` | The ceiling: its top face shape-edited by points, split lines and supports, or reset (piece A121) |
 //!
 //! `boundary` is a floor's ([`crate::cloud::floors`]): the outer loop and the holes (the ceiling's
@@ -60,17 +62,23 @@
 //! height is how far the ceiling is raised or lowered there from its tie, every layer following
 //! the top.
 //!
-//! Not here: the floors' slope arrow on a ceiling (its edits slope it instead), and the room
-//! volume under a ceiling whose shape is edited: a room is capped by a flat ceiling only, so a
-//! room such a ceiling would cap is refused by name (`SlopedCeiling`, construct-regen's `rooms`)
-//! rather than capped at the height its tie gives the ceiling; reset the ceiling's shape and the
-//! room is capped again.
+//! A ceiling slopes by a slope arrow as a floor does (piece A172, construct-slabs'
+//! `with_ceiling_slope`): `ceiling.slope` takes the floor's `slope` (a tail and a head, the height
+//! at the tail and the height at the head or a rise over a run, each typed), its heights the
+//! exposed face's from where its tie puts it; `ceiling.slope.clear` takes it away. A slope and
+//! shape edits are not held together, each refused in construct-slabs' words.
+//!
+//! Not here: the room volume under a ceiling whose shape is edited or that slopes: a room is
+//! capped by a flat ceiling only, so a room such a ceiling would cap is refused by name
+//! (`SlopedCeiling`, construct-regen's `rooms`) rather than capped at the height its tie gives the
+//! ceiling; reset the ceiling's shape, or take its slope arrow off, and the room is capped again.
 
 mod shape;
 
 use crate::cloud::elements::ElementTool;
 use crate::cloud::floors::{
-    Answer, BoundaryArgs, LayerArgs, Run, layers, layers_args, length, need, plain_boundary, why,
+    Answer, BoundaryArgs, LayerArgs, Run, SlopeArgs, layers, layers_args, length, need,
+    plain_boundary, slope_arrow, why,
 };
 use crate::cloud::params::ParamTool;
 use crate::cloud::tool::Tool;
@@ -85,7 +93,7 @@ use construct_regen::parameters::{self as records, At, Context, TYPE_KIND};
 use construct_slabs::{
     Boundary, Grid, Point, Ring, area, ceiling_boundary, ceiling_layers_of, ceiling_record,
     default_ceiling_types, grid_of, is_ceiling, new_ceiling_type, with_ceiling_boundary,
-    with_ceiling_layers, with_grid,
+    with_ceiling_layers, with_ceiling_slope, with_grid,
 };
 use construct_types::{ElementType, TypeError, Types};
 use kit_core::Id;
@@ -96,11 +104,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
 /// Every command here.
-pub const COMMANDS: [&str; 10] = [
+pub const COMMANDS: [&str; 12] = [
     "ceiling.create",
     "ceiling.boundary",
     "ceiling.grid",
     "ceiling.grid.clear",
+    "ceiling.slope",
+    "ceiling.slope.clear",
     "ceiling.defaults",
     "ceiling.type.create",
     "ceiling.type.layers",
@@ -196,6 +206,8 @@ struct Args {
     /// A point inside a room's walls, typed text.
     at: Option<[String; 2]>,
     grid: Option<GridArgs>,
+    /// A slope arrow, as `floor.slope` takes it.
+    slope: Option<SlopeArgs>,
 }
 
 /// A grid pattern as a person sends it.
@@ -301,6 +313,8 @@ pub async fn apply<T: Txn>(
         "ceiling.boundary" => set_boundary(&mut run, args).await,
         "ceiling.grid" => set_grid(&mut run, args, false).await,
         "ceiling.grid.clear" => set_grid(&mut run, args, true).await,
+        "ceiling.slope" => set_slope(&mut run, args, false).await,
+        "ceiling.slope.clear" => set_slope(&mut run, args, true).await,
         // Every other command routed here is one of the shape commands ([`is_command`]), and the
         // shape module refuses what it does not know.
         _ => shape::apply(&mut run).await,
@@ -606,6 +620,31 @@ async fn set_boundary<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     let record = match with_ceiling_boundary(before, &boundary) {
         Ok(record) => record,
         Err(e) => return Ok(Err(e.in_words("ceiling"))),
+    };
+    if let Err(refusal) = buildable(run, &record).await? {
+        return Ok(Err(refusal));
+    }
+    run.put_claimed(&record).await
+}
+
+/// A ceiling's slope arrow set from `slope`, or taken away (`clear`), checked as built.
+async fn set_slope<T: Txn>(run: &mut Run<'_, T>, args: Args, clear: bool) -> Answer {
+    let before = match ceiling_of(run, args.element.clone()).await? {
+        Ok(before) => before,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let name = before.name.clone();
+    let slope = if clear {
+        None
+    } else {
+        match need(args.slope, "a slope").and_then(slope_arrow) {
+            Ok(arrow) => Some(arrow),
+            Err(refusal) => return Ok(Err(format!("{name}'s slope: {refusal}"))),
+        }
+    };
+    let record = match with_ceiling_slope(before, slope) {
+        Ok(record) => record,
+        Err(e) => return Ok(Err(format!("{name}'s slope: {e}"))),
     };
     if let Err(refusal) = buildable(run, &record).await? {
         return Ok(Err(refusal));

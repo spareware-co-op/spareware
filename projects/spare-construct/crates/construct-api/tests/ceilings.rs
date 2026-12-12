@@ -1973,3 +1973,97 @@ async fn a_plain_ceiling_caps_a_room_only_between_its_base_and_its_top() {
         );
     }
 }
+
+// ---- a ceiling's slope arrow (piece A172) ----
+
+/// `ceiling.slope`'s arguments: an arrow along x from (0, 0) to (4 m, 0), the exposed face 0 at
+/// its tail and 300 mm higher at its head.
+fn rising(id: &str) -> Value {
+    json!({ "element": id, "slope": { "tail": ["0 mm", "0 mm"], "head": ["4000 mm", "0 mm"],
+            "at_tail": "0 mm", "at_head": "300 mm" } })
+}
+
+/// A ceiling sloped by an arrow (piece A172) holds it in its recipe (version 2, its outline and
+/// type kept); it is lifted by its plaster's depth square to the slope, 13 mm times the root of
+/// 1 + (300 / 4000)^2 = 83 433.67 steps, rounded once to 83 434, so its exposed face at the tail
+/// is its tie's 2700 mm and its elevation (its upper face there) 2700 mm and 83 434 steps, not the
+/// 2713 a flat one has; the room under it is refused by name, the words naming the slope arrow;
+/// one undo takes the slope back; `ceiling.slope.clear` takes it off and the room is capped again;
+/// a slope on a shape-edited ceiling, and a slope with no direction, are refused in words.
+#[tokio::test]
+async fn a_ceiling_sloped_by_an_arrow_stands_on_its_tie_at_the_tail_and_refuses_the_room_under_it()
+{
+    let stack = with_defaults(true).await;
+    stack
+        .edit("room.place", place("R-1", 2000, 1500))
+        .await
+        .unwrap();
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    let area = 3885 * 2885_i64;
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2700)
+    );
+    stack.edit("ceiling.slope", rising("C-1")).await.unwrap();
+    let record = stack.record("C-1").await.unwrap();
+    assert_eq!(record.recipe.op_version, 2);
+    assert!(record.recipe.args.contains_key("slope"));
+    assert_eq!(
+        area_of(&record),
+        Area::from_mm2(area),
+        "its outline is kept"
+    );
+    let lifted = construct_params::Value::Length(Length::from_steps(2700 * 6400 + 83_434)).stored();
+    assert_eq!(stack.built("C-1").await.elevation, Some(lifted));
+    let refusal = refusal_of(&stack, "R-1").await.unwrap();
+    assert_eq!(refusal.code, "SlopedCeiling");
+    assert_eq!(
+        refusal.message,
+        "Ceiling C-1 over the room slopes by a slope arrow, so its underside is not flat, and a room is not capped by a sloped ceiling yet: take the ceiling's slope arrow off, or set the ceiling not to bound rooms."
+    );
+    // One undo takes the slope back, and the room is capped again.
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(stack.record("C-1").await.unwrap().recipe.op_version, 1);
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2700)
+    );
+    // Sloped again, then taken off by its own command.
+    stack.edit("ceiling.slope", rising("C-1")).await.unwrap();
+    stack
+        .edit("ceiling.slope.clear", json!({ "element": "C-1" }))
+        .await
+        .unwrap();
+    assert_eq!(stack.record("C-1").await.unwrap().recipe.op_version, 1);
+    assert_eq!(stack.built("C-1").await.elevation, Some(length_text(2713)));
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2700)
+    );
+    // A slope with no direction, and one on a shape-edited ceiling, are refused in words.
+    let flat_arrow = json!({ "element": "C-1", "slope": { "tail": ["1 m", "1 m"],
+            "head": ["1 m", "1 m"], "at_tail": "0 mm", "at_head": "300 mm" } });
+    let no_way = stack.edit("ceiling.slope", flat_arrow).await.unwrap_err();
+    assert!(no_way.starts_with("C-1's slope: "), "{no_way}");
+    stack
+        .edit(
+            "ceiling.shape.point",
+            json!({ "element": "C-1", "at": ["2 m", "1500"], "height": "-100 mm" }),
+        )
+        .await
+        .unwrap();
+    let edited = stack
+        .edit("ceiling.slope", rising("C-1"))
+        .await
+        .unwrap_err();
+    assert!(edited.starts_with("C-1's slope: "), "{edited}");
+    assert_eq!(stack.record("C-1").await.unwrap().recipe.op_version, 3);
+}
+
+/// The area of a ceiling record's outline.
+fn area_of(record: &construct_model::element::Element) -> Area {
+    area(&ceiling_boundary(&record.recipe).unwrap()).unwrap()
+}

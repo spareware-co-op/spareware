@@ -30,18 +30,21 @@ pub const MASS: &str = "ceiling.mass";
 pub const TILES: &str = "ceiling.tiles";
 /// The read-only parameter of the number of those tiles that are cut.
 pub const TILES_CUT: &str = "ceiling.tiles-cut";
-/// The read-only parameter of the highest point of a shape-edited ceiling's exposed face (piece
-/// A121), from where its tie puts it.
+/// The read-only parameter of the highest point of a shape-edited (piece A121) or sloped (piece
+/// A172) ceiling's exposed face, from where its tie puts it.
 pub const HIGHEST: &str = "ceiling.highest";
-/// The read-only parameter of the lowest point of a shape-edited ceiling's exposed face, from
-/// where its tie puts it.
+/// The read-only parameter of the lowest point of a shape-edited or sloped ceiling's exposed face,
+/// from where its tie puts it.
 pub const LOWEST: &str = "ceiling.lowest";
 
 /// The lowest and highest points of the exposed face of a ceiling of `layers` with this `shape`,
 /// from where its tie puts it: the top face's height at each corner of each triangle less the
 /// depth of the last layer face under that corner (measured square to the top, piece A113) and
-/// plus the type's total thickness, which the plain exposed face lies under the top face by.
-/// `None` for a ceiling whose top is not shape-edited, whose exposed face is flat at its tie.
+/// plus the type's total thickness, which the plain exposed face lies under the top face by. For
+/// a ceiling sloped by an arrow (piece A172), the slope's own heights at the corners of its outer
+/// loop: the builders lift its top by its layers' depth square to the slope, so its exposed face is
+/// the sloped plane through those heights. `None` for a ceiling whose top is neither shape-edited
+/// nor sloped, whose exposed face is flat at its tie.
 ///
 /// # Errors
 /// [`SlabError::OutOfRange`] when a depth does not fit a length; any refusal of
@@ -50,8 +53,13 @@ pub fn underside_range(
     shape: &Shape,
     layers: &Layers,
 ) -> Result<Option<(Length, Length)>, SlabError> {
-    let (Some(top), Depths::Edited(under)) = (shape.top(), shape.depths(layers)?) else {
-        return Ok(None);
+    let (top, under) = match (shape.top(), shape.depths(layers)?) {
+        (Some(top), Depths::Edited(under)) => (top, under),
+        (_, Depths::Sloped(_)) => {
+            let (low, high) = shape.top_range();
+            return Ok(Some((Length::from_steps(low), Length::from_steps(high))));
+        }
+        _ => return Ok(None),
     };
     let total = layers.total().steps();
     let mut range: Option<(i64, i64)> = None;
@@ -68,9 +76,9 @@ pub fn underside_range(
     Ok(range.map(|(low, high)| (Length::from_steps(low), Length::from_steps(high))))
 }
 
-/// A shape-edited ceiling's read-only parameters beyond [`ceiling_read_only`] (piece A121):
-/// [`HIGHEST`] and [`LOWEST`], the exposed face's, from where its tie puts it ([`underside_range`]).
-/// None for a ceiling whose top is not shape-edited.
+/// A shape-edited (piece A121) or sloped (piece A172) ceiling's read-only parameters beyond
+/// [`ceiling_read_only`]: [`HIGHEST`] and [`LOWEST`], the exposed face's, from where its tie puts
+/// it ([`underside_range`]). None for a ceiling whose top is neither.
 ///
 /// # Errors
 /// Those of [`underside_range`]; [`SlabError::Malformed`] never, for these fixed definitions.

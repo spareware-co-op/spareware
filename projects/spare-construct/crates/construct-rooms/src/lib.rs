@@ -76,7 +76,7 @@ pub use area::{
     number_of as area_number_of, reads_lines, scheme_record,
 };
 pub use bounding::{BOUNDING_KEY, Bounding, Bounds, Setting, Source, own_of, with_own};
-pub use error::RoomError;
+pub use error::{RoomError, Sloping};
 pub use height::{COMPUTATION_HEIGHT, Span, computation_height_of, plane_of};
 pub use line::{
     AREA_LINE_KIND, AREA_LINE_OP, FROM_ARG, LINE_OP_VERSION, LineKind, ROOM_LINE_KIND,

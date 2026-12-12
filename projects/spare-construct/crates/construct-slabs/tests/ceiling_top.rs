@@ -345,7 +345,8 @@ fn a_ceiling_refuses_what_a_floor_refuses_and_a_floor_is_not_a_ceiling() {
     assert_eq!(on_floor, on_ceiling);
 }
 
-/// A ceiling of version 3 with no `top` is refused, as a floor's is; and one of version 2 still.
+/// A ceiling of version 3 with no `top` is refused, as a floor's is; and one of version 2 with no
+/// slope arrow still.
 #[test]
 fn an_edited_ceiling_recipe_without_its_top_is_refused() {
     let mut recipe = domed().recipe;

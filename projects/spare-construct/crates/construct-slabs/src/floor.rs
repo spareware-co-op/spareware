@@ -145,13 +145,12 @@ pub fn shaped_recipe(shape: &Shape) -> Recipe {
 /// their one spelling; any refusal of [`Boundary::from_value`] and [`Shape::new`].
 pub fn shape_of(recipe: &Recipe) -> Result<Shape, SlabError> {
     let version = recipe.op_version;
-    // A ceiling is the same flat slab (job A101): its recipe is a floor's of version 1, or of version
-    // 3 when its top is shape-edited (job A121), under its own operation, so a builder reads both
-    // alike. It never slopes by an arrow nor has slab edges, so it is never version 2.
-    let slab = recipe.op == FLOOR_OP
-        || (recipe.op == CEILING_OP && (version == OP_VERSION || version == EDITED_VERSION));
+    // A ceiling is the same slab (job A101): its recipe is a floor's of version 1, of version 3
+    // when its top is shape-edited (job A121), or of version 2 when it slopes by an arrow (piece
+    // A172), under its own operation, so a builder reads them alike. It never has slab edges.
+    let ceiling = recipe.op == CEILING_OP;
     if recipe.owner != "construct"
-        || !slab
+        || !(recipe.op == FLOOR_OP || ceiling)
         || !(version == OP_VERSION || version == SHAPED_VERSION || version == EDITED_VERSION)
     {
         return Err(SlabError::NotAFloor(format!(
@@ -198,6 +197,11 @@ pub fn shape_of(recipe: &Recipe) -> Result<Shape, SlabError> {
         return Err(SlabError::NotAFloor(format!(
             "a floor of version {SHAPED_VERSION} has a slope or slab edges"
         )));
+    }
+    if ceiling && edges.is_some() {
+        return Err(SlabError::NotAFloor(
+            "a ceiling has no slab edges".to_owned(),
+        ));
     }
     let slope = slope.map(SlopeArrow::from_value).transpose()?;
     let edges = match edges {
