@@ -147,7 +147,8 @@ fn a_floors_recipe() {
 
 /// A slab's recipe of another owner, another operation, or a version its operation has no such
 /// slab at, is no floor's, whichever it is, and the words name the owner, the operation and the
-/// version. A ceiling's is a floor's of version 1 or 3 under its own operation, never 2.
+/// version. A ceiling's is a floor's of version 1, 2 (with a slope arrow, piece A172) or 3 under
+/// its own operation: one of version 2 with no slope is refused as a floor's would be.
 #[test]
 fn a_recipe_of_another_owner_operation_or_version_is_no_floors() {
     let floor = floor_recipe(&l_with_hole());
@@ -161,7 +162,7 @@ fn a_recipe_of_another_owner_operation_or_version_is_no_floors() {
     let mut owner = floor.clone();
     "other".clone_into(&mut owner.owner);
     assert_eq!(refused(&owner), words("other", "floor", 1));
-    for (op, version) in [("wall", 1), ("wall", 3), ("roof", 2), ("ceiling", 2)] {
+    for (op, version) in [("wall", 1), ("wall", 3), ("roof", 2)] {
         let mut other = floor.clone();
         op.clone_into(&mut other.op);
         other.op_version = version;
@@ -172,6 +173,10 @@ fn a_recipe_of_another_owner_operation_or_version_is_no_floors() {
         other.op_version = version;
         assert_eq!(refused(&other), words("construct", "floor", version));
     }
+    let mut plain_two = floor.clone();
+    "ceiling".clone_into(&mut plain_two.op);
+    plain_two.op_version = 2;
+    assert_eq!(refused(&plain_two), "a floor of version 2 has a slope or slab edges");
     // A ceiling's recipe of version 1 reads as the floor it is, and a floor's of version 1 too.
     let mut ceiling = floor.clone();
     "ceiling".clone_into(&mut ceiling.op);
