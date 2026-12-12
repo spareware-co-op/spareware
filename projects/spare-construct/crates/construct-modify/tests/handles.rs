@@ -14,6 +14,7 @@
 mod fixtures;
 
 use construct_model::element::{Element, Placement};
+use construct_modify::drag::dragged;
 use construct_modify::ends::{end_aligned, moved_ends};
 use construct_modify::exact::LIMIT;
 use construct_modify::flip::flipped;
@@ -302,5 +303,111 @@ fn a_flip_turns_the_walls_side_over() {
     assert_eq!(
         refused("W-9", &Fixed { flipped: false }),
         ModifyError::Missing(i("W-9"))
+    );
+}
+
+/// W-1 dragged by its body, a pull of 500 mm along it and 1000 mm across it: as in the other
+/// program (construct-standard 02-walls, read 12 Dec 2026), only the part across its line counts,
+/// so it moves 1000 mm square to its line and keeps its length. The walls at its corners go with
+/// it, their far ends staying; a wall abutting it at a T keeps abutting it, its end moved along its
+/// own line, square here and at an angle (rounded once, to the nearest step); a wall near it but not
+/// joined to it stays. W-1's own door keeps its place along it, and so does one on the T wall,
+/// whose start stayed: neither is written.
+#[test]
+fn a_wall_dragged_moves_square_to_its_line_and_takes_the_walls_joined_to_it() {
+    let model = document(vec![
+        wall("W-1", [0, 0], [4000, 0]),
+        wall("W-2", [4000, 0], [4000, 3000]),
+        wall("W-4", [0, 3000], [0, 0]),
+        wall("W-5", [2000, 3000], [2000, 0]),
+        wall("W-6", [1000, -2000], [1000, -500]),
+        wall("W-7", [3000, 3000], [3500, 0]),
+        door("D-1", "W-1", 1200),
+        door("D-5", "W-5", 500),
+    ]);
+    let plan = dragged(&model, &i("W-1"), at(500, 1000)).unwrap();
+    assert_eq!(rewritten(&plan), ["W-1", "W-2", "W-4", "W-5", "W-7"]);
+    assert!(hosts(&plan, &["W-1", "W-2", "W-4", "W-5", "W-7"]));
+    let ends = |id: &str| {
+        let record = written(&plan, id);
+        [point_of(record, "start"), point_of(record, "end")]
+    };
+    assert_eq!(ends("W-1"), [at(0, 1000), at(4000, 1000)]);
+    assert_eq!(ends("W-2"), [at(4000, 1000), at(4000, 3000)]);
+    assert_eq!(ends("W-4"), [at(0, 3000), at(0, 1000)]);
+    assert_eq!(ends("W-5"), [at(2000, 3000), at(2000, 1000)]);
+    // W-7 from (3000, 3000) towards (3500, 0) meets y 1000 two thirds of the way: x 3333.33 mm,
+    // 21 333 333.33 steps, 21 333 333 to the nearest.
+    assert_eq!(ends("W-7"), [at(3000, 3000), [21_333_333, 1000 * MM]]);
+    // Dragged the other way, 750 mm below: the same walls, the T wall now longer.
+    let plan = dragged(&model, &i("W-1"), at(0, -750)).unwrap();
+    assert_eq!(point_of(written(&plan, "W-5"), "end"), at(2000, -750));
+    assert_eq!(point_of(written(&plan, "W-2"), "start"), at(4000, -750));
+}
+
+/// A wall at an angle (3-4-5) dragged straight across x: only the part square to its line counts,
+/// (6.4, -4.8) mm for each 10 mm pulled, exact in steps as 6400 is a multiple of 25; its ends move
+/// by the same amount, so it keeps its direction and length. A door on a corner wall whose start
+/// moved keeps its distance from that wall's end.
+#[test]
+fn a_wall_at_an_angle_moves_square_to_its_line_and_keeps_its_direction() {
+    let model = document(vec![
+        wall("W-1", [0, 0], [3000, 4000]),
+        wall("W-2", [3000, 4000], [6000, 4000]),
+        door("D-2", "W-2", 1000),
+    ]);
+    let plan = dragged(&model, &i("W-1"), at(1000, 0)).unwrap();
+    let ends = |id: &str| {
+        let record = written(&plan, id);
+        [point_of(record, "start"), point_of(record, "end")]
+    };
+    assert_eq!(ends("W-1"), [at(640, -480), at(3640, 3520)]);
+    assert_eq!(ends("W-2"), [at(3640, 3520), at(6000, 4000)]);
+    assert_eq!(rewritten(&plan), ["D-2", "W-1", "W-2"]);
+    // W-2 grew from 3000 to root(2360^2 + 480^2) = 2408.32... mm: its door keeps its distance from
+    // W-2's end, its offset 591.67... mm less, to the nearest step.
+    let before = 3000_i64 * MM;
+    let after = ((2360_i128 * 2360 + 480 * 480) * i128::from(MM) * i128::from(MM)).isqrt();
+    let grew = i64::try_from(after).unwrap() - before;
+    let along = along(written(&plan, "D-2"));
+    assert!((along - (1000 * MM + grew)).abs() <= 1, "{along}");
+}
+
+/// Refused in words: a pull along the line, which moves nothing; a record that is not a straight
+/// wall; a curved wall abutting it; and a pull past the model's limit.
+#[test]
+fn a_drag_along_the_line_or_of_what_is_not_a_straight_wall_is_refused() {
+    let model = document(vec![
+        wall("W-1", [0, 0], [4000, 0]),
+        door("D-1", "W-1", 1200),
+        curved_wall("C-1", [2000, 2000], 2000, [2000, 0], [4000, 2000]),
+    ]);
+    let refused = |id: &str, by: [i64; 2]| dragged(&model, &i(id), by).unwrap_err().to_string();
+    assert_eq!(
+        refused("W-1", at(700, 0)),
+        "W-1: the pull is along its line, and a wall dragged moves only square to its line"
+    );
+    assert_eq!(
+        refused("D-1", at(0, 700)),
+        "D-1: it is not a straight wall, which is what a drag of a wall moves"
+    );
+    assert_eq!(
+        refused("C-1", at(0, 700)),
+        "C-1: it is not a straight wall, which is what a drag of a wall moves"
+    );
+    assert_eq!(
+        refused("W-1", at(0, 700)),
+        "W-1: the curved wall C-1 abuts it, and a drag does not move a curved wall's ends yet"
+    );
+    let model = document(vec![wall("W-1", [0, 0], [4000, 0])]);
+    assert_eq!(
+        dragged(&model, &i("W-1"), [0, LIMIT + 1]),
+        Err(ModifyError::PastLimit {
+            element: "W-1".to_owned()
+        })
+    );
+    assert_eq!(
+        dragged(&model, &i("W-9"), at(0, 1)),
+        Err(ModifyError::Missing(i("W-9")))
     );
 }

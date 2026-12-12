@@ -20,8 +20,8 @@
 //! | `floor.type.duplicate` | `type`, `new`, `name` | A copy of the floor type, layers and all, as `type.duplicate` |
 //! | `floor.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a floor is of it |
 //! | `floor.defaults` | none (`{}`) | Each of construct-slabs' default floor types the document lacks (by ID, or by name among its floor types), as `floor.type.create` makes one; nothing when it lacks none |
-//! | `floor.create` | `element`, `name` (default the ID), `type`, `level`, `offset` (default `0`), `boundary` | A new floor |
-//! | `floor.boundary` | `element`, `boundary` | The floor: its boundary |
+//! | `floor.create` | `element`, `name` (default the ID), `type`, `level`, `offset` (default `0`), `boundary` or `lines`, `slope` (optional, as `floor.slope`'s) | A new floor |
+//! | `floor.boundary` | `element`, `boundary`, or `lines` and `slope` (optional) | The floor: its boundary; sent as a sketch's `lines`, its slope too (the sketch's slope arrow, or none) |
 //! | `floor.dimension` | `element`, `constraint` (its number in the sketch), `value` (typed length) | The floor: a sketched outline's dimension changed and the outline solved again |
 //! | `floor.slope` | `element`, `slope`: `{"tail":[x, y],"head":[x, y],"at_tail":len}` and `"at_head":len` or `"gradient":{"rise":n,"run":n}` | The floor: its slope arrow, set or changed |
 //! | `floor.slope.clear` | `element` | The floor: its slope taken away |
@@ -30,7 +30,11 @@
 //! | `floor.shape.*` | see `shape` | The floor: its top face shape-edited by points, split lines and supports, or reset (job 14.15) |
 //!
 //! A floor type's layer may be its variable one (job 14.15): `"variable": true` on one layer of
-//! `floor.type.create` and `floor.type.layers`; a roof type's may not.
+//! `floor.type.create` and `floor.type.layers`; a roof type's may not. Both commands may take
+//! `core`, `{"top":1,"bottom":2}`: the indexes of the type's two Core Boundary rows among its
+//! layers from the top (`top` layers above the core, the layers from `bottom` down below it);
+//! without it the core runs from the first structure layer to the last (construct-slabs'
+//! `Layers::core`).
 //!
 //! A sketched outline (job 5.2): `boundary` may also hold `constraints`, a list of objects with a
 //! `kind` (`coincident`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `equal_length`,
@@ -52,7 +56,8 @@
 //! `[x, y]` of typed text and its `id` the permanent ID of the edge from it to the next corner
 //! (left out: `o<n>` on the outer loop, `h<k>-<n>` on hole `k`), which names the floor's side
 //! face there; `holes` may be left out. A boundary drawn again with the same edge IDs keeps its
-//! sides' names.
+//! sides' names. In its place, `lines`: sketch mode's loose lines, made into the loops by
+//! construct-slabs and refused in the other program's words (see `lines`).
 //!
 //! `floor.create`: `level` is the level the floor's top face stands on (its ID), `offset` above it
 //! (typed text). The record: kind `floor`, `level` 0, placement 0, its type and category, its tie,
@@ -87,6 +92,7 @@ use crate::cloud::elements::ElementTool;
 use crate::cloud::elements::write_record;
 use crate::cloud::openings::floor_view;
 use crate::cloud::params::ParamTool;
+use crate::cloud::sketch_lines;
 use crate::cloud::tool::Tool;
 use crate::cloud::walls::{MaterialView, materials_view};
 use crate::cloud::{levels, params};
@@ -153,6 +159,8 @@ impl Tool for FloorTool {
         construct_schedules::FLOOR_VOLUME,
         construct_schedules::FLOOR_MASS,
     ];
+    // Floors whose solids share some volume (piece A249, `floor_overlap`).
+    const RULES: &'static [construct_warnings::Rule] = &[construct_warnings::FLOOR_OVERLAP];
 
     async fn apply<T: Txn>(
         txn: &mut T,
@@ -202,10 +210,14 @@ struct Args {
     #[serde(default, rename = "type", with = "kit_ops::id::option")]
     type_id: Option<Id>,
     layers: Option<Vec<LayerArgs>>,
+    /// A floor type's core boundaries; its structure layers' without.
+    core: Option<CoreArgs>,
     /// The level: its ID ([`levels::tie_of_new`]).
     level: Option<Json>,
     offset: Option<String>,
     boundary: Option<BoundaryArgs>,
+    /// Sketch mode's loose lines, in place of `boundary` ([`lines`]).
+    lines: Option<Vec<sketch_lines::LineArgs>>,
     slope: Option<SlopeArgs>,
     /// A slab edge: the ID of the boundary edge it runs along.
     edge: Option<String>,
@@ -214,6 +226,14 @@ struct Args {
     constraint: Option<u32>,
     /// Typed text: a dimension's new length.
     value: Option<String>,
+}
+
+/// A floor type's two core boundaries as a person sends them: the count of layers above each.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+struct CoreArgs {
+    top: usize,
+    bottom: usize,
 }
 
 /// One layer as a person sends it.
@@ -288,12 +308,12 @@ pub(super) fn layers(sent: Vec<LayerArgs>) -> Result<Layers, String> {
             "A roof type has no variable layer: only a floor's top is shape-edited.".to_owned(),
         );
     }
-    floor_layers(sent)
+    floor_layers(sent, None)
 }
 
 /// A floor type's layers from what a person sent, checked by construct-slabs, with its variable
-/// layer if one is marked (at most one).
-fn floor_layers(sent: Vec<LayerArgs>) -> Result<Layers, String> {
+/// layer if one is marked (at most one) and its core if one is sent.
+fn floor_layers(sent: Vec<LayerArgs>, core: Option<CoreArgs>) -> Result<Layers, String> {
     let marked: Vec<usize> = sent
         .iter()
         .enumerate()
@@ -314,6 +334,10 @@ fn floor_layers(sent: Vec<LayerArgs>) -> Result<Layers, String> {
     }
     Layers::new(layers)
         .and_then(|layers| layers.with_variable(variable))
+        .and_then(|layers| match core {
+            Some(core) => layers.with_core(core.top, core.bottom),
+            None => Ok(layers),
+        })
         .map_err(why)
 }
 
@@ -324,6 +348,23 @@ fn boundary(sent: BoundaryArgs, name: &str) -> Result<Boundary, String> {
     let plain = plain_boundary(sent)?;
     let checked = Boundary::from_plain(&plain).and_then(|b| area(&b).map(|_| b));
     checked.map_err(|e| format!("{name}'s boundary: {e}"))
+}
+
+/// A floor's outline from what a person sent: its loops (`boundary`) or sketch mode's loose lines
+/// (`lines`), one of the two.
+fn outline(
+    loops: Option<BoundaryArgs>,
+    sketched: Option<&[sketch_lines::LineArgs]>,
+    name: &str,
+) -> Result<Boundary, String> {
+    match (loops, sketched) {
+        (Some(_), Some(_)) => Err(
+            "A floor's outline is its loops (`boundary`) or its sketch's lines (`lines`), not both."
+                .to_owned(),
+        ),
+        (None, Some(sent)) => sketch_lines::boundary(sent, name),
+        (sent, None) => need(sent, "a boundary").and_then(|sent| boundary(sent, name)),
+    }
 }
 
 /// A boundary in construct-slabs' plain form (its corners in grid steps) from what a person sent:
@@ -591,7 +632,7 @@ async fn create_type<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args
     let sent = (|| {
         let id = need(args.type_id, "a floor type")?;
         let name = need(args.name, "a name")?;
-        let layers = floor_layers(need(args.layers, "the layers")?)?;
+        let layers = floor_layers(need(args.layers, "the layers")?, args.core)?;
         Ok::<_, String>((id, name, layers))
     })();
     let (id, name, layers) = match sent {
@@ -621,7 +662,7 @@ async fn create_type<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args
 async fn set_layers<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {
     let sent = (|| {
         let id = need(args.type_id, "a floor type")?;
-        let layers = floor_layers(need(args.layers, "the layers")?)?;
+        let layers = floor_layers(need(args.layers, "the layers")?, args.core)?;
         Ok::<_, String>((id, layers))
     })();
     let (id, layers) = match sent {
@@ -703,11 +744,22 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> 
         Ok(tie) => tie,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let boundary = match need(args.boundary, "a boundary").and_then(|sent| boundary(sent, &name)) {
+    let boundary = match outline(args.boundary, args.lines.as_deref(), &name) {
         Ok(boundary) => boundary,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let record = floor_record(&id, run.document, &name, &type_id, &tie, &boundary);
+    let mut record = floor_record(&id, run.document, &name, &type_id, &tie, &boundary);
+    // A sketch's slope arrow (piece A247): the new floor is made sloped, in the one step.
+    if let Some(sent) = args.slope {
+        let arrow = match slope_arrow(sent) {
+            Ok(arrow) => arrow,
+            Err(refusal) => return Ok(Err(format!("{name}'s slope: {refusal}"))),
+        };
+        record = match with_slope(record, Some(arrow)) {
+            Ok(record) => record,
+            Err(e) => return Ok(Err(why(e))),
+        };
+    }
     if let Err(refusal) = run.buildable(&record).await? {
         return Ok(Err(refusal));
     }
@@ -763,14 +815,32 @@ async fn set_boundary<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         return Ok(Err(format!("{} is not a floor.", before.name)));
     }
     let name = before.name.clone();
-    let boundary = match need(args.boundary, "a boundary").and_then(|sent| boundary(sent, &name)) {
+    let sketched = args.lines.is_some();
+    if args.slope.is_some() && !sketched {
+        return Ok(Err(
+            "A slope comes with a sketch's lines (`lines`), or by floor.slope.".to_owned(),
+        ));
+    }
+    let boundary = match outline(args.boundary, args.lines.as_deref(), &name) {
         Ok(boundary) => boundary,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let record = match with_boundary(before, &boundary) {
+    let mut record = match with_boundary(before, &boundary) {
         Ok(record) => record,
         Err(e) => return Ok(Err(why(e))),
     };
+    // A sketch is the whole of what Edit Boundary shows (piece A247): its slope arrow, or none,
+    // is the floor's slope.
+    if sketched {
+        let arrow = match args.slope.map(slope_arrow).transpose() {
+            Ok(arrow) => arrow,
+            Err(refusal) => return Ok(Err(format!("{name}'s slope: {refusal}"))),
+        };
+        record = match with_slope(record, arrow) {
+            Ok(record) => record,
+            Err(e) => return Ok(Err(why(e))),
+        };
+    }
     if let Err(refusal) = run.buildable(&record).await? {
         return Ok(Err(refusal));
     }
@@ -1111,6 +1181,13 @@ pub fn layers_args(layers: &Layers) -> Json {
     )
 }
 
+/// A floor type's core as `floor.type.create` and `floor.type.layers` take it.
+#[must_use]
+pub fn core_args(layers: &Layers) -> Json {
+    let [top, bottom] = layers.core();
+    json!({ "top": top, "bottom": bottom })
+}
+
 /// A document's floor types, as the page lists them for its floor tool: each with its layers, and
 /// the materials those are drawn in.
 #[derive(Serialize, Debug)]
@@ -1132,6 +1209,9 @@ pub struct FloorTypeView {
     pub thickness: String,
     /// Its layers from the top face down, as [`layers_args`] gives them.
     pub layers: Json,
+    /// Its core, as `floor.type.layers` takes it: `{"top","bottom"}`, the count of layers above
+    /// each boundary.
+    pub core: Json,
 }
 
 /// A document's floor types as they are now, and the materials: construct-materials' default
@@ -1170,6 +1250,7 @@ pub async fn read_floor_types<R: Reader>(
                 name: ty.name().to_owned(),
                 thickness: layers.total().to_string(),
                 layers: layers_args(&layers),
+                core: core_args(&layers),
             })
         })
         .collect();

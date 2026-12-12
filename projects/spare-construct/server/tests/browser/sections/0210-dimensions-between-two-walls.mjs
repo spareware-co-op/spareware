@@ -235,13 +235,15 @@ check((await anna.locator('#pv-side [data-dim-segment="0"]').textContent()) === 
 // Ben drags the second wall to the right; both show the new value.
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-const wallBefore = await position(ben, dimWallB);
+// A wall is dragged by its body square to its line, one edit when he lets go (piece A240).
+const dimStartX = (page, id) => page.evaluate((w) => window.spare.elements.get(w)?.el.recipe.args.start[0], id);
+const wallBefore = await dimStartX(ben, dimWallB);
 await drag(ben, dimWallB, 40, 0);
 await ben.mouse.up();
-await ben.waitForFunction(([id, x]) => Number(document.querySelector(`g.element[data-id="${id}"]`)?.dataset.x) !== x, [dimWallB, wallBefore[0]]);
+await ben.waitForFunction(([id, x]) => window.spare.elements.get(id)?.el.recipe.args.start[0] !== x, [dimWallB, wallBefore]);
 await ben.waitForFunction(() => window.spare.pending.length === 0);
-const wallAfter = await position(ben, dimWallB);
-const shift = wallAfter[0] - wallBefore[0];
+const dimMm = (stored) => Number(String(stored).split(':').pop()) / 6400;
+const shift = dimMm(await dimStartX(ben, dimWallB)) - dimMm(wallBefore);
 check(shift > 0, "Ben drags the right-hand wall to the right");
 const widerValue = `${dimBase + shift} mm`;
 for (const page of [anna, ben]) {

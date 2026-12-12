@@ -382,6 +382,7 @@ fn the_joining_is_split_with_the_wall() {
                 first: Some("W-1".to_owned()),
             },
         )]),
+        arrived: [3, 9],
     };
     record
         .recipe
@@ -395,6 +396,8 @@ fn the_joining_is_split_with_the_wall() {
     assert_eq!(kept.with, joining_was.with);
     assert_eq!(made.allowed, [true, false]);
     assert_eq!(made.with["W-2"].first.as_deref(), Some("W-9"));
+    // When each end came to its joint: the cut's two ends are new, stamped by the server.
+    assert_eq!((kept.arrived, made.arrived), ([3, 0], [0, 9]));
 }
 
 /// A wall is read and written in its own frame: the cut is a point of the model.

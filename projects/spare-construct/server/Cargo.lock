@@ -1079,6 +1079,8 @@ dependencies = [
  "kit-sync",
  "num-bigint",
  "num-integer",
+ "num-rational",
+ "num-traits",
  "serde",
  "serde_json",
  "tokio",
@@ -1294,12 +1296,14 @@ name = "construct-walls"
 version = "0.0.0"
 dependencies = [
  "construct-categories",
+ "construct-dimensions",
  "construct-materials",
  "construct-params",
  "construct-types",
  "kit-core",
  "num-bigint",
  "num-integer",
+ "num-rational",
  "num-traits",
  "serde",
  "serde_json",

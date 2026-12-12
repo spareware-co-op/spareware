@@ -9,7 +9,9 @@ console.log('\n   Walls that meet');
 // Anna draws a second Concrete 200 wall from the end of the first, to make a corner: the server
 // re-works the first wall's end, and both browsers take what it says (`filled`) for that wall, as
 // they take it for the wall that was drawn. Then she deletes the new wall and undoes that, and
-// moves it away: each time the first wall is put right, in both browsers and in a fresh load.
+// drags it by its body: as in the other program, it moves square to its line only, and the first
+// wall's end goes with it (piece A240). Each time the first wall is put right, in both browsers and
+// in a fresh load.
 // Everything here is Anna's own wall, so Ben takes nothing of hers and she nothing of his.
 const filledByServer = async (id) => JSON.stringify((await asAnna(`filled/${id}`)).recipe);
 const filledOnPage = (page, id) => page.evaluate((w) => JSON.stringify(window.spare.elements.get(w)?.fill?.recipe), id);
@@ -61,12 +63,63 @@ await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 await ben.waitForFunction((id) => document.querySelector(`g.element[data-id="${id}"] .body`), cornerId);
 await bothTake(layeredId, cornered, 'her undo brings the corner wall back, and both pages take the first wall as it was at the corner');
 
-// Moved away: the walls no longer meet. The drag sends a move every few milliseconds; where the
-// corner wall stands before it is kept for the undo below, which takes the whole drag back.
-const cornerBeforeDrag = await position(anna, cornerId);
-await drag(anna, cornerId, 150, 0);
+// Dragged by its body, pulled east and a little north: only the part square to its line counts, so
+// it moves east alone and keeps its length, and the first wall's end, joined to it, goes with it, so
+// the two still meet. While she drags, the page draws where it will go and sends nothing; let go, it
+// is one `wall.drag` edit. The corner wall's ends before it are kept for the undo below.
+const endsOf = (page, ids) =>
+  page.evaluate(
+    (list) => JSON.stringify(list.map((w) => [window.spare.elements.get(w)?.el.recipe.args.start, window.spare.elements.get(w)?.el.recipe.args.end])),
+    ids,
+  );
+const cornerBeforeDrag = await endsOf(anna, [cornerId]);
+const wallsBeforeDrag = await endsOf(anna, [cornerId, layeredId]);
+{
+  const from = await box(anna, cornerId);
+  await anna.evaluate(([x, y]) => { window.__dragX = x; window.__dragY = y; }, [from.x + from.width / 2, from.y + from.height / 2]);
+}
+await drag(anna, cornerId, 150, 40);
+// A straight line has no area, so it is waited for as there, not as seen.
+await anna.waitForSelector(`#pv-canvas [data-grips="${cornerId}"] .dd`, { state: 'attached' });
+const endsWhileDragged = await endsOf(anna, [cornerId, layeredId]);
+const stepWhileDragged = await anna.evaluate(() => window.spare.steps.undo?.cmd);
+if (endsWhileDragged !== wallsBeforeDrag || stepWhileDragged === 'wall.drag') {
+  const under = await anna.evaluate(() => { const at = document.elementsFromPoint(window.__dragX ?? 0, window.__dragY ?? 0); return at.slice(0, 4).map((e) => `${e.tagName}.${e.getAttribute('class')}`).join(' > '); });
+  console.log(`      ends before ${wallsBeforeDrag}, while dragged ${endsWhileDragged}; last step ${stepWhileDragged}; tool ${await anna.evaluate(() => window.spare.tool ?? '')}`);
+  console.log(`      under the pointer at the start: ${under}`);
+}
+check(
+  endsWhileDragged === wallsBeforeDrag && stepWhileDragged !== 'wall.drag',
+  'while she drags the corner wall, her page draws where it will go and sends nothing',
+);
 await anna.mouse.up();
-await bothTake(layeredId, freeEnd, 'the corner wall moved away: both pages put the first wall right again');
+await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'wall.drag');
+const mmOf = (stored) => Number(String(stored).split(':').pop()) / 6400;
+for (const page of [anna, ben]) {
+  await page.waitForFunction(([ids, was]) => JSON.stringify(ids.map((w) => [window.spare.elements.get(w)?.el.recipe.args.start, window.spare.elements.get(w)?.el.recipe.args.end])) !== was, [
+    [cornerId, layeredId],
+    wallsBeforeDrag,
+  ]);
+}
+const [[cornerWas], [cornerNow, firstNow]] = [JSON.parse(cornerBeforeDrag), JSON.parse(await endsOf(ben, [cornerId, layeredId]))];
+const cornerXs = cornerNow.map((point) => mmOf(point[0]));
+check(
+  cornerXs[0] === cornerXs[1] &&
+    cornerXs[0] > mmOf(cornerWas[0][0]) &&
+    cornerNow.every((point, end) => mmOf(point[1]) === mmOf(cornerWas[end][1])),
+  `the corner wall moved east only, square to its line, and kept its length (now at x ${cornerXs[0]} mm)`,
+);
+check(
+  firstNow.some((point) => JSON.stringify(point) === JSON.stringify(cornerNow[0])),
+  "and the first wall's end went with it: both pages hold the two walls meeting at the new corner",
+);
+await until(
+  async () => await filledByServer(layeredId),
+  (text) => text !== cornered,
+  "the server works the first wall's end at the new corner",
+);
+const draggedCorner = await filledByServer(layeredId);
+await bothTake(layeredId, draggedCorner, "both pages take the server's filling of the first wall at the new corner");
 await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
@@ -76,7 +129,7 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 const freshWalls = await signIn('ben');
 await freshWalls.waitForFunction((id) => window.spare.elements.get(id)?.fill, layeredId);
 check(
-  (await filledOnPage(freshWalls, layeredId)) === freeEnd &&
+  (await filledOnPage(freshWalls, layeredId)) === draggedCorner &&
     JSON.stringify(await spots(freshWalls, layeredId)) === JSON.stringify(await spots(anna, layeredId)),
   'a freshWalls load takes the first wall as the server has it now, and draws it as the others do',
 );

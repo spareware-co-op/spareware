@@ -243,6 +243,7 @@ impl<E: Engine> Kernel<E> {
                     material: layer.material.clone(),
                     function: layer.function.clone(),
                     triangles: appended.triangles,
+                    top: Vec::new(),
                     outline: own,
                 });
             }
@@ -260,7 +261,10 @@ impl<E: Engine> Kernel<E> {
                 deviation,
                 mesh: mesh.clone(),
                 outline: outline.clone(),
+                top: Vec::new(),
                 parts: parts.clone(),
+                plan: Vec::new(),
+                lines: Vec::new(),
             })
             .collect();
         Ok(Built {

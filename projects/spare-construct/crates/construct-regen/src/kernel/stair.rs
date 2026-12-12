@@ -171,6 +171,7 @@ impl<E: Engine> Kernel<E> {
                     material: plan.material.clone(),
                     function: FUNCTION.to_owned(),
                     triangles: appended.triangles,
+                    top: Vec::new(),
                     outline: piece_outline,
                 });
             }
@@ -187,7 +188,10 @@ impl<E: Engine> Kernel<E> {
                 deviation,
                 mesh: mesh.clone(),
                 outline: outline.clone(),
+                top: Vec::new(),
                 parts: parts.clone(),
+                plan: Vec::new(),
+                lines: Vec::new(),
             })
             .collect();
         Ok(Built {

@@ -116,6 +116,12 @@ num-bigint = "=0.4.8"
 # towards zero. MIT OR Apache-2.0; the version the workspace already locks (construct-walls pins
 # the same).
 num-integer = "=0.1.47"
+# Exact fractions of any size for an attached wall's face (src/wall_measure.rs `attached_face`):
+# where the location line crosses its parts' sides, as num-rational's ratio of num-bigint's
+# integers, with num-traits for their traits. MIT OR Apache-2.0; the versions the workspace already
+# locks (construct-drawing pins the same).
+num-rational = "=0.4.2"
+num-traits = "=0.2.19"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # The lock that gives each project one regeneration pass at a time (src/turns.rs); kit-sync's

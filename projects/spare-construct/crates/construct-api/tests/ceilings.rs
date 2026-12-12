@@ -568,13 +568,13 @@ async fn a_ceiling_clicked_in_a_room_has_the_rooms_outline() {
     both["boundary"] = rect(0, 0, 1000, 1000);
     assert_eq!(
         stack.edit("ceiling.create", both).await.unwrap_err(),
-        "A ceiling's outline is a boundary or a point in a room, not both."
+        "A ceiling's outline is one of a boundary, a sketch's lines or a point in a room."
     );
     let mut neither = clicked("C-9", "2700 mm", 2000, 1500);
     neither.as_object_mut().unwrap().remove("at");
     assert_eq!(
         stack.edit("ceiling.create", neither).await.unwrap_err(),
-        "This command needs a boundary or a point in a room."
+        "This command needs a boundary, a sketch's lines or a point in a room."
     );
     assert!(stack.record("C-9").await.is_none());
 }
@@ -1972,4 +1972,107 @@ async fn a_plain_ceiling_caps_a_room_only_between_its_base_and_its_top() {
             "a ceiling at {offset}"
         );
     }
+}
+
+/// One line of sketch mode as a command takes it, its ends in whole millimetres.
+fn sketch_line(id: &str, from: (i64, i64), to: (i64, i64)) -> Value {
+    json!({ "id": id, "from": [from.0.to_string(), from.1.to_string()],
+            "to": [to.0.to_string(), to.1.to_string()] })
+}
+
+/// A ceiling drawn in sketch mode (piece A245; construct-standard 04, "Ceiling"): its loose lines
+/// in any order and either way round make its outline as a floor's do, each side face named by
+/// its line, and change it; a sketch that makes none is refused in the other program's own words
+/// alone; lines with a boundary or a point are refused; nothing refused is written.
+#[tokio::test]
+async fn a_ceiling_is_made_and_changed_from_sketch_modes_loose_lines() {
+    let stack = with_defaults(false).await;
+    let square = json!([
+        sketch_line("s-top", (0, 3000), (4000, 3000)),
+        sketch_line("s-bottom", (0, 0), (4000, 0)),
+        sketch_line("s-left", (0, 0), (0, 3000)),
+        sketch_line("s-right", (4000, 3000), (4000, 0)),
+    ]);
+    let args = json!({ "element": "C-1", "type": PLASTER, "level": "L-g", "offset": "2700 mm",
+                       "lines": square });
+    stack.edit("ceiling.create", args).await.unwrap();
+    assert_eq!(
+        stack.bounds("C-1").await,
+        Ok(([0, 0, -13], [4000, 3000, 0]))
+    );
+    assert_eq!(stack.built("C-1").await.elevation, Some(length_text(2713)));
+    let BuiltResult::Shape { names, .. } = stack.built("C-1").await.result else {
+        panic!("C-1 builds");
+    };
+    let mut sides: Vec<&str> = names
+        .iter()
+        .map(|n| n.role.as_str())
+        .filter(|role| role.starts_with("side."))
+        .collect();
+    sides.sort_unstable();
+    assert_eq!(
+        sides,
+        ["side.s-bottom", "side.s-left", "side.s-right", "side.s-top"]
+    );
+
+    let smaller = json!([
+        sketch_line("t-1", (0, 0), (2000, 0)),
+        sketch_line("t-2", (2000, 0), (2000, 2000)),
+        sketch_line("t-3", (0, 2000), (2000, 2000)),
+        sketch_line("t-4", (0, 2000), (0, 0)),
+    ]);
+    stack
+        .edit(
+            "ceiling.boundary",
+            json!({ "element": "C-1", "lines": smaller }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.bounds("C-1").await,
+        Ok(([0, 0, -13], [2000, 2000, 0]))
+    );
+
+    let before = stack.rows("piece").await;
+    let open = json!([
+        sketch_line("o-1", (0, 0), (2000, 0)),
+        sketch_line("o-2", (2000, 0), (2000, 2000)),
+    ]);
+    let crossing = json!([
+        sketch_line("x-1", (0, 0), (2000, 2000)),
+        sketch_line("x-2", (2000, 0), (0, 2000)),
+        sketch_line("x-3", (0, 0), (2000, 0)),
+        sketch_line("x-4", (0, 2000), (2000, 2000)),
+    ]);
+    for (cmd, args, words) in [
+        (
+            "ceiling.create",
+            json!({ "element": "C-2", "type": PLASTER, "level": "L-g", "lines": open }),
+            "Lines must be in closed loops. The highlighted lines are open on one end.",
+        ),
+        (
+            "ceiling.create",
+            json!({ "element": "C-2", "type": PLASTER, "level": "L-g", "lines": [] }),
+            "Sketch is empty.",
+        ),
+        (
+            "ceiling.boundary",
+            json!({ "element": "C-1", "lines": crossing }),
+            "Lines cannot intersect each other. The highlighted lines currently intersect.",
+        ),
+        (
+            "ceiling.create",
+            json!({ "element": "C-2", "type": PLASTER, "level": "L-g", "lines": smaller,
+                    "at": ["500", "500"] }),
+            "A ceiling's outline is one of a boundary, a sketch's lines or a point in a room.",
+        ),
+        (
+            "ceiling.boundary",
+            json!({ "element": "C-1", "lines": smaller, "boundary": rect(0, 0, 1000, 1000) }),
+            "A ceiling's outline is one of a boundary, a sketch's lines or a point in a room.",
+        ),
+    ] {
+        assert_eq!(stack.edit(cmd, args).await.unwrap_err(), words);
+    }
+    assert_eq!(stack.rows("piece").await, before);
 }

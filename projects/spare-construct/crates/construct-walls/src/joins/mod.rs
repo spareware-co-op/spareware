@@ -11,6 +11,8 @@
 //!   choices ([`crate::Joining`]), all construct-params `Length`s.
 //! - [`join`]: a wall's [`Joined`] outlines among the walls given, and why each wall that meets it
 //!   is not joined with it, if it is not.
+//! - [`bands`]: a joint among walls whose type's layers change up their height, made band by band
+//!   (piece A261).
 //! - [`lines_meet`]: whether two location lines meet, the test the walls given to [`join`] are
 //!   found by (the walls a wall meets, and the walls they meet).
 //! - [`meeting`]: how two walls meet, from their lines alone: what a command checks a choice
@@ -31,21 +33,29 @@
 //! (each layer's join priority), [`crate::joining`] (the choices) and [`crate::wrap`] (wrapping),
 //! and num-bigint for the exact crossings. Nothing here is interim.
 
+pub mod bands;
 mod corner;
 pub mod exact;
-mod plan;
+pub mod lines;
+pub(crate) mod plan;
+pub mod sections;
 mod shape;
+pub mod solids;
 
 use crate::joining::{Choice, JoinKind, Joining, WallEnd, keeper};
 use crate::layer::Function;
-use crate::wrap::{AtEnds, WrapLayer, turned};
+use crate::wrap::{AtEnds, WrapAt, WrapLayer, turned};
+pub use bands::{PlanRegion, band_edges};
 use construct_params::Length;
 use corner::Tie;
+pub use lines::{LayerLines, Stroke, plan_lines};
 use plan::{
     LIMIT, P, add, along, cross, crosses, dot, farther, length_up, less, near, negated, plus,
     right, side, signed,
 };
+pub use sections::sections;
 use shape::{Band, Cut, Edge, Gap, Layout, Notch};
+pub use solids::{solids, through};
 
 /// How near two walls' lines must come to meet: the model's tolerance, 0.01 mm.
 pub const TOLERANCE: Length = Length::from_steps(64);
@@ -53,8 +63,13 @@ pub const TOLERANCE: Length = Length::from_steps(64);
 /// One layer of a wall, as the join rule reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanLayer {
-    /// What it does: its join priority.
+    /// What it does.
     pub function: Function,
+    /// Its join priority: the layer's own ([`crate::Layer::priority`]), none for a membrane.
+    pub priority: Option<u8>,
+    /// What it is made of: a material's ID (construct-materials). Two walls' layers of one
+    /// function and material read as one in the plan, no line between them ([`plan_lines`]).
+    pub material: String,
     /// Its exterior face's offset from the wall's location line, positive to the right of the
     /// line walking from its start to its end.
     pub exterior: Length,
@@ -82,14 +97,36 @@ pub struct PlanWall {
     pub layers: Vec<PlanLayer>,
     /// Its core: the layers `core[0]..core[1]`, its type's two boundaries.
     pub core: [usize; 2],
-    /// How it wraps at a free end: its type's choice, or its own over it.
+    /// How it wraps at a free end: its type's choice.
     pub wrap_ends: AtEnds,
+    /// Whether its wrapping is switched off at its start and at its end (its own
+    /// [`crate::OwnWrap`]): an end switched off ends square.
+    pub wrap_off: [bool; 2],
     /// Its own choices: where joins are allowed, and the choices of the joints it keeps.
     pub joining: Joining,
+    /// How far it slants from upright, in angle units toward its interior for a positive angle
+    /// (job 28.32): none for an upright wall. The rule reads upright walls; a slanted wall's
+    /// joints are its [`sections::sections`]' at its base and at its top.
+    pub slant: i64,
+    /// The height a slanted wall turns about: its level's, in the model.
+    pub about: Length,
+    /// Where its type's layers change up its height (job 28.35), its regions: none where each
+    /// layer runs its whole height. The rule reads [`PlanWall::layers`]; a joint among walls with
+    /// regions is made band by band ([`bands`]), each wall read in each band as
+    /// [`PlanWall::at_height`] gives it.
+    pub regions: Vec<PlanRegion>,
+    /// Whether it is joined as its solid is ([`solids()`]): a butt's first wall then runs
+    /// through whole, every layer of it, as the other program's solids do. Otherwise (its plan),
+    /// a butt and a corner with no choice of its own pair the two walls' layers as a mitre does,
+    /// but each crossing of a pair of the same priority and different materials goes whole to the
+    /// first wall, as the other program's plan cleans an Abut (read in its 2027, 13 Dec 2026,
+    /// construct-standard 02-walls "Default corner in PLAN"; piece A263).
+    pub solid: bool,
 }
 
 impl PlanWall {
-    /// A wall with no wrapping and no choices of its own, its core the layers `core[0]..core[1]`.
+    /// A wall with no wrapping and no choices of its own, its core the layers `core[0]..core[1]`,
+    /// upright.
     #[must_use]
     pub fn new(
         id: String,
@@ -107,7 +144,12 @@ impl PlanWall {
             layers,
             core,
             wrap_ends: AtEnds::None,
+            wrap_off: [false; 2],
             joining: Joining::default(),
+            slant: 0,
+            about: base,
+            regions: Vec::new(),
+            solid: false,
         }
     }
 }
@@ -189,8 +231,12 @@ struct Wall<'a> {
     core: (usize, usize),
     /// How it wraps at a free end.
     wrap_ends: AtEnds,
+    /// Its wrapping switched off at its start and at its end.
+    wrap_off: [bool; 2],
     /// Its own choices.
     joining: &'a Joining,
+    /// The wall as given: its layers' materials, its ends' arrivals, how it is joined.
+    source: &'a PlanWall,
     /// The farthest any face is from its line.
     reach: i64,
     z: [i64; 2],
@@ -232,7 +278,7 @@ impl<'a> Wall<'a> {
                 return None;
             }
             faces.push(within(layer.interior)?);
-            ranks.push(layer.function.priority().unwrap_or(u8::MAX));
+            ranks.push(layer.priority.unwrap_or(u8::MAX));
         }
         let (outer, inner) = (*faces.first()?, *faces.last()?);
         let one_way = faces.windows(2).all(|pair| match pair {
@@ -267,7 +313,9 @@ impl<'a> Wall<'a> {
             wraps: w.layers.iter().map(|l| l.wraps).collect(),
             core: (c0, c1),
             wrap_ends: w.wrap_ends,
+            wrap_off: w.wrap_off,
             joining: &w.joining,
+            source: w,
             reach: i64::try_from(reach).ok()?,
             z: [within(w.base)?, within(w.top)?],
         })
@@ -399,6 +447,9 @@ enum Joint {
     },
     /// At its end `end`, it abuts wall `through`.
     Abuts { end: End, through: usize },
+    /// At its end `end`, it stops on the near face of wall `at`, whose end there does not allow
+    /// joins: every layer square on that face's line, `at` left as it is.
+    Stops { end: End, at: usize },
     /// Wall `other`'s end `other_end` abuts it.
     Through { other: usize, other_end: End },
     /// Wall `through` crosses it and runs through: it is cut in two.
@@ -476,17 +527,40 @@ impl<'a> Model<'a> {
         }
     }
 
-    /// How two layers of the same priority meet at the corner of walls `a` and `b`, seen from `a`.
+    /// The wall of `i` and `j` whose end came to their corner first ([`Joining::arrived`]), as the
+    /// other program's wall already at a joint runs through; else as [`Model::first_of`] says.
+    fn arrived_first(&self, i: usize, j: usize) -> usize {
+        let arrived = match (self.wall(i), self.wall(j)) {
+            (Some(a), Some(b)) => solids::arrivals(a.source, b.source),
+            _ => None,
+        };
+        match arrived {
+            Some((at_i, at_j)) if at_i < at_j => i,
+            Some((at_i, at_j)) if at_j < at_i => j,
+            _ => self.first_of(i, j),
+        }
+    }
+
+    /// How two layers of the same priority meet at the corner of walls `a` and `b`, seen from `a`:
+    /// on a mitre's diagonal; for a butt, a square-off and a corner with no choice of its own (the
+    /// other program's Abut, its first wall the one there first), as solids ([`PlanWall::solid`])
+    /// the first wall's run through as if stronger, and in plan pair by pair (a square-off at a
+    /// right angle is a butt in both, read 13 Dec 2026; its squared end at other angles is
+    /// [`square_off`]'s).
     fn tie(&self, a: usize, b: usize) -> Tie {
-        match self.choice(a, b).map(|c| c.kind) {
-            None | Some(JoinKind::Mitre) => Tie::Mitre,
-            Some(JoinKind::Butt | JoinKind::SquareOff) => {
-                if self.first_of(a, b) == a {
-                    Tie::A
-                } else {
-                    Tie::B
-                }
-            }
+        let kind = self.choice(a, b).map(|c| c.kind);
+        let a_first = match kind {
+            None => self.arrived_first(a, b) == a,
+            Some(_) => self.first_of(a, b) == a,
+        };
+        let whole = self.wall(a).is_some_and(|w| w.source.solid)
+            && self.wall(b).is_some_and(|w| w.source.solid);
+        match (kind, whole, a_first) {
+            (Some(JoinKind::Mitre), _, _) => Tie::Mitre,
+            (_, true, true) => Tie::A,
+            (_, true, false) => Tie::B,
+            (_, false, true) => Tie::PairsA,
+            (_, false, false) => Tie::PairsB,
         }
     }
 
@@ -548,6 +622,39 @@ impl<'a> Model<'a> {
             return Err("they run in line: walls in line are not joined".to_owned());
         }
         Ok(())
+    }
+
+    /// How wall `d`'s end `ed` stops on wall `c`, whose end there does not allow joins, or why it
+    /// does not: as the other program does (construct-standard 02-walls, read in its 2027 on
+    /// 12 Dec 2026), each of `d`'s layers stops on `c`'s face on `d`'s side, cutting none of `c`'s
+    /// layers, and that face's line runs on past `c`'s end, so `d` is cut square on it across its
+    /// whole width.
+    fn stops(&self, d: usize, ed: End, c: usize) -> Result<Tee, Why> {
+        let wd = self.wall(d).ok_or_else(beyond)?;
+        if self.at(d, wd.at(ed)) != [c] {
+            return Err(
+                "more than two walls meet there, and such points are not joined".to_owned(),
+            );
+        }
+        self.crossing(d, c)?;
+        let tee = Tee {
+            natural: self.natural(d, ed, c).ok_or_else(beyond)?,
+            depths: vec![0; wd.ranks.len()],
+        };
+        if !self.room(d).ok_or_else(beyond)? {
+            return Err(format!(
+                "{} is too short for joints at both its ends",
+                wd.id
+            ));
+        }
+        Ok(tee)
+    }
+
+    /// Whether wall `c`'s layer 0 is on the side wall `d`'s end `ed` comes in from.
+    fn natural(&self, d: usize, ed: End, c: usize) -> Option<bool> {
+        let (wd, wc) = (self.wall(d)?, self.wall(c)?);
+        let rho = side(wd.into(ed)?, right(wc.d)?);
+        Some(signed(*wc.faces.first()?, rho)? >= signed(*wc.faces.last()?, rho)?)
     }
 
     /// Whether wall `i`'s end `ei` and wall `j`'s end `ej` make a corner, and if not, why.
@@ -692,6 +799,15 @@ impl<'a> Model<'a> {
     }
 }
 
+/// A wall's list by layer, from the outside of a corner in: as kept when `natural`, else reversed.
+fn outward<T: Clone>(v: &[T], natural: bool) -> Vec<T> {
+    let mut v = v.to_vec();
+    if !natural {
+        v.reverse();
+    }
+    v
+}
+
 /// Every layer's end on the corner of wall `a`'s end `ea` with wall `b`'s end `eb`: its corners
 /// on its exterior and interior faces.
 fn corner_edges(m: &Model<'_>, a: usize, ea: End, b: usize, eb: End) -> Option<Vec<Edge>> {
@@ -702,16 +818,17 @@ fn corner_edges(m: &Model<'_>, a: usize, ea: End, b: usize, eb: End) -> Option<V
     let (sa, sb) = (side(out_b, right(wa.d)?), side(out_a, right(wb.d)?));
     let natural_a = signed(*wa.faces.first()?, sa)? >= signed(*wa.faces.last()?, sa)?;
     let natural_b = signed(*wb.faces.first()?, sb)? >= signed(*wb.faces.last()?, sb)?;
-    let outward = |v: &[u8], natural: bool| {
-        let mut v = v.to_vec();
-        if !natural {
-            v.reverse();
-        }
-        v
-    };
     let (ra, rb) = (outward(&wa.ranks, natural_a), outward(&wb.ranks, natural_b));
+    let materials = |w: &Wall<'_>| -> Vec<String> {
+        w.source.layers.iter().map(|l| l.material.clone()).collect()
+    };
+    let (ma, mb) = (
+        outward(&materials(wa), natural_a),
+        outward(&materials(wb), natural_b),
+    );
     let tie = m.tie(a, b);
-    let steps = corner::path(&ra, &rb, tie)?;
+    let same = |i: usize, j: usize| ma.get(i).is_some() && ma.get(i) == mb.get(j);
+    let steps = corner::path_by(&ra, &rb, tie, &same)?;
     let ends = corner::ends_of_a(&steps, ra.len())?;
     let last_b = wb.last();
     let b_face = |j: usize| {
@@ -745,7 +862,9 @@ fn corner_edges(m: &Model<'_>, a: usize, ea: End, b: usize, eb: End) -> Option<V
             (p_inner, p_outer)
         });
     }
-    if m.choice(a, b).map(|c| c.kind) == Some(JoinKind::SquareOff) && tie == Tie::A {
+    if m.choice(a, b).map(|c| c.kind) == Some(JoinKind::SquareOff)
+        && matches!(tie, Tie::A | Tie::PairsA)
+    {
         square_off(wa, out_a, &mut edges, &through)?;
     }
     Some(edges)
@@ -867,6 +986,9 @@ fn end_joints(model: &Model<'_>, i: usize, found: &mut Vec<Joint>, why: &mut Vec
             None
         };
         let made = match corner_end {
+            Some(other_end) if !other.allows(other_end) => {
+                model.stops(i, end, j).map(|_| Joint::Stops { end, at: j })
+            }
             Some(other_end) => model.corner(i, end, j, other_end).map(|()| Joint::Corner {
                 end,
                 other: j,
@@ -943,12 +1065,21 @@ fn square(corners: &[P]) -> Option<Vec<Edge>> {
 }
 
 /// A wall's end wrapped as its free-end wrapping says: each layer's edge set back from it, and
-/// each turned part. `None` when nothing turns; an inner `None` when it cannot be laid out.
+/// each turned part. `None` when nothing turns (its wrapping switched off at that end among
+/// them); an inner `None` when it cannot be laid out.
 #[allow(
     clippy::type_complexity,
     reason = "the edges and the turned parts of one end, read once by the caller"
 )]
 fn wrapped(wall: &Wall<'_>, end: End) -> Option<Option<(Vec<Edge>, Vec<(usize, Vec<P>)>)>> {
+    if wall
+        .wrap_off
+        .get(end.stored().index())
+        .copied()
+        .unwrap_or(false)
+    {
+        return None;
+    }
     let (exterior, interior) = wall.wrap_ends.sides();
     if !exterior && !interior {
         return None;
@@ -965,13 +1096,15 @@ fn wrapped(wall: &Wall<'_>, end: End) -> Option<Option<(Vec<Edge>, Vec<(usize, V
         layers.push(WrapLayer {
             thickness,
             wraps: wall.wraps.get(k).copied().unwrap_or(false),
+            // A membrane's rank is the highest number, for no priority.
+            priority: wall.ranks.get(k).copied().filter(|&rank| rank != u8::MAX),
         });
         let Some(next) = depth_of.last().and_then(|d| d.checked_add(thickness)) else {
             return Some(None);
         };
         depth_of.push(next);
     }
-    let turns = turned(&layers, wall.core, exterior, interior)?;
+    let turns = turned(&layers, wall.core, exterior, interior, WrapAt::End)?;
     if !turns.turns_any() {
         return None;
     }
@@ -1046,6 +1179,11 @@ fn shaped(model: &Model<'_>, i: usize, found: &[Joint]) -> Option<(Vec<Vec<Outli
                 let edges = abut_edges(model, i, through, &tee)?;
                 set_end(&mut start, &mut finish, &mut joined_ends, end, edges);
             }
+            Joint::Stops { end, at } => {
+                let tee = model.stops(i, end, at).ok()?;
+                let edges = abut_edges(model, i, at, &tee)?;
+                set_end(&mut start, &mut finish, &mut joined_ends, end, edges);
+            }
             Joint::Through { other, other_end } => {
                 let tee = model.tee(other, other_end, i).ok()?;
                 notches.push(notch(model, other, i, &tee)?);
@@ -1118,11 +1256,14 @@ fn set_end(
     }
 }
 
-/// Whether wall `i` wraps at a free end: some end of it would turn a layer.
+/// Whether wall `i` wraps at a free end: some end of it would turn a layer (either, since its
+/// wrapping may be switched off at one).
 fn wraps_at_ends(model: &Model<'_>, i: usize) -> bool {
-    model
-        .wall(i)
-        .is_some_and(|w| matches!(wrapped(w, End::Start), Some(Some(_))))
+    model.wall(i).is_some_and(|w| {
+        [End::Start, End::Finish]
+            .into_iter()
+            .any(|end| matches!(wrapped(w, end), Some(Some(_))))
+    })
 }
 
 /// Wall `me` of `walls` with its joints made and its free ends wrapped: each layer's pieces and
@@ -1148,6 +1289,7 @@ pub fn join(walls: &[PlanWall], me: usize) -> Joined {
             | Joint::Through { other, .. }
             | Joint::Crossed { other } => other,
             Joint::Abuts { through, .. } | Joint::Cut { through } => through,
+            Joint::Stops { at, .. } => at,
         })
         .collect();
     with.sort_unstable();

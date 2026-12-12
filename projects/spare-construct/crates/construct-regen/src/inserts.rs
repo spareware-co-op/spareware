@@ -57,6 +57,9 @@ pub struct Insert {
     pub foot: i64,
     /// Its head, up from the wall's base.
     pub head: i64,
+    /// Where its own opening starts and ends along the axis, in the model's plan, not cut back to
+    /// the wall's ends: the hole it makes in a joined wall's face as built (piece A259).
+    pub reach: [i64; 2],
 }
 
 /// What a hosted element is called: a door or a window by its category, else by what hosts it.
@@ -282,6 +285,7 @@ fn on_wall_seated(
         high,
         foot,
         head,
+        reach,
     } in opened
     {
         let Some((_, recipe, _, element)) = seated.iter().find(|(k, ..)| *k == key) else {
@@ -297,6 +301,11 @@ fn on_wall_seated(
         let (Some(low), Some(high)) = (low.checked_add(origin), high.checked_add(origin)) else {
             continue;
         };
+        let (Some(reach_low), Some(reach_high)) =
+            (reach[0].checked_add(origin), reach[1].checked_add(origin))
+        else {
+            continue;
+        };
         out.push(Insert {
             id,
             who: who_of(element, recipe, noun),
@@ -307,6 +316,7 @@ fn on_wall_seated(
             high,
             foot,
             head,
+            reach: [reach_low, reach_high],
         });
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));

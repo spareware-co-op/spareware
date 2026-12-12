@@ -129,6 +129,11 @@ await until(
   (thickness) => thickness === '225 mm',
   'the type is 225 mm thick',
 );
+// An edit claims its piece for 30 s. Ben lets go of the type at once, or the next section's OK on
+// Anna's page, within those 30 s in a run from the start, is refused with "Ben is working on this."
+// (#1679's first run on GitHub).
+await ben.evaluate(() => window.spare.edit('element.release', { element: 'wall-concrete-200' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0);
 await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);

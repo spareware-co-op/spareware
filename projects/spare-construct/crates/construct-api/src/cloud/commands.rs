@@ -216,7 +216,7 @@ impl<K: Kv, D: Decider> Commands<K> for ProjectCommands<K, D> {
         };
         // Every tool's command is one arm of the list's dispatch, so its future is as large as the
         // largest tool's: it is kept on the heap, and whatever awaits a command stays small.
-        let outcome = if let Some(outcome) = Box::pin(Tools::apply(
+        let mut outcome = if let Some(outcome) = Box::pin(Tools::apply(
             &mut staged,
             project,
             context,
@@ -236,6 +236,20 @@ impl<K: Kv, D: Decider> Commands<K> for ProjectCommands<K, D> {
         } else {
             spaces::apply(&mut staged, project, context, edit, &self.edition).await?
         };
+        // Each wall end that came somewhere on its own is stamped with this entry's number,
+        // whichever tool moved it (job 28.1, piece A259); an undo or a redo puts records back as
+        // they were.
+        if let Ok(applied) = &mut outcome
+            && !crate::cloud::undo::COMMANDS.contains(&edit.cmd.as_str())
+        {
+            crate::cloud::walls::arrivals::stamp(
+                &mut staged,
+                project,
+                context.head.saturating_add(1),
+                &mut applied.changes,
+            )
+            .await?;
+        }
         // An element of a kind with no category is turned back whichever tool made it, and its
         // writes go with `staged`.
         if let Ok(applied) = &outcome

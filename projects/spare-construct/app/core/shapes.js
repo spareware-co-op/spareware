@@ -529,13 +529,23 @@ function around(piece) {
   return { x: x + min[0], y: y + min[1], w: max[0] - min[0], d: max[1] - min[1] };
 }
 
-function outlineOf(piece, paint) {
+function outlineOf(piece, paint, outline = piece.shape.displays[0].outline, lines = undefined) {
   const { x, y } = placementOf(piece.el);
-  const points = piece.shape.displays[0].outline.map(([px, py]) => `${x + px},${y + py}`);
-  return `<polygon class="${paint}" points="${points.join(' ')}"/>`;
+  const points = outline.map(([px, py]) => `${x + px},${y + py}`);
+  // Where the plan strokes only some of its edges (piece A259: none between joined walls), the
+  // outline is filled and picked as before and those lines drawn over it.
+  if (!lines?.length) return `<polygon class="${paint}" points="${points.join(' ')}"/>`;
+  return `<polygon class="${paint} lined" points="${points.join(' ')}"/>${strokesOf(x, y, lines, paint.replace(/\bbody\b/, 'body-line'))}`;
 }
 
-/** Each part of a shape, filled with its material's colour where the plan cuts it. */
+/** Strokes `lines` (pairs of points of the element's frame) at `x`, `y` as one path. */
+function strokesOf(x, y, lines, paint) {
+  const d = lines.map(([[ax, ay], [bx, by]]) => `M${x + ax},${y + ay}L${x + bx},${y + by}`).join('');
+  return d ? `<path class="${paint}" d="${d}"/>` : '';
+}
+
+/** Each part of a shape, filled with its material's colour where the plan cuts it; a part with
+ * its own lines (a joined wall's layer, piece A259) has only those stroked. */
 function partsOf(piece, parts) {
   const { x, y } = placementOf(piece.el);
   return parts
@@ -543,7 +553,9 @@ function partsOf(piece, parts) {
       const points = part.outline.map(([px, py]) => `${x + px},${y + py}`).join(' ');
       const colour = late.colourOf(part.material, 'cut');
       const fill = colour ? ` style="fill:${esc(colour)}"` : '';
-      return `<polygon class="part" data-material="${esc(part.material)}" data-function="${esc(part.function)}"${fill} points="${points}"/>`;
+      const lined = part.lines ? ' bare' : '';
+      const polygon = `<polygon class="part${lined}" data-material="${esc(part.material)}" data-function="${esc(part.function)}"${fill} points="${points}"/>`;
+      return part.lines ? polygon + strokesOf(x, y, part.lines, 'part-line') : polygon;
     })
     .join('');
 }
@@ -740,6 +752,10 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
       piece.loadsFirst = loadsAhead.size ? Promise.all([...loadsAhead]) : null;
       refill(model, into, id, piece);
     }
+  } else if (into.has(id)) {
+    // Tied to another level now (its Level or Base Constraint changed): it leaves this plan, as
+    // it leaves the other program's plan of its old level.
+    into.delete(id);
   }
   // What it is hosted in is built again with it, as the server builds a host with its guests.
   if (cutsIn(model, into)) await buildHostAgain(model, into, hostIdOf(record));

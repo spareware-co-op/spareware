@@ -30,7 +30,9 @@ use construct_model::element::Element;
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::Value;
 use construct_types::ElementType;
-use construct_walls::{Assembly, Offsets, OwnWrap, Side, WRAPPING, assembly_of, offsets_of};
+use construct_walls::{
+    Assembly, AtEnds, Offsets, OwnWrap, Side, WRAPPING, assembly_of, offsets_of,
+};
 use serde_json::{Value as Json, json};
 
 /// The key of the argument form that reads the layers of the element's wall type.
@@ -64,17 +66,23 @@ pub fn reads_type(recipe: &Recipe) -> bool {
     recipe.args.values().any(is_type_arg)
 }
 
-/// The layers of `element`, of the wall type `ty`, as a filled recipe lists them.
+/// The layers of `element`, of the wall type `ty`, as a filled recipe lists them, and its regions
+/// where the type's layers change up its height ([`crate::wall_regions::REGIONS`], job 28.35).
 ///
 /// # Errors
 /// `BadWallType` for a type that is not a wall type, layers its block does not hold, or a
 /// location line or side the element's values do not choose, in construct-walls' words.
-fn layers(context: &Context, element: &Element, ty: &ElementType) -> Result<Json, GeometryError> {
+fn layers(
+    context: &Context,
+    element: &Element,
+    ty: &ElementType,
+) -> Result<(Json, Option<Json>), GeometryError> {
     let bad = |why: String| failure("BadWallType", format!("its type {}: {why}", ty.id()));
     let instance = context.instance(element, ty).map_err(bad)?;
     let assembly = assembly_of(ty).map_err(|e| bad(e.to_string()))?;
     let offsets = offsets_of(&context.params, ty, &instance).map_err(|e| bad(e.to_string()))?;
-    listed(&assembly, &offsets).map_err(bad)
+    let regions = crate::wall_regions::arg(&assembly, &offsets).map_err(bad)?;
+    Ok((listed(&assembly, &offsets).map_err(bad)?, regions))
 }
 
 /// The layers of `assembly`, their faces where `offsets` lays them, as a filled recipe lists them:
@@ -93,30 +101,53 @@ pub(crate) fn listed(assembly: &Assembly, offsets: &Offsets) -> Result<Json, Str
         };
         let function = serde_json::to_value(layer.function)
             .map_err(|e| format!("layer {at}'s function: {e}"))?;
-        listed.push(json!({
+        let mut strip = json!({
             "function": function,
             "material": layer.material.as_str(),
             "exterior": Value::Length(*exterior).stored(),
             "interior": Value::Length(*interior).stored(),
-        }));
+        });
+        // A layer's own priority, only where it is not its function's: every wall listed before
+        // layers had their own lists the same.
+        if layer.priority != layer.function.priority()
+            && let (Some(priority), Some(object)) = (layer.priority, strip.as_object_mut())
+        {
+            object.insert("priority".to_owned(), json!(priority));
+        }
+        // Where it runs past the wall's top or base (job 28.35), only where it does: every wall
+        // listed before had its list the same.
+        if !layer.extends.is_none()
+            && let Some(object) = strip.as_object_mut()
+        {
+            object.insert("extends".to_owned(), json!(layer.extends.key()));
+        }
+        listed.push(strip);
     }
     Ok(Json::Array(listed))
 }
 
-/// The [`WRAP`] argument of a wall of `assembly` whose own wrapping is `own`; `None` when it
-/// wraps nothing.
+/// The [`WRAP`] argument of a wall of `assembly` whose own wrapping is `own`: its type's, with
+/// the ends `own` switches off listed (`off`) where the type wraps at ends; `None` when it wraps
+/// nothing.
 pub(crate) fn wrap_arg(assembly: &Assembly, own: OwnWrap) -> Option<Json> {
-    let wrapping = assembly.wrap().overridden(own.ends, own.inserts);
+    let wrapping = assembly.wrap();
     if wrapping.is_none() {
         return None;
     }
     let flags: Vec<bool> = assembly.layers().iter().map(|layer| layer.wraps).collect();
-    Some(json!({
+    let mut out = json!({
         "core": [assembly.boundary(Side::Exterior), assembly.boundary(Side::Interior)],
         "ends": wrapping.ends.key(),
         "inserts": wrapping.inserts.key(),
         "layers": flags,
-    }))
+    });
+    if wrapping.ends != AtEnds::None
+        && let (Some(off), Some(object)) = (own.to_json(), out.as_object_mut())
+        && let Some(listed) = off.get("off")
+    {
+        object.insert("off".to_owned(), listed.clone());
+    }
+    Some(out)
 }
 
 /// The recipe a shape is built from: each `{"wall":"type"}` argument filled with the layers of
@@ -141,9 +172,14 @@ pub fn filled(
             "its layers are read from its wall type, and it names none".to_owned(),
         ));
     };
-    let read = layers(context, element, ty)?;
+    let (read, regions) = layers(context, element, ty)?;
     let mut out = recipe.clone();
     out.args.remove(WRAP);
+    out.args.remove(crate::wall_regions::REGIONS);
+    if let Some(regions) = regions {
+        out.args
+            .insert(crate::wall_regions::REGIONS.to_owned(), regions);
+    }
     for arg in out.args.values_mut() {
         if is_type_arg(arg) {
             *arg = read.clone();
