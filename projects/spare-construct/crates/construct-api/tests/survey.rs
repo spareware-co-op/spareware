@@ -723,3 +723,68 @@ fn an_edge_of_exactly_so_many_sides_is_listed() {
     assert_eq!(edge.count, MOST_EDGE_SHOWN);
     assert_eq!(edge.sides.len(), MOST_EDGE_SHOWN);
 }
+
+/// A grid of `columns` by `rows` points 50 mm apart from the survey's origin, all in one group.
+fn dense_grid(columns: usize, rows: usize) -> String {
+    let mut csv = String::from("P,N,E,Z,D\n");
+    let mut k = 0;
+    for row in 0..rows {
+        for column in 0..columns {
+            k += 1;
+            writeln!(csv, "{k},{},{},1,GROUND", row * 50, column * 50).unwrap();
+        }
+    }
+    csv
+}
+
+/// Kept points are counted in the cells of the site to be made, before anything is sent: a cell
+/// that would hold more than a cell keeps is said in words, at the cell size chosen or the
+/// default; a cell size that does not read, or is outside a site's sizes, is refused.
+#[test]
+fn a_cell_too_full_to_keep_its_points_is_said_before_anything_is_sent() {
+    let picked = [
+        ("east", "3"),
+        ("north", "2"),
+        ("elevation", "4"),
+        ("code", "5"),
+        ("unit", "mm"),
+        ("keep", "0"),
+    ];
+    // 101 by 100 points 50 mm apart: 10,100 points within 5.05 by 4.95 m, all in one cell.
+    let full = dense_grid(101, 100);
+    let read_at = |cell: Option<&str>| {
+        let more: Vec<(&str, &str)> = cell.map(|c| ("cell", c)).into_iter().collect();
+        read(full.as_bytes(), &with(&picked, &more), origin())
+    };
+    for cell in [None, Some("10 m"), Some("300 m")] {
+        let dense = read_at(cell).unwrap().dense.unwrap();
+        assert!(dense.starts_with("The cell from x 0"), "{cell:?}: {dense}");
+        assert!(
+            dense.ends_with(
+                "would hold more than 10000 points: make the site with smaller cells (10100 \
+                 would be in it)."
+            ),
+            "{cell:?}: {dense}"
+        );
+    }
+    // 100 by 100 points: 10,000, as many as a cell keeps.
+    let even = dense_grid(100, 100);
+    let kept = read(
+        even.as_bytes(),
+        &with(&picked, &[("cell", "10 m")]),
+        origin(),
+    )
+    .unwrap();
+    assert_eq!(kept.dense, None);
+    assert_eq!(kept.placed.unwrap().points.len(), 10_000);
+    assert!(
+        read_at(Some("5 m"))
+            .unwrap_err()
+            .starts_with("A site's cells are from ")
+    );
+    assert!(
+        read_at(Some("big"))
+            .unwrap_err()
+            .starts_with("The cell size: ")
+    );
+}

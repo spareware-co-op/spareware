@@ -15,6 +15,10 @@
 //! its breaklines followed (construct-site's `kept_edge`, note CON-A17-F1-P4), for the page to
 //! draw while the person
 //! tightens or loosens it, up to [`MOST_EDGE_SHOWN`] sides, else only how many.
+//! The placed points are counted in the cells of the site to be made (the cell size chosen,
+//! construct-site's default when none is): a cell that would hold more than construct-site's
+//! [`MOST_IN_CELL`] is said in words ([`Reading::dense`]) before anything is sent, so a site is
+//! never left half made by a part refused for a full cell.
 //! Every refusal is construct-survey's words, or names the choice to change. [`survey_point`]
 //! reads the document's survey point as the spot commands do; until one is set, the points are
 //! placed through the model's origin, north and east zero, and the answer says none is set.
@@ -27,6 +31,9 @@ use construct_dimensions::{SURVEY_KIND, SurveyPoint, survey_id};
 use construct_levels::parse_length;
 use construct_params::Units;
 use construct_regen::parameters as records;
+use construct_site::{
+    Cell, DEFAULT_CELL, LEAST_CELL, MOST_CELL, MOST_IN_CELL, Point, SiteError, place,
+};
 use construct_survey::columns::{self, Columns, Delimiter, Peek};
 use construct_survey::{
     Ground, Group, LandPoint, LineSkipped, Skipped, Survey, SurveyError, Unit, drawing, landxml,
@@ -75,6 +82,9 @@ pub struct Choices {
     pub keep: Option<String>,
     /// The longest side a triangle of the ground may have, as typed; left out, every side kept.
     pub longest: Option<String>,
+    /// The size of the cells the site will be kept in, as typed; left out, construct-site's
+    /// default.
+    pub cell: Option<String>,
 }
 
 /// What a file holds, and the kept groups' points on the plan.
@@ -106,6 +116,9 @@ pub struct Reading {
     pub survey_set: bool,
     /// With a longest side kept chosen, the edge of the ground the placed points would make.
     pub edge: Option<EdgeView>,
+    /// When a cell of the site to be made would hold more points than a cell keeps, which, in
+    /// words: the site cannot be made with that cell size.
+    pub dense: Option<String>,
 }
 
 /// The edge of the ground the placed points would make with the longest side kept chosen.
@@ -257,6 +270,7 @@ pub fn read(
         unplaced: None,
         survey_set: survey_point.is_some(),
         edge: None,
+        dense: None,
     };
     let Some(survey) = survey else {
         return Ok(reading);
@@ -294,6 +308,7 @@ pub fn read(
     match place_ground(&survey, &names, survey_point.unwrap_or(&origin)) {
         Ok(ground) => {
             reading.edge = edge_view(&ground, choices.longest.as_deref())?;
+            reading.dense = dense(&ground, choices.cell.as_deref())?;
             reading.placed = Some(placed_view(&ground));
         }
         Err(SurveyError::NoPoints) => {
@@ -327,6 +342,53 @@ fn edge_view(ground: &Ground, longest: Option<&str>) -> Result<Option<EdgeView>,
             sides
         },
     }))
+}
+
+/// The fullest cell of the site `ground`'s points would make with cells `cell` across (typed;
+/// construct-site's default when none is), in words, when it would hold more than a cell keeps;
+/// `None` when every cell keeps its points.
+///
+/// # Errors
+/// The words of a cell size that does not read, or is outside construct-site's sizes.
+fn dense(ground: &Ground, cell: Option<&str>) -> Result<Option<String>, String> {
+    let size = match cell {
+        None => DEFAULT_CELL,
+        Some(text) => {
+            parse_length(text, &Units::metric()).map_err(|e| format!("The cell size: {e}."))?
+        }
+    };
+    if size < LEAST_CELL || size > MOST_CELL {
+        return Err(format!(
+            "A site's cells are from {LEAST_CELL} to {MOST_CELL} across: choose a cell size between."
+        ));
+    }
+    let mut counts: std::collections::BTreeMap<Cell, usize> = std::collections::BTreeMap::new();
+    for p in ground.points.points() {
+        let n = counts.entry(Cell::of(p.at, size.steps())).or_insert(0);
+        *n = n.saturating_add(1);
+    }
+    let Some((fullest, count)) = counts
+        .into_iter()
+        .max_by_key(|&(cell, n)| (n, std::cmp::Reverse(cell)))
+    else {
+        return Ok(None);
+    };
+    if count <= MOST_IN_CELL {
+        return Ok(None);
+    }
+    let corner = fullest
+        .square(size.steps())
+        .map_or_else(String::new, |[x, y, _, _]| place(Point { x, y }));
+    let words = SiteError::CellFull { at: corner }.to_string();
+    let mut chars = words.chars();
+    let first = chars
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>())
+        .unwrap_or_default();
+    Ok(Some(format!(
+        "{first}{} ({count} would be in it).",
+        chars.as_str()
+    )))
 }
 
 /// The kept groups' points and breaklines as `ground` places them, and the first of those left
