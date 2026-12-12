@@ -11,7 +11,9 @@
 // along it. The chain is followed through the server's joins (`filled`'s `joins.with`) from end
 // to end only: a wall joined at its middle (a T) is not in it, and the chain stops where more
 // than two walls meet at an end. A curved wall in the chain is sent with it, and the server
-// refuses it in words (it is not offset as a concentric arc yet).
+// refuses it in words (it is not offset as a concentric arc yet). The chain is followed only once
+// every wall's filling this page holds is the server's latest: just after walls are drawn, a wall
+// may still hold the filling it had before its neighbours joined it, and the chain would stop there.
 //
 // Not here yet: the graphical way (the distance from two picked points).
 
@@ -28,7 +30,7 @@ describe('offset', 'offset', 'an offset');
 /** Where the server's refusal shows, as for every Modify tool. */
 const WHERE = 'modify';
 
-function place(at, event) {
+async function place(at, event) {
   if (!canEdit()) return;
   const distance = lengthOf(V.offsetDistance);
   if (distance === null || distance <= 0) {
@@ -39,6 +41,10 @@ function place(at, event) {
   const picked = lineAt(event, at, { only: ['centre', 'line'] });
   if (picked.why) {
     say(picked.why);
+    return;
+  }
+  if (chainOn() && !(await wallsSettled())) {
+    say("The walls' joins are still coming from the server, so the chain is not known yet: click again in a moment.");
     return;
   }
   const chain = chainOn() ? chainOf(picked.id) : null;
@@ -67,6 +73,24 @@ function endsOf(piece) {
 }
 
 const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+
+/** How long a click with the chain on waits for the walls' fillings to come, in ms. */
+const SETTLE_MS = 15000;
+
+/** Whether every wall this page holds has the server's latest filling (none asked again and not yet
+ *  back) and no entry of the model is still being applied (a wall drawn and not yet loaded). */
+const wallsNow = () =>
+  ![...C.elements.values()].some((piece) => joinsWalls(piece) && (piece.stale || piece.filling)) && !C.applying.get(C.model?.id)?.size;
+
+/** Waits until `wallsNow`, at most SETTLE_MS: whether it came. */
+async function wallsSettled() {
+  const until = performance.now() + SETTLE_MS;
+  while (!wallsNow()) {
+    if (performance.now() > until) return false;
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  return true;
+}
 
 /**
  * The walls joined to `id` end to end, itself first among them, when there is more than itself:
