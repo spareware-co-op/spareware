@@ -712,14 +712,71 @@ try {
   try {
     await anna.evaluate((p) => window.spare.edit('element.move', { element: 'LA-W', placement: { ...p, y: p.y + 100 } }), laPlaced);
     await until(async () => laRecord.asked(), (n) => n >= 1, "Anna's move is turned back, and her page asks for the wall's last record");
-    await ben.evaluate((p) => window.spare.edit('element.move', { element: 'LA-W', placement: { ...p, y: p.y + 500 } }), laPlaced);
+    // No filling Ben's page asked for before is still out (one out asks again when it comes back,
+    // for the entries after it): what is asked from his move on is his move's.
+    await ben.waitForFunction(() => ![...window.spare.elements.values()].some((piece) => piece.filling), null, { timeout: 15000 });
+    // What Ben's page asks the server for, in order, from his move on, and the pieces his move's
+    // entry changes (the wall, and any wall whose joint the server rewrote), as the log sends it.
+    await ben.evaluate(() => {
+      const asks = (window.laAsks = []);
+      const was = window.fetch;
+      window.laFetchWas = was;
+      window.fetch = (...args) => {
+        const url = String(args[0]?.url ?? args[0]);
+        // With the entry that set the ask off, as the page tags it while the ask is out (C.askedFor).
+        const id = url.match(/\/filled\/([^/?]+)/)?.[1];
+        asks.push([performance.now(), url, id ? (window.spare.askedFor.get(id) ?? null) : null]);
+        return was(...args);
+      };
+      window.laMoved = null;
+      window.laMoveSeq = null;
+      window.laMoveAt = null;
+      // Every entry the log sends meanwhile, with when it came and the pieces it changed: an entry's
+      // own loads go ahead of the asks again it sets off, so a piece another entry changed may be
+      // asked for before LA-W's filling; a piece no entry changed may not.
+      window.laEntries = [];
+      const sendWas = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        WebSocket.prototype.send = sendWas;
+        this.addEventListener('message', (m) => {
+          try {
+            const got = JSON.parse(m.data);
+            if (got.t === 'entry' && got.entry) window.laEntries.push([performance.now(), got.entry.seq, got.entry.cmd, (got.entry.changes ?? []).map((c) => c.piece)]);
+            if (got.t === 'entry' && got.entry?.cmd === 'element.move' && got.entry.args?.element === 'LA-W') {
+              window.laMoved = got.entry.changes.map((c) => c.piece);
+              window.laMoveSeq = got.entry.seq;
+            }
+          } catch {
+            // not a message of the log
+          }
+        });
+        return sendWas.call(this, data);
+      };
+    });
+    // The asks of the wall's filling so far: the move's load asks the next one (a page that read the
+    // log again may have loaded the drawn wall a second time, issue #1522, so it need not be the 2nd).
+    const laMoveAsk = laBenFill.asked() + 1;
+    await ben.evaluate((p) => {
+      window.laMoveAt = performance.now();
+      window.spare.edit('element.move', { element: 'LA-W', placement: { ...p, y: p.y + 500 } });
+    }, laPlaced);
     await ben.waitForFunction(() => window.spare.pending.length === 0);
     check(
       await ben.evaluate(() => !window.spare.elements.has('LA-W')),
       "the server has taken Ben's move, and his page, its filling of the wall still held, holds nothing of it yet",
     );
-    await laBenFill.whenAsked(2, "Ben's page applies his move, and the load of the record it made asks for the wall's filling");
-    laBenFill.letThrough(2);
+    await laBenFill.whenAsked(laMoveAsk, "Ben's page applies his move, and the load of the record it made asks for the wall's filling");
+    // His move has every wall that reads records filled again; those asks wait for the load of the
+    // record the move made, so it is not queued behind them (it once waited past 15 s on a shared
+    // runner: core/shapes.js, fillAgain's `first`).
+    // The ask the move's load makes: the first of the moved wall's filling after the move (the route
+    // counts every ask, and one may come before the move: a page that reads the log again loads the
+    // drawn wall again, issue #1522).
+    await ben
+      .waitForFunction(() => window.laAsks.some(([at, url]) => at >= window.laMoveAt && /\/filled\/LA-W(\?|$)/.test(url)), null, { timeout: 15000 })
+      .catch(() => null);
+    // The move's load is held here until LA-W's filling is let through.
+    laBenFill.letThrough(laMoveAsk);
     // Ben's page holds the record his move made: a record of the wall that is not the one it was drawn as.
     await ben.waitForFunction(
       (drawn) => {
@@ -741,6 +798,37 @@ try {
     );
     laBenFill.release();
     await ben.waitForFunction(() => !window.spare.applying.get('arch-model')?.size, null, { timeout: 15000 });
+    // The asks again his move set off (every wall his page holds that reads records) wait for the
+    // loads ahead of them, the drawn wall's held filling among them, so they come once it is let
+    // through: the order is judged then, on them and not on none.
+    await ben
+      .waitForFunction(() => window.laMoveSeq !== null && window.laAsks.some(([at, , by]) => at >= window.laMoveAt && by === window.laMoveSeq), null, { timeout: 15000 })
+      .catch(() => null);
+    const laBenAsked = await ben.evaluate(() => {
+      window.fetch = window.laFetchWas;
+      const from = window.laMoveAt;
+      const after = window.laAsks
+        .filter(([at]) => at >= from)
+        .map(([at, url, by]) => [Math.round(at - from), url.match(/\/filled\/([^/?]+)/)?.[1], by])
+        .filter(([, id]) => id);
+      const first = after.findIndex(([, id]) => id === 'LA-W');
+      const earlier = window.laAsks.filter(([at, url]) => at < from && /\/filled\/LA-W(\?|$)/.test(url)).map(([at]) => Math.round(at - from));
+      const until = first >= 0 ? from + after[first][0] : performance.now();
+      const heard = window.laEntries.filter(([at]) => at <= until).map(([at, seq, cmd, pieces]) => ({ ms: Math.round(at - from), seq, cmd, pieces }));
+      const ahead = first < 0 ? after : after.slice(0, first);
+      return {
+        before: ahead.map(([, id, by]) => `${id}${by === null ? '' : ` (${by})`}`),
+        moveFirst: ahead.filter(([, , by]) => by === window.laMoveSeq).map(([, id]) => id),
+        moveAsks: after.filter(([, , by]) => by === window.laMoveSeq).length,
+        moveSeq: window.laMoveSeq,
+        asked: first >= 0, at: first >= 0 ? after[first][0] : null, earlier, moved: window.laMoved, heard };
+    });
+    // Every ask again the move set off (the page tags each with its entry) comes after LA-W's; an ask
+    // another entry set off, or a load, may come before.
+    check(
+      Array.isArray(laBenAsked.moved) && laBenAsked.asked && laBenAsked.moveAsks > 0 && laBenAsked.moveFirst.length === 0,
+      `Ben's page asks for the moved wall's filling before any ask again his move sets off (the move, entry ${laBenAsked.moveSeq}, changes ${JSON.stringify(laBenAsked.moved)} and set off ${laBenAsked.moveAsks} asks; asked after the move before LA-W's, with the entry that set each off, ${JSON.stringify(laBenAsked.before)}, of them the move's ${JSON.stringify(laBenAsked.moveFirst)}; entries heard ${JSON.stringify(laBenAsked.heard).slice(0, 1500)}; LA-W's asked ${laBenAsked.at} ms after the move; its fillings asked before the move, ms ${JSON.stringify(laBenAsked.earlier)}; the route counted ${laBenFill.asked()}, the move's being ask ${laMoveAsk})`,
+    );
     const kept = await ben.evaluate(() => window.spare.elements.get('LA-W')?.hash ?? null);
     check(
       kept === laMoved,

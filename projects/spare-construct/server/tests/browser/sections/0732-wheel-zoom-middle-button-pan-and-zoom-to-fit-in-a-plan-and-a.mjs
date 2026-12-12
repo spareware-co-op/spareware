@@ -416,8 +416,33 @@ const nvMag = () =>
   }, nvSvg);
 // As close as the zoom was judged before (1e-6 at about 5 times, the zooms these boxes give).
 const nvNear = (a, b) => Math.abs(a / b - 1) < 2e-7;
-// ZR to the box between two screen points: how near the plan will be, and the model point at its middle.
+// The plan settled: Anna has nothing unsent, every entry her page heard is applied, and no element
+// is being filled again. Earlier sections leave elements whose loads and asks again can still be
+// coming, and each that lands can change the plan's fit box, and with it the scale ZR zooms from
+// (a box measured before it and zoomed after it does not match).
+// A page loaded afresh (a run started from a saved state) is still taking the model's pieces in,
+// so the plan's fit box also has to have held still a second.
+const nvSettled = async (page) => {
+  await page.waitForFunction(
+    () => {
+      const box = JSON.stringify(VB[S.view] ?? null);
+      const now = performance.now();
+      if (window.nvFitSeen?.box !== box) window.nvFitSeen = { box, since: now };
+      return (
+        now - window.nvFitSeen.since >= 1000 &&
+        window.spare.pending.length === 0 &&
+        [...window.spare.applying.values()].every((seqs) => seqs.size === 0) &&
+        ![...window.spare.elements.values()].some((piece) => piece.filling)
+      );
+    },
+    null,
+    { timeout: 30000, polling: 100 },
+  );
+};
+// ZR to the box between two screen points: how near the plan will be, and the model point at its
+// middle, measured on a settled plan.
 const nvRegionOf = async ([first, second]) => {
+  await nvSettled(anna);
   const [a, b] = [await nvUnder(anna, first), await nvUnder(anna, second)];
   const now = await anna.evaluate((sel) => {
     const drawing = document.querySelector(sel).getBoundingClientRect();
@@ -426,10 +451,20 @@ const nvRegionOf = async ([first, second]) => {
   const mag = await nvMag();
   const wanted = Math.min(now.width / Math.abs(second[0] - first[0]), now.height / Math.abs(second[1] - first[1]));
   const zoom = Math.min(100, Math.max(0.25, now.zoom * wanted));
-  return { mag: (mag * zoom) / now.zoom, middle: [(a.x + b.x) / 2, (a.y + b.y) / 2] };
+  const fit = await anna.evaluate(() => ({ view: S.view, box: VB[S.view] }));
+  return { mag: (mag * zoom) / now.zoom, middle: [(a.x + b.x) / 2, (a.y + b.y) / 2], fit };
 };
 // Waits until the plan is shown as near as `region` says.
-const nvZoomedToRegion = (region) => until(nvMag, (mag) => nvNear(mag, region.mag), `the plan is zoomed to the box (${region.mag} px a mm)`);
+const nvZoomedToRegion = async (region) => {
+  let mag = null;
+  for (let tries = 0; tries < 60; tries += 1) {
+    mag = await nvMag();
+    if (nvNear(mag, region.mag)) return mag;
+    await ben.waitForTimeout(100);
+  }
+  const fit = await anna.evaluate(() => ({ view: S.view, box: VB[S.view], zoom: S.zoom, zc: S.zc, pieces: window.spare.elements.size }));
+  throw new Error(`FAILED: the plan is zoomed to the box (${region.mag} px a mm; it shows ${mag} px a mm; the fit when measured ${JSON.stringify(region.fit)}, now ${JSON.stringify(fit)})`);
+};
 // Whether the plan shows a region: how near, and its viewBox's middle at the region's.
 const nvShowsRegion = async (region) => {
   const [x, y, w, h] = await nvBox(anna);
@@ -466,7 +501,17 @@ const nvClicked = [
 const nvClickedRegion = await nvRegionOf(nvClicked);
 // ZZ is Zoom in region too.
 await nvType('zz');
-await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region')).catch(async (error) => {
+  const seen = await anna.evaluate(() => ({
+    hint: document.querySelector('#hint')?.textContent ?? null,
+    screen: S.screen,
+    view: S.view,
+    tool: S.tool,
+    focus: document.activeElement ? `${document.activeElement.localName}#${document.activeElement.id}.${document.activeElement.className}` : null,
+    dialog: !document.querySelector('#dlg')?.hidden,
+  }));
+  throw new Error(`FAILED: ZZ starts Zoom in region (${error.message.split('\n')[0]}; the page shows ${JSON.stringify(seen)})`);
+});
 await anna.mouse.click(...nvClicked[0]);
 await anna.mouse.click(...nvClicked[1]);
 await nvZoomedToRegion(nvClickedRegion);
@@ -636,7 +681,7 @@ check(nvSameBox(await nvBox(anna), nvFit), 'and ZP still goes back past the turn
 // ZR is heard before every tool: while the floor tool sketches, a box dragged for ZR is zoomed to and
 // places no corner (the floor tool hears presses on the document, before the plan does).
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
 await anna.waitForSelector('#pv-side [data-floor-sketch="empty"]');
 await nvType('zr');
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
@@ -669,13 +714,53 @@ await nvType('zf');
 await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
 
 // ZR over a section mark: the presses pick no mark and open no section, a double click on it neither.
+await nvSettled(anna);
 const nvMarkHead = await boxOf(anna.locator(`g.secmark[data-section="${nvSection.view}"] [data-section-head]`), "the wheel section's head");
 const nvOnMark = [Math.round(nvMarkHead.x + nvMarkHead.width / 2), Math.round(nvMarkHead.y + nvMarkHead.height / 2)];
-const nvMarkRegion = await nvRegionOf([nvOnMark, [nvOnMark[0] + 90, nvOnMark[1] + 60]]);
+// The second corner where nothing is drawn (no element, mark or datum under it, inside the drawing),
+// below and to the right of the head, so only the first corner is on a mark (an elevation an earlier
+// section left can run anywhere on Level 1).
+const nvMarkCorner = await anna.evaluate(
+  ({ sel, from }) => {
+    const box = document.querySelector(sel).getBoundingClientRect();
+    const bare = (x, y) =>
+      x < box.right - 8 && y < box.bottom - 8 && !document.elementsFromPoint(x, y).some((el) => el.closest?.('g.secmark, [data-datum], [data-id]'));
+    for (let dy = 60; dy <= 240; dy += 10) {
+      for (let dx = 90; dx <= 300; dx += 10) {
+        const [x, y] = [from[0] + dx, from[1] + dy];
+        if ([0, 6, -6].every((ox) => [0, 6, -6].every((oy) => bare(x + ox, y + oy)))) return [x, y];
+      }
+    }
+    return null;
+  },
+  { sel: nvSvg, from: nvOnMark },
+);
+check(nvMarkCorner !== null, `Level 1 has a place with nothing drawn below and right of the section's head for ZR's second corner (${JSON.stringify(nvMarkCorner)})`);
+const nvMarkRegion = await nvRegionOf([nvOnMark, nvMarkCorner]);
 await nvType('zr');
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+// What of ZR's presses reaches the page past it: heard on the window after ZR's own listeners, which
+// stop every press they take, so this hears only presses ZR let through.
+await anna.evaluate(() => {
+  window.nvThrough = [];
+  for (const kind of ['pointerdown', 'mousedown', 'click', 'dblclick']) {
+    window.addEventListener(
+      kind,
+      (event) => {
+        const el = event.target;
+        window.nvThrough?.push(`${kind} on ${el?.localName ?? '?'}${el?.closest?.('g.secmark') ? ` in mark ${el.closest('g.secmark').dataset.section}` : ''}`);
+      },
+      true,
+    );
+  }
+});
 await anna.mouse.click(...nvOnMark);
-await anna.mouse.click(nvOnMark[0] + 90, nvOnMark[1] + 60);
+await anna.mouse.click(...nvMarkCorner);
+const nvAfterCorners = await anna.evaluate(() => ({ view: S.view, through: window.nvThrough }));
+check(
+  nvAfterCorners.view === 'l1' && nvAfterCorners.through.length === 0,
+  `ZR takes both corners clicked, the first on the section's mark: none reaches the plan, and Level 1 is still shown (${JSON.stringify(nvAfterCorners)})`,
+);
 await nvZoomedToRegion(nvMarkRegion);
 check(
   (await nvShowsRegion(nvMarkRegion)) && (await anna.evaluate((v) => S.sel === null && S.view === v, 'l1')),
@@ -693,6 +778,34 @@ check(
   (await anna.evaluate((v) => S.sel === null && S.view === v && S.zoom === 1, 'l1')) && (await anna.locator('#vtabs button[data-act="vtab"]').count()) === nvTabsBefore,
   'a double click on the section mark while ZR waits for its corners opens no section and picks nothing',
 );
+// The same with its second press held longer than a double click takes: the browser still counts the
+// two clicks as one double click (it counts from the presses), and it is ZR's all the same.
+await nvType('zr');
+await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+await anna.evaluate(() => {
+  window.nvThrough = [];
+});
+await anna.mouse.move(...nvOnMark);
+await anna.mouse.down();
+await anna.mouse.up();
+await anna.mouse.down({ clickCount: 2 });
+await anna.waitForTimeout(800); // the press held, as a person's slow second press is
+await anna.mouse.up({ clickCount: 2 });
+const nvHeldThrough = await anna.evaluate(() => window.nvThrough);
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => !document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+const nvAfterHeld = await anna.evaluate(() => ({ sel: S.sel, view: S.view, zoom: S.zoom }));
+check(
+  nvAfterHeld.sel === null &&
+    nvAfterHeld.view === 'l1' &&
+    nvAfterHeld.zoom === 1 &&
+    nvHeldThrough.length === 0 &&
+    (await anna.locator('#vtabs button[data-act="vtab"]').count()) === nvTabsBefore,
+  `a double click on the section mark whose second press is held while ZR waits opens no section and picks nothing (${JSON.stringify({ ...nvAfterHeld, through: nvHeldThrough })})`,
+);
+await anna.evaluate(() => {
+  window.nvThrough = null;
+});
 
 // Zooming never changes the view's scale: the plan's scale is what it was before all of the above.
 check(
@@ -703,11 +816,51 @@ check(
 // A wall started, the plan panned with the middle button mid-draw, and the wall finished: the drag
 // moves the view and not the wall, and the wall runs between the two points of the model clicked.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
-await wallTopAsBefore(anna);
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForFunction(() => S.tool === 'wall');
 const nvWallsBefore = await anna.evaluate(() => [...window.spare.elements.keys()]);
-const nvWallFrom = await nvOnPlan(anna, 2500, 2500);
+// Where nothing is drawn: a 3 m run of Level 1 whose line, and 300 mm to each side of it, show the
+// paper alone, so neither click lands on what earlier sections left there (a door's outline took
+// the end click once, and the wall tool picks or snaps to what is under it).
+await nvSettled(anna);
+const nvFree = await anna.evaluate((sel) => {
+  const svg = document.querySelector(sel);
+  const ctm = svg.getScreenCTM();
+  const [bx, by, bw, bh] = VB[S.view];
+  const box = svg.getBoundingClientRect();
+  // Inside the drawing, and nothing at any depth under the point that a wall's click could land on
+  // (a tool's press layer or the paper may lie on top): no wall, door, window, column, mark, grid or
+  // note. A floor, room, ceiling, area or site tile under it is the ground a wall stands on.
+  const ground = new Set(['floor', 'room', 'ceiling', 'area', 'site', 'tile', 'roof']);
+  const bare = (mx, my) => {
+    const at = new DOMPoint(mx, my).matrixTransform(ctm);
+    if (at.x < box.left + 4 || at.x > box.right - 4 || at.y < box.top + 4 || at.y > box.bottom - 4) return false;
+    return !document.elementsFromPoint(at.x, at.y).some((el) => {
+      if (el.closest?.('g.secmark, [data-datum]')) return true;
+      const id = el.closest?.('[data-id]')?.getAttribute('data-id');
+      if (!id) return false;
+      const kind = window.spare.elements.get(id)?.el?.kind ?? '';
+      return !ground.has(kind);
+    });
+  };
+  const step = (v) => Math.round(v / 100) * 100;
+  for (let fy = 0.05; fy <= 0.95; fy += 0.05) {
+    for (let fx = 0; fx <= 0.7; fx += 0.05) {
+      const y = step(by + bh * fy);
+      const x0 = step(bx + bw * fx);
+      const x1 = x0 + 3000;
+      let ok = x1 < bx + bw;
+      for (let t = 0; ok && t <= 1; t += 0.02) {
+        const x = x0 + (x1 - x0) * t;
+        ok = bare(x, y) && bare(x, y - 300) && bare(x, y + 300);
+      }
+      if (ok) return [[x0, y], [x1, y]];
+    }
+  }
+  return null;
+}, nvSvg);
+check(nvFree !== null, `Level 1 has a 3 m run where nothing is drawn for the wall (${JSON.stringify(nvFree)})`);
+const nvWallFrom = await nvOnPlan(anna, ...nvFree[0]);
 await anna.mouse.click(nvWallFrom.x, nvWallFrom.y);
 await anna.waitForFunction(() => Boolean(S.pend));
 const nvMidDraw = await nvBox(anna);
@@ -721,11 +874,19 @@ check(
   'a middle drag mid-draw pans the plan, and the wall being drawn waits for its end',
 );
 await nvFrame(anna);
-const nvWallTo = await nvOnPlan(anna, 5500, 2500);
+const nvWallTo = await nvOnPlan(anna, ...nvFree[1]);
+// What Anna's page asks the server for, in order, from the click that ends the wall.
+await anna.evaluate(() => {
+  const asks = (window.nvAsks = []);
+  const was = window.fetch;
+  window.nvFetchWas = was;
+  window.fetch = (...args) => {
+    asks.push(String(args[0]?.url ?? args[0]));
+    return was(...args);
+  };
+});
 await anna.mouse.click(nvWallTo.x, nvWallTo.y);
-// What the wall tool holds once the click is heard: the wall is sent, or why not. With Chain ticked
-// (the options bar's default) the wall's end is held as the next wall's start; without, nothing is.
-const nvDone = (held) => !held.pend || (Math.abs(held.pend[0] - 5500) <= 5 && Math.abs(held.pend[1] - 2500) <= 5);
+// What the wall tool holds once the click is heard: the wall is sent, or why not.
 let nvEnded = null;
 for (let tries = 0; tries < 40; tries += 1) {
   nvEnded = await anna.evaluate(([x, y]) => {
@@ -739,26 +900,42 @@ for (let tries = 0; tries < 40; tries += 1) {
       under: under ? `${under.localName}#${under.id}.${String(under.className?.baseVal ?? under.className)}` : null,
     };
   }, [nvWallTo.x, nvWallTo.y]);
-  if (nvDone(nvEnded) && nvEnded.pending === 0) break;
+  if (!nvEnded.pend && nvEnded.pending === 0) break;
   await anna.waitForTimeout(250);
 }
-check(nvDone(nvEnded) && nvEnded.problem === '', `the click after the pan ends the wall, and the server takes it (${JSON.stringify(nvEnded)})`);
-// The wall is sent once the wall types are in hand and comes back through the log; on a loaded
-// runner that has taken longer than the shared until() waits, so this waits up to 30 s and, if it
-// never comes, says what the page shows instead.
-const nvNewWall = (before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && window.spare.elements.get(id).el.kind === 'wall') ?? null;
-const nvCame = await anna.waitForFunction(nvNewWall, nvWallsBefore, { timeout: 30000 }).then(() => true, () => false);
-if (!nvCame) {
-  const said = await anna.evaluate(() => ({ problem: document.querySelector('[data-problem="wall-draw"]')?.textContent ?? '', toast: document.querySelector('#toast-m')?.textContent ?? '', pending: window.spare.pending.length, pend: S.pend }));
-  throw new Error(`FAILED: the wall finished after the pan is made (${JSON.stringify(said)})`);
-}
-const nvWallId = await anna.evaluate(nvNewWall, nvWallsBefore);
+check(!nvEnded.pend && nvEnded.problem === '', `the click after the pan ends the wall, and the server takes it (${JSON.stringify(nvEnded)})`);
+const nvWallId = await until(
+  () => anna.evaluate((before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && window.spare.elements.get(id).el.kind === 'wall') ?? null, nvWallsBefore),
+  (id) => id !== null,
+  'the wall finished after the pan is made',
+);
+// A wall drawn has every wall that reads records filled again (fifty in this model), and the browser
+// sends a few asks at a time: the new wall's own filling is asked first, so it does not wait behind
+// them (it reached the page about 6 s after the server took it on a shared runner).
+const nvAsked = await anna.evaluate(() => {
+  window.fetch = window.nvFetchWas;
+  return window.nvAsks.map((url) => url.match(/\/filled\/([^/?]+)/)?.[1]).filter(Boolean);
+});
+check(
+  nvAsked[0] === nvWallId && nvAsked.length > 1,
+  `Anna's page asks for the new wall's filling before it asks again for the other walls' (${nvAsked.indexOf(nvWallId)} of ${nvAsked.length} asks before it)`,
+);
+// The loads those asks waited for are let go once in: one kept would hold every later ask behind
+// it, and the list would grow with each entry.
+await until(
+  () => anna.evaluate(() => window.spare.loadsAhead.size),
+  (held) => held === 0,
+  "the loads Anna's asks waited for are let go once they are in",
+);
 const nvWallEnds = await anna.evaluate(
   (id) => ['start', 'end'].map((end) => window.spare.elements.get(id).el.recipe.args[end].map((v) => Number(String(v).split(':').pop()) / 6400)),
   nvWallId,
 );
 check(
-  Math.abs(nvWallEnds[0][0] - 2500) <= 5 && Math.abs(nvWallEnds[0][1] - 2500) <= 5 && Math.abs(nvWallEnds[1][0] - 5500) <= 5 && Math.abs(nvWallEnds[1][1] - 2500) <= 5,
+  Math.abs(nvWallEnds[0][0] - nvFree[0][0]) <= 5 &&
+    Math.abs(nvWallEnds[0][1] - nvFree[0][1]) <= 5 &&
+    Math.abs(nvWallEnds[1][0] - nvFree[1][0]) <= 5 &&
+    Math.abs(nvWallEnds[1][1] - nvFree[1][1]) <= 5,
   `the wall runs from the point clicked before the pan to the one clicked after it (${JSON.stringify(nvWallEnds)})`,
 );
 await anna.keyboard.press('Escape');

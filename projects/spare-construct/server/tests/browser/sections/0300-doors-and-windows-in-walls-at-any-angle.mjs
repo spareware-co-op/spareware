@@ -172,7 +172,23 @@ const angAlong = (page, id) => page.evaluate((i) => window.spare.elements.get(i)
 const angAlongBefore = await angAlong(ben, angDoor);
 check(/^length:q0:/.test(angAlongBefore), "Anna's door is in Ben's browser, hosted on a named face of the angled wall at an offset along it");
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
-  check(await angInside(page, angDoor, true), `the door stands in its wall, every corner of it, in ${name}'s plan`);
+  const inside = await angInside(page, angDoor, true);
+  // What the check measured, when it fails: the door's drawn corners, and the wall's line, faces,
+  // placement and the entry its filling and record are from, on this page.
+  const seen = inside
+    ? ''
+    : await page.evaluate(
+        ([id, wall]) => {
+          const piece = window.spare.elements.get(wall);
+          const args = piece?.fill?.recipe?.args ?? {};
+          return JSON.stringify({
+            door: document.querySelector(`g.element[data-id="${id}"] polygon.body`)?.getAttribute('points'),
+            wall: { start: args.start, end: args.end, faces: [args.layers?.[0]?.exterior, args.layers?.at(-1)?.interior], placement: piece?.el?.placement, seq: piece?.seq, filled: piece?.fill?.head, stale: Boolean(piece?.stale) },
+          });
+        },
+        [angDoor, angWall],
+      );
+  check(inside, `the door stands in its wall, every corner of it, in ${name}'s plan${seen ? ` (${seen})` : ''}`);
 }
 
 // The family tool: a window of the library, clicked toward the wall's far end.

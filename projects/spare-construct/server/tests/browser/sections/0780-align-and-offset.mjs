@@ -168,17 +168,13 @@ check(aoX !== null, `clear ground is found on Anna's plan (${aoX}, ${aoY})`);
 // The wall, along x 1 m into the ground, and the grids: one along it 1 m on, one across it.
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
-// Its own type, whatever an earlier section left chosen (the wall tool keeps the last type): a stud
-// partition, 12.5 mm board each side of a 90 mm core, so its faces, its core's faces and its centre
-// line are each a different line.
+// A stud partition: 12.5 mm board each side of a 90 mm core, so its faces, its core's faces and its
+// centre line are each a different line for Prefer to choose between.
 await anna.selectOption('#pv-side select[data-key="wall-type"]', 'wall-partition-stud-90');
-// The align deck is the top level, so the wall is given a height, not a level above to reach: on
-// the options bar, where the wall tool's top and height are.
-await anna.selectOption('#optbar select[data-key="wall-top"]', '');
-await anna.waitForSelector('#optbar input[data-key="wall-height"]:not([disabled])');
-await anna.locator('#optbar input[data-key="wall-height"]').fill('3000 mm');
-await anna.locator('#optbar input[data-key="wall-height"]').press('Enter');
-await anna.waitForFunction(() => window.spare.wallTool.top === '' && window.spare.wallTool.height === '3000 mm');
+// The align deck is the top level, so the wall is given a height, not a level above to reach.
+await anna.selectOption('#pv-side select[data-key="wall-top"]', '');
+await anna.locator('#pv-side input[data-key="wall-height"]').fill('3000 mm');
+await anna.locator('#pv-side input[data-key="wall-height"]').press('Enter');
 await aoClick(anna, aoX + 600, aoY + 1000);
 await aoClick(anna, aoX + 2400, aoY + 1000);
 // The wall drawn, once the server has built it; else what the page holds, said.
@@ -274,9 +270,7 @@ const aoWallIs = async (ok, label) => {
       if (ok(got)) break;
       await page.waitForTimeout(200);
     }
-    // What the page said, if the move did not come: the tool's refusal and the notice.
-    const said = ok(got) ? '' : await page.evaluate(() => `; the page says ${document.querySelector('#pv-side [data-problem="modify"]')?.textContent || document.getElementById('toast-m')?.textContent || 'nothing'}`);
-    check(ok(got), `${label} (${page === anna ? 'Anna' : 'Ben'}: ${JSON.stringify(got)}${said})`);
+    check(ok(got), `${label} (${page === anna ? 'Anna' : 'Ben'}: ${JSON.stringify(got)})`);
   }
 };
 const aoStart = await aoAcross(anna);
@@ -608,14 +602,17 @@ await anna.keyboard.press('Escape');
 // partition across it from the middle of its south wall to the middle of its north wall (a T at
 // each end). With Tab, a click inside the south wall offsets the room's four walls 50 mm in as one
 // closed chain, meeting at their own
-// corners; the partition, joined to them at their middles, is not in the chain and stays.
+// corners; the partition, joined to them at their middles, is not in the chain and stays. The west
+// wall is drawn last, while Anna's asks for the south and north walls' fillings are held, and she
+// clicks before they come: her page still holds their fillings from before the west wall joined
+// them, and the chain must wait for the new ones (it once stopped there and moved three walls).
 const aoRoom = ['W-aor1', 'W-aor2', 'W-aor3', 'W-aor4'];
 const aoPart = 'W-aorp';
 await anna.evaluate(
   ([ids, part, level, x, y]) => {
     const corners = [[200, 3200], [1800, 3200], [1800, 3600], [200, 3600]];
     const at = ([cx, cy]) => [`${x + cx} mm`, `${y + cy} mm`];
-    ids.forEach((element, k) => {
+    ids.slice(0, 3).forEach((element, k) => {
       const [start, end] = [corners[k], corners[(k + 1) % 4]];
       window.spare.edit('wall.draw', { element, type: 'wall-partition-stud-90', level, start: at(start), end: at(end), height: '3000 mm' });
     });
@@ -628,7 +625,7 @@ const aoRoomAt = (inset) => {
   return [[[x0, y0], [x1, y0]], [[x1, y0], [x1, y1]], [[x1, y1], [x0, y1]], [[x0, y1], [x0, y0]]];
 };
 const aoPartAt = [[[aoX + 1000, aoY + 3200], [aoX + 1000, aoY + 3600]]];
-await aoChainIs(aoRoomAt(0), 'a room of four walls stands', aoRoom);
+await aoChainIs(aoRoomAt(0).slice(0, 3), 'three walls of a room stand', aoRoom.slice(0, 3));
 await aoChainIs(aoPartAt, 'with a partition across it, joined at the middles of two of them', [aoPart]);
 for (const page of [anna, ben]) {
   await page.waitForFunction(
@@ -636,16 +633,28 @@ for (const page of [anna, ben]) {
     aoPart,
   );
 }
-// The chain is followed through the joins each wall's filling lists on the page that clicks: wait
-// until Anna's page holds every room wall joined at both its corners, or the click can come first and
-// find the chain cut short.
-await anna.waitForFunction(
-  ([room]) => room.every((id, k) => {
-    const joins = window.spare.elements.get(id)?.fill?.recipe?.args?.joins?.with ?? [];
-    return [room[(k + 1) % 4], room[(k + 3) % 4]].every((other) => joins.includes(other));
-  }),
-  [aoRoom],
+// Anna's asks for the south and north walls' fillings, from here on, are held until let through.
+const aoHeld = { asked: new Set(), gates: [], open: false };
+const aoHeldRoute = /\/filled\/(W-aor[13])(\?|$)/;
+const aoHold = async (route) => {
+  if (route.request().method() !== 'GET') return route.fallback();
+  aoHeld.asked.add(route.request().url().match(aoHeldRoute)[1]);
+  try {
+    const response = await route.fetch();
+    if (!aoHeld.open) await new Promise((done) => aoHeld.gates.push(done));
+    await route.fulfill({ response });
+  } catch {
+    // the page was closed while it was held
+  }
+};
+await anna.route(aoHeldRoute, aoHold);
+await anna.evaluate(
+  ([id, level, x, y]) =>
+    window.spare.edit('wall.draw', { element: id, type: 'wall-partition-stud-90', level, start: [`${x + 200} mm`, `${y + 3600} mm`], end: [`${x + 200} mm`, `${y + 3200} mm`], height: '3000 mm' }),
+  [aoRoom[3], aoLevel.level, aoX, aoY],
 );
+await aoChainIs(aoRoomAt(0), 'a room of four walls stands', aoRoom);
+await until(async () => aoHeld.asked.size, (n) => n === 2, "Anna's page asks again for the south and north walls' fillings once the west wall joins them");
 await aoTool(anna, 'offset');
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').fill('50 mm');
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').press('Enter');
@@ -653,8 +662,12 @@ await anna.evaluate(() => document.activeElement?.blur());
 await anna.keyboard.press('Tab');
 await anna.waitForFunction(() => /chain of joined walls to/.test(document.getElementById('hint')?.textContent ?? ''));
 await aoClick(anna, aoX + 600, aoY + 3220);
+// The fillings come after her click.
+aoHeld.open = true;
+for (const letThrough of aoHeld.gates) letThrough();
 await aoChainIs(aoRoomAt(50), "with Tab, Offset moves the room's four walls 50 mm in as one chain, meeting at their own corners, in both browsers", aoRoom);
 await aoChainIs(aoPartAt, 'and the partition joined at their middles is not in the chain: it stays', [aoPart]);
+await anna.unroute(aoHeldRoute, aoHold);
 await anna.keyboard.press('Escape');
 await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
