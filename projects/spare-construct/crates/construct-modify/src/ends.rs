@@ -107,10 +107,7 @@ pub fn moved_ends(
 ///
 /// [`ModifyError::Refused`] for a wall left with no length; [`ModifyError::Missing`] and
 /// [`ModifyError::TooLarge`] as [`moved_ends`].
-pub(crate) fn planned(
-    document: &BTreeMap<Id, Element>,
-    walls: Moves,
-) -> Result<Plan, ModifyError> {
+pub(crate) fn planned(document: &BTreeMap<Id, Element>, walls: Moves) -> Result<Plan, ModifyError> {
     let refused = |record: &Element, why: &str| ModifyError::Refused {
         element: record.name.clone(),
         why: why.to_owned(),

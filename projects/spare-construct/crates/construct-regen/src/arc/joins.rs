@@ -833,6 +833,7 @@ pub fn curved_joins(walls: &[Of], c: &Curved) -> (Option<Joints>, Vec<String>, V
             layers,
             outline,
             top: None,
+            solid: None,
         }),
         with,
         unjoined,

@@ -841,6 +841,45 @@ async fn walls_drawn_to_meet_are_joined_and_a_change_to_one_rebuilds_the_other()
         .map(|p| p[0].as_str().unwrap())
         .collect();
     assert!(lining.contains(&q0(4100 * 6400).as_str()), "{lining:?}");
+    // Its solids are plain butts (job 28.1, piece A259), as the other program builds them: every
+    // layer of W-1, the wall of the lower ID, runs to W-2's far face, and every layer of W-2 stops
+    // on one face of W-1; its plan's pieces stay cleaned by priority, above.
+    let reach = |joins: &Json, axis: usize| -> Vec<(i64, i64)> {
+        let at = |v: &Json| -> i64 {
+            v.as_str()
+                .and_then(|t| t.rsplit(':').next())
+                .and_then(|n| n.parse().ok())
+                .unwrap()
+        };
+        let mut out = Vec::new();
+        for pieces in joins["solid"]["layers"].as_array().unwrap() {
+            for piece in pieces.as_array().unwrap() {
+                let v: Vec<i64> = piece
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| at(&p[axis]))
+                    .collect();
+                out.push((*v.iter().min().unwrap(), *v.iter().max().unwrap()));
+            }
+        }
+        out
+    };
+    let through = reach(&first, 0);
+    assert!(
+        !through.is_empty() && through.iter().all(|&(_, most)| most == 4100 * 6400),
+        "{through:?}"
+    );
+    let mut stops: Vec<i64> = reach(&stack.joins("W-2").await, 1)
+        .iter()
+        .map(|&(least, _)| least)
+        .collect();
+    stops.dedup();
+    assert_eq!(stops.len(), 1, "{stops:?}");
+    assert_ne!(
+        first["solid"]["layers"], first["layers"],
+        "its plan is cleaned apart from its solids"
+    );
 
     stack
         .put(&wall("W-3", PARTITION, [2000, -3000], [2000, 0]))

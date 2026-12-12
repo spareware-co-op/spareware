@@ -342,6 +342,7 @@ fn floor(recipe: &Recipe) -> Result<Built, GeometryError> {
             outline: outline.clone(),
             top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -652,6 +653,7 @@ fn roof(recipe: &Recipe) -> Result<Built, GeometryError> {
             outline: outline.clone(),
             top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -875,6 +877,7 @@ fn stair(recipe: &Recipe) -> Result<Built, GeometryError> {
             outline: first_outline.clone(),
             top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -957,6 +960,7 @@ fn railing(recipe: &Recipe) -> Result<Built, GeometryError> {
             outline: first_outline.clone(),
             top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -1244,6 +1248,7 @@ fn family(recipe: &Recipe) -> Result<Built, GeometryError> {
             outline: outline.clone(),
             top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -1311,6 +1316,7 @@ fn room(recipe: &Recipe) -> Result<Built, GeometryError> {
             outline: outline.clone(),
             top: Vec::new(),
             parts: Vec::new(),
+            plan: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -1394,6 +1400,7 @@ fn column(recipe: &Recipe) -> Result<Built, GeometryError> {
             outline: outline.clone(),
             top: Vec::new(),
             parts: vec![part.clone()],
+            plan: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -1703,6 +1710,7 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
             outline: outline.clone(),
             top: top_outline.clone(),
             parts: parts.clone(),
+            plan: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -1890,6 +1898,7 @@ fn curtain(recipe: &Recipe) -> Result<Built, GeometryError> {
             outline: outline.clone(),
             top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -1940,6 +1949,7 @@ fn seated_box(recipe: &Recipe, seat: &Seat) -> Result<Built, GeometryError> {
             outline: seated.outline.clone(),
             top: Vec::new(),
             parts: Vec::new(),
+            plan: Vec::new(),
         })
         .collect();
     let (min, max) = seated.reach(0, height);
@@ -2022,6 +2032,7 @@ impl Geometry for Boxes {
                 outline: outline.clone(),
                 top: Vec::new(),
                 parts: Vec::new(),
+                plan: Vec::new(),
             })
             .collect();
         Ok(Built {

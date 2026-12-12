@@ -172,9 +172,11 @@ function wallJoinsHtml(piece) {
   const off = canEdit() ? '' : ' disabled';
   let html = `<span class="lbl">Joins</span><table class="props" data-joins="${esc(e.id)}">`;
   for (const other of joins.with ?? []) {
+    // No choice is a butt, the wall that was there first running through (piece A259: the other
+    // program's default join), as the regenerator worked it out (`joins.through`).
     const choice = jointChoice(e.id, other);
-    const kind = choice?.kind ?? 'mitre';
-    const first = choice?.first ?? '';
+    const kind = choice?.kind ?? 'butt';
+    const first = choice?.first ?? (kind === 'mitre' ? '' : joins.through?.[other] ?? '');
     const name = C.elements.get(other)?.el.name ?? other;
     const options = JOIN_KINDS.map(([key, label]) => `<option value="${key}"${key === kind ? ' selected' : ''}>${label}</option>`).join('');
     const through = first ? ` <span class="small faint" data-through="${esc(first)}">${esc(C.elements.get(first)?.el.name ?? first)} runs through</span>` : '';
@@ -209,8 +211,10 @@ ACT.stackjointswitch = (button) => {
   const other = button.dataset.joint;
   const choice = jointChoice(S.sel, other);
   const kind = choice && choice.kind !== 'mitre' ? choice.kind : 'butt';
-  // With no choice kept, the wall of the lower ID runs through first.
-  const now = choice?.first ?? keeperOf(S.sel, other);
+  // With no choice kept, the wall that runs through is the one the regenerator found there first
+  // (`joins.through`, piece A259), else the wall of the lower ID.
+  const through = C.elements.get(S.sel)?.fill?.recipe?.args?.joins?.through?.[other];
+  const now = choice?.first ?? through ?? keeperOf(S.sel, other);
   manage('wall.join', { element: S.sel, with: other, kind, first: now === S.sel ? other : S.sel }, `joins:${S.sel}`);
 };
 CHG.stackjoinend = (select) => {

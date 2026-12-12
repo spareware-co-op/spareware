@@ -106,6 +106,7 @@ pub fn split(
         &Joining {
             allowed: [start_allowed, !gap],
             with: joining.with.clone(),
+            arrived: joining.arrived,
         },
     );
     let mut made = with_ends(record, [from, e])?;
@@ -122,6 +123,9 @@ pub fn split(
         &Joining {
             allowed: [!gap, end_allowed],
             with,
+            // Its end is the wall's own, so it came there when the wall's did; its start, new at
+            // the cut, is stamped with the split's entry (construct-api's arrivals).
+            arrived: joining.arrived,
         },
     );
 

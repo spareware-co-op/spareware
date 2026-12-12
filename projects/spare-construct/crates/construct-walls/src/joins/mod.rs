@@ -36,6 +36,7 @@ pub mod exact;
 pub(crate) mod plan;
 pub mod sections;
 mod shape;
+pub mod solids;
 
 use crate::joining::{Choice, JoinKind, Joining, WallEnd, keeper};
 use crate::layer::Function;
@@ -48,6 +49,7 @@ use plan::{
 };
 pub use sections::sections;
 use shape::{Band, Cut, Edge, Gap, Layout, Notch};
+pub use solids::{solids, through};
 
 /// How near two walls' lines must come to meet: the model's tolerance, 0.01 mm.
 pub const TOLERANCE: Length = Length::from_steps(64);

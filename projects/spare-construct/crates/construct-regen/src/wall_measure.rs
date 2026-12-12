@@ -12,9 +12,10 @@
 //!   along an axis. It is the face on the location line, whatever the wall's thickness.
 //! - **Volume**: per layer, the layer's plan area as built times the wall's height, less each
 //!   opening's width times the layer's thickness times the opening's height; the wall's is the
-//!   sum of its layers'. The layer's plan area is the sum of its joined pieces' areas when the
-//!   wall's joints are made ([`crate::wall_plan::Joints`]), else its strip's, so a joint's
-//!   trimming is counted. A layer with no thickness has none. An opening is cut through the whole
+//!   sum of its layers'. The layer's plan area is the sum of its solids' joined pieces' areas
+//!   when the wall's joints are made ([`crate::wall_plan::Joints::solids`]: plain butts, as the
+//!   other program measures them, piece A259), else its strip's, so a joint's trimming is
+//!   counted. A layer with no thickness has none. An opening is cut through the whole
 //!   thickness, so its box in a layer is its width along the wall by the layer's thickness; where
 //!   that box does not lie wholly inside one of the layer's pieces (an opening that reaches into a
 //!   joint), the cut is not a plain box and the quantities are refused ([`MeasureError`]) rather
@@ -361,8 +362,10 @@ pub fn quantities(
         );
         let mut share = Volume::ZERO;
         if layer.thickness() != 0 {
+            // Its solids' pieces (piece A259): the other program's quantities are its solids',
+            // plain butts at a joint.
             let pieces: Vec<Vec<[i64; 2]>> = if let Some(joined) = &wall.joined {
-                joined.layers.get(at).cloned().unwrap_or_default()
+                joined.solids().layers.get(at).cloned().unwrap_or_default()
             } else {
                 let (corners, _) = wall
                     .plan

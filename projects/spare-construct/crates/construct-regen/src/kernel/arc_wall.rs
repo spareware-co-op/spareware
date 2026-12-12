@@ -453,6 +453,7 @@ pub(super) fn build<E: Engine>(
             outline: whole.clone(),
             top: Vec::new(),
             parts: fine.parts,
+            plan: Vec::new(),
         },
         Display {
             lod: 1,
@@ -462,6 +463,7 @@ pub(super) fn build<E: Engine>(
             outline: whole,
             top: Vec::new(),
             parts: coarse.parts,
+            plan: Vec::new(),
         },
     ];
     Ok(Built {

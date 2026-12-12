@@ -104,7 +104,7 @@ use crate::wall_plan::{Axis, Extension, Layered, Strip};
 use cells::{Cell, Cutting};
 use construct_families::Seat;
 use construct_model::geometry::{
-    Bounds, Built, Display, FaceName, GeometryError, Mesh, Part, Recipe,
+    Bounds, Built, Display, FaceName, GeometryError, Mesh, Part, PlanPart, Recipe,
 };
 use construct_walls::Height;
 use construct_walls::{WrapAt, WrapLayer};
@@ -1006,8 +1006,8 @@ pub(super) fn empty() -> Mesh {
     }
 }
 
-/// The plan pieces of layer `at` of `wall`, in the building grid's steps: its joined pieces when
-/// the wall's joints are made, else its strip.
+/// The plan pieces of layer `at`'s solids of `wall`, in the building grid's steps: its solids'
+/// joined pieces when the wall's joints are made (plain butts, piece A259), else its strip.
 fn pieces_of(
     wall: &Layered,
     at: usize,
@@ -1015,6 +1015,7 @@ fn pieces_of(
 ) -> Result<Vec<Vec<[i64; 2]>>, GeometryError> {
     if let Some(joints) = &wall.joined {
         return joints
+            .solids()
             .layers
             .get(at)
             .cloned()
@@ -2223,6 +2224,36 @@ pub(super) fn spans(
         .unwrap_or_default())
 }
 
+/// The wall's plan pieces where they are not its parts (piece A259): each layer's pieces as its
+/// joints clean them by layer priority, with each piece's outline at its top among slanted walls,
+/// when its solids are joined apart from them; none where the plan draws its parts.
+fn plan_parts(wall: &Layered, units: Units) -> Result<Vec<PlanPart>, GeometryError> {
+    let Some(joints) = wall.joined.as_ref().filter(|j| j.solid.is_some()) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for (at, layer) in wall.layers.iter().enumerate() {
+        let pieces = joints
+            .layers
+            .get(at)
+            .ok_or_else(|| fault("BadJoins", format!("layer {at} has no joined pieces")))?;
+        let tops = joints.top.as_ref().and_then(|t| t.layers.get(at));
+        for (k, piece) in pieces.iter().enumerate() {
+            let top = match tops.and_then(|t| t.get(k)) {
+                Some(top) => outline(top, units)?,
+                None => Vec::new(),
+            };
+            out.push(PlanPart {
+                material: layer.material.clone(),
+                function: layer.function.clone(),
+                outline: outline(piece, units)?,
+                top,
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// The wall's outline in plan at its base, and at its top where that is not straight above it
 /// (job 28.32): its joints' where it is joined, else its strip, a slanted wall's faces widened
 /// at its base as its layers are (`pieces_of`) and moved across by its lean at its top.
@@ -2335,6 +2366,7 @@ pub(super) fn build<E: Engine>(
     }
     names.sort_by(|a, b| a.name.cmp(&b.name));
     let (whole, top) = outlines(wall, units)?;
+    let plan = plan_parts(wall, units)?;
     let displays = vec![
         Display {
             lod: 0,
@@ -2343,6 +2375,7 @@ pub(super) fn build<E: Engine>(
             outline: whole.clone(),
             top: top.clone(),
             parts: levels.fine_parts,
+            plan: plan.clone(),
         },
         Display {
             lod: 1,
@@ -2352,6 +2385,7 @@ pub(super) fn build<E: Engine>(
             outline: whole,
             top,
             parts: levels.coarse_parts,
+            plan,
         },
     ];
     Ok(Built {

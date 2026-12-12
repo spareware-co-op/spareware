@@ -659,10 +659,27 @@ pub struct Joints {
     /// stand there, each piece's corners in the order of the same piece's at its base; `None` for
     /// joints among upright walls, the same at every height.
     pub top: Option<Box<Joints>>,
+    /// Its solids' joints (job 28.1, piece A259): plain butts, as the other program builds a
+    /// wall's solids and quantities (construct-walls' `solids`), where these joints are its
+    /// plan's, cleaned by layer priority; `None` where they are the same as these (a curved wall).
+    pub solid: Option<Box<Joints>>,
+}
+
+impl Joints {
+    /// The joints its solids are built from: its [`Joints::solid`], else these.
+    #[must_use]
+    pub fn solids(&self) -> &Joints {
+        self.solid.as_deref().unwrap_or(self)
+    }
 }
 
 /// The argument a regenerator fills with a layered wall's joints. Derived, never stored.
 pub const JOINS: &str = "joins";
+
+/// Under [`JOINS`], a wall's joints as its solids are joined ([`Joints::solid`]): `{"layers":
+/// [[<piece>...]...],"outline":<polygon>}`, with its own [`TOP_JOINS`] among slanted walls.
+/// Derived, never stored.
+pub const SOLID_JOINS: &str = "solid";
 
 /// Under [`JOINS`], a wall's joints at its top among slanted walls ([`Joints::top`]): `{"layers":
 /// [[<piece>...]...],"outline":<polygon>}`. Derived, never stored.
@@ -838,10 +855,19 @@ fn joints(value: Option<&Json>, layers: &[Strip]) -> Result<Option<Joints>, Geom
         }
         None => None,
     };
+    let solid = match value.and_then(|v| v.get(SOLID_JOINS)) {
+        Some(solid) => {
+            Some(Box::new(joints(Some(solid), layers)?.ok_or_else(|| {
+                bad("its solids' joints have no layers".to_owned())
+            })?))
+        }
+        None => None,
+    };
     Ok(Some(Joints {
         layers: out,
         outline,
         top,
+        solid,
     }))
 }
 
@@ -1244,6 +1270,7 @@ mod tests {
                     layers: Vec::new(),
                     outline,
                     top: None,
+                    solid: None,
                 }),
                 wrap: None,
                 attached: None,

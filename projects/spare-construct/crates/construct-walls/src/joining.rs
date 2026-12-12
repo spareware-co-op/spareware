@@ -120,6 +120,13 @@ pub struct Joining {
     pub allowed: [bool; 2],
     /// Its choice for each joint it keeps, by the other wall's ID.
     pub with: BTreeMap<String, Choice>,
+    /// When each of its ends, start first, last came to where it is on its own (job 28.1, piece
+    /// A259): the number of the log entry that drew it or moved that end there, not carried along
+    /// by a wall it was joined to; 0 for an end from before these were kept. At a corner with no
+    /// choice of the two walls', the wall whose end was there first runs through, as the other
+    /// program's does (read in its 2027, 12 Dec 2026: a wall drawn or moved to another's end butts
+    /// it, the other's layers running through). Written by construct-api's commands alone.
+    pub arrived: [u64; 2],
 }
 
 impl Default for Joining {
@@ -127,6 +134,7 @@ impl Default for Joining {
         Self {
             allowed: [true, true],
             with: BTreeMap::new(),
+            arrived: [0, 0],
         }
     }
 }
@@ -154,13 +162,17 @@ impl Joining {
         self.allowed.get(end.index()).copied().unwrap_or(true)
     }
 
-    /// Its stored form: `{"disallow":[...],"with":{...}}`, each part only when it holds something
-    /// (`disallow` the ends where joins are not allowed, start first; `with` each choice by the
-    /// other wall's ID, `{"first":<ID>,"kind":<kind>}` with `first` only when it names one).
-    /// `None` for the default.
+    /// Its stored form: `{"arrived":[s,e],"disallow":[...],"with":{...}}`, each part only when it
+    /// holds something (`arrived` [`Joining::arrived`], when either end's is not 0; `disallow` the
+    /// ends where joins are not allowed, start first; `with` each choice by the other wall's ID,
+    /// `{"first":<ID>,"kind":<kind>}` with `first` only when it names one). `None` for the
+    /// default.
     #[must_use]
     pub fn to_json(&self) -> Option<Json> {
         let mut out = Map::new();
+        if self.arrived != [0, 0] {
+            out.insert("arrived".to_owned(), json!(self.arrived));
+        }
         let disallowed: Vec<&str> = WallEnd::BOTH
             .into_iter()
             .filter(|&end| !self.allows(end))
@@ -199,6 +211,17 @@ impl Joining {
         let mut out = Self::default();
         for (key, part) in object {
             match key.as_str() {
+                "arrived" => {
+                    let ends = part
+                        .as_array()
+                        .filter(|ends| ends.len() == 2)
+                        .ok_or_else(|| malformed(what, "arrived is not a list of two"))?;
+                    for (slot, end) in out.arrived.iter_mut().zip(ends) {
+                        *slot = end
+                            .as_u64()
+                            .ok_or_else(|| malformed(what, "arrived holds a number it cannot"))?;
+                    }
+                }
                 "disallow" => {
                     let ends = part
                         .as_array()

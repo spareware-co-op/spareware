@@ -157,6 +157,7 @@ pub(super) fn build<E: Engine>(
             outline: outline.clone(),
             top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
         })
         .collect();
     Ok(Built {

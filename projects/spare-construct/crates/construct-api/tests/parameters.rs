@@ -99,6 +99,7 @@ impl Geometry for Wedges {
                 outline: vec![[0, 0], [long, 0], [0, long]],
                 top: Vec::new(),
                 parts: Vec::new(),
+                plan: Vec::new(),
             }],
         })
     }

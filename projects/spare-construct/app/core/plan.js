@@ -249,7 +249,10 @@ function drawPlanNow() {
     // (a slanted wall, register.planCuts), there, over what lies below the cut outside it.
     const cut = firstAnswer('planCuts', (entry) => entry.cut(piece));
     if (cut?.beyond) group += cut.beyond;
-    const parts = cut ? cut.parts : piece.shape.displays[0]?.parts;
+    // A joined wall's plan pieces are its layers cleaned at its joints, its parts its solids
+    // (piece A259): the plan draws the first where there are any.
+    const display = piece.shape.displays[0];
+    const parts = cut ? cut.parts : display?.plan?.length ? display.plan : display?.parts;
     if (parts?.length) group += partsOf(piece, parts);
     group += outlineOf(piece, `body ${parts?.length ? 'layered' : paint}${S.sel === e.id ? ' sel' : ''}`, cut?.outline);
     const claim = heldClaim(e.id);

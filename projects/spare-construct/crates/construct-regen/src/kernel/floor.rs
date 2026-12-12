@@ -662,6 +662,7 @@ impl<E: Engine> Kernel<E> {
                 outline: outline.clone(),
                 top: Vec::new(),
                 parts: parts.clone(),
+                plan: Vec::new(),
             })
             .collect();
         let mut faces = names(op, &plan)?;

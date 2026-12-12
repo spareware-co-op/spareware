@@ -84,6 +84,7 @@ pub use error::WallError;
 pub use joining::{Choice, JOINING, JoinKind, Joining, OwnWrap, WRAPPING, WallEnd, keeper};
 pub use joins::{
     Joined, Meeting, Outline, PlanLayer, PlanWall, TOLERANCE, lines_meet, meeting, sections,
+    solids, through,
 };
 pub use layer::{Extends, Function, Join, Layer, join};
 pub use offsets::{LocationLine, Offsets};

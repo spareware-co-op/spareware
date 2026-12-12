@@ -1448,6 +1448,7 @@ impl<E: Engine> Kernel<E> {
                 outline: outline.clone(),
                 top: Vec::new(),
                 parts: Vec::new(),
+                plan: Vec::new(),
             },
             Display {
                 lod: 1,
@@ -1456,6 +1457,7 @@ impl<E: Engine> Kernel<E> {
                 outline,
                 top: Vec::new(),
                 parts: Vec::new(),
+                plan: Vec::new(),
             },
         ];
         Ok(Built {

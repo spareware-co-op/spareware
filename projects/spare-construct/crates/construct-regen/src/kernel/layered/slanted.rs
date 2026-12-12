@@ -40,7 +40,7 @@ pub(super) fn tops(
     at: usize,
     pieces: &[Vec<[i64; 2]>],
 ) -> Result<Option<Vec<Vec<[i64; 2]>>>, GeometryError> {
-    if let Some(top) = wall.joined.as_ref().and_then(|j| j.top.as_deref()) {
+    if let Some(top) = wall.joined.as_ref().and_then(|j| j.solids().top.as_deref()) {
         let tops = top.layers.get(at).cloned().unwrap_or_default();
         let matched =
             tops.len() == pieces.len() && tops.iter().zip(pieces).all(|(t, p)| t.len() == p.len());

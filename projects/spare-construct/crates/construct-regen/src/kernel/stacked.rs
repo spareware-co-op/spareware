@@ -517,6 +517,14 @@ pub(super) fn build<E: Engine>(
                 displays.push(display);
                 continue;
             };
+            // A part whose plan is drawn apart from its solids (piece A259) makes the wall's
+            // so: every part's plan pieces then, in the parts' order.
+            let theirs =
+                (!display.plan.is_empty() || !into.plan.is_empty()).then(|| display.plan_pieces());
+            if theirs.is_some() && into.plan.is_empty() {
+                into.plan = into.plan_pieces();
+            }
+            into.plan.extend(theirs.unwrap_or_default());
             let [first, _] = layered::append(&mut into.mesh, &display.mesh)?;
             for mut drawn in display.parts {
                 drawn.triangles[0] = drawn.triangles[0]

@@ -67,8 +67,10 @@ pub fn dragged(
         ));
     }
     let now = was.map(|[x, y]| {
-        Some([x.checked_add(off[0])?, y.checked_add(off[1])?])
-            .filter(|p| p.iter().all(|v| v.checked_abs().is_some_and(|v| v <= LIMIT)))
+        Some([x.checked_add(off[0])?, y.checked_add(off[1])?]).filter(|p| {
+            p.iter()
+                .all(|v| v.checked_abs().is_some_and(|v| v <= LIMIT))
+        })
     });
     let [Some(start), Some(end)] = now else {
         return Err(ModifyError::PastLimit {
@@ -96,9 +98,15 @@ pub fn dragged(
                 ),
             ));
         }
-        let kept = its.get(1_usize.wrapping_sub(on)).copied().ok_or(ModifyError::TooLarge)?;
+        let kept = its
+            .get(1_usize.wrapping_sub(on))
+            .copied()
+            .ok_or(ModifyError::TooLarge)?;
         // A wall along the line (its end on it, its line the same) is not abutting it.
-        let Some(meets) = meeting(now, [kept, its.get(on).copied().ok_or(ModifyError::TooLarge)?])?
+        let Some(meets) = meeting(
+            now,
+            [kept, its.get(on).copied().ok_or(ModifyError::TooLarge)?],
+        )?
         else {
             continue;
         };
@@ -145,7 +153,10 @@ fn cross(u: Wide, v: Wide) -> Result<i128, ModifyError> {
 /// `n (n . by) / |n|^2` with `n` square to the line.
 fn square_part([start, end]: [Steps; 2], by: Steps) -> Result<Steps, ModifyError> {
     let along = run(start, end)?;
-    let normal = [along[1].checked_neg().ok_or(ModifyError::TooLarge)?, along[0]];
+    let normal = [
+        along[1].checked_neg().ok_or(ModifyError::TooLarge)?,
+        along[0],
+    ];
     let pull = dot(normal, [i128::from(by[0]), i128::from(by[1])])?;
     let whole = dot(along, along)?;
     if whole <= 0 {
@@ -238,13 +249,25 @@ mod tests {
     #[test]
     fn an_abutting_line_meets_the_new_line_where_it_crosses_it() {
         // From (5, 10) down through (5, 0) to the line y = 3: (5, 3).
-        assert_eq!(meeting([[0, 3], [10, 3]], [[5, 10], [5, 0]]).unwrap(), Some([5, 3]));
+        assert_eq!(
+            meeting([[0, 3], [10, 3]], [[5, 10], [5, 0]]).unwrap(),
+            Some([5, 3])
+        );
         // At an angle: from (0, 10) through (10, 0) to y = 4: x = 6.
-        assert_eq!(meeting([[0, 4], [20, 4]], [[0, 10], [10, 0]]).unwrap(), Some([6, 4]));
+        assert_eq!(
+            meeting([[0, 4], [20, 4]], [[0, 10], [10, 0]]).unwrap(),
+            Some([6, 4])
+        );
         // Rounded once: from (0, 0) through (3, 1) to y = 1 is (3, 1); to y = 2 is (6, 2).
-        assert_eq!(meeting([[0, 2], [20, 2]], [[0, 0], [3, 1]]).unwrap(), Some([6, 2]));
+        assert_eq!(
+            meeting([[0, 2], [20, 2]], [[0, 0], [3, 1]]).unwrap(),
+            Some([6, 2])
+        );
         // From (0, 0) through (2, 3) to y = 1: x = 2/3, 1 to the nearest.
-        assert_eq!(meeting([[0, 1], [20, 1]], [[0, 0], [2, 3]]).unwrap(), Some([1, 1]));
+        assert_eq!(
+            meeting([[0, 1], [20, 1]], [[0, 0], [2, 3]]).unwrap(),
+            Some([1, 1])
+        );
         // Lines that run the same way do not meet.
         assert_eq!(meeting([[0, 1], [20, 1]], [[0, 0], [5, 0]]).unwrap(), None);
     }

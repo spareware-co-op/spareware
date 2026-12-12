@@ -1186,6 +1186,109 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
 }
 
 /// A point as a wall's recipe holds it: two stored lengths, from millimetres.
+/// The walls `id`'s filled recipe's joints, as construct-regen's joins build them.
+async fn filled_joins(stack: &Stack, id: &str) -> Value {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let record = stack.record(id).await.unwrap();
+    let filled = construct_regen::joins::recipe_at(
+        &mut snapshot,
+        &i("p"),
+        &i(DOCUMENT),
+        &record,
+        construct_regen::parameters::At::Now,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    filled.args["joins"].clone()
+}
+
+/// The wall at a corner first runs through it (job 28.1, piece A259), as the other program's
+/// does (read in its 2027, 12 Dec 2026): a wall drawn from another's end butts it, whatever their
+/// IDs, and so does a wall whose end is moved there on its own. Each end is stamped with the entry
+/// that brought it ([`construct_walls::Joining::arrived`]); an end carried along by the joint it
+/// is in keeps its stamp, and an undo or a redo puts the stamps back with the ends.
+#[tokio::test]
+async fn the_wall_at_a_corner_first_runs_through_it() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    let arrived = |record: &Element| record.recipe.args["joining"]["arrived"].clone();
+    let first = stack.record("W-1").await.unwrap();
+    let [drawn, again] = [0, 1].map(|end| arrived(&first)[end].as_u64().unwrap());
+    assert!(drawn > 0 && drawn == again, "{first:?}");
+
+    // A-0, of the lower ID, drawn from W-1's end: W-1 was there first and runs through.
+    let late = stack
+        .edit(
+            "wall.draw",
+            draw("A-0", PARTITION, ["4 m", "0"], ["4 m", "3 m"]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        arrived(&stack.record("A-0").await.unwrap()),
+        json!([late, late])
+    );
+    assert_eq!(
+        filled_joins(&stack, "W-1").await["through"],
+        json!({ "A-0": "W-1" })
+    );
+    assert_eq!(
+        filled_joins(&stack, "A-0").await["through"],
+        json!({ "W-1": "W-1" })
+    );
+
+    // A-2 drawn apart, then its end moved on its own onto W-1's start: W-1 runs through there.
+    stack
+        .edit(
+            "wall.draw",
+            draw("A-2", PARTITION, ["-3 m", "-3 m"], ["-1 m", "-3 m"]),
+        )
+        .await
+        .unwrap();
+    let apart = stack.record("A-2").await.unwrap();
+    let moved = stack
+        .edit("wall.ends", json!({ "element": "A-2", "end": ["0", "0"] }))
+        .await
+        .unwrap();
+    let there = stack.record("A-2").await.unwrap();
+    assert_eq!(arrived(&there)[0], arrived(&apart)[0], "its start stayed");
+    assert_eq!(arrived(&there)[1], json!(moved));
+    assert_eq!(
+        filled_joins(&stack, "A-2").await["through"],
+        json!({ "W-1": "W-1" })
+    );
+
+    // W-1's end dragged a metre on takes A-0's start with it: the joint is carried, and neither
+    // end's stamp changes, so W-1 still runs through.
+    stack
+        .edit(
+            "wall.ends",
+            json!({ "element": "W-1", "end": ["5 m", "0"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        arrived(&stack.record("W-1").await.unwrap()),
+        json!([drawn, drawn])
+    );
+    assert_eq!(
+        arrived(&stack.record("A-0").await.unwrap()),
+        json!([late, late])
+    );
+    assert_eq!(
+        filled_joins(&stack, "W-1").await["through"]["A-0"],
+        json!("W-1")
+    );
+
+    // Undone, both moves put back exactly, stamps and all; redone, the same again.
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(stack.record("A-2").await.unwrap(), apart);
+    stack.edit("edit.redo", json!({})).await.unwrap();
+    assert_eq!(stack.record("A-2").await.unwrap(), there);
+}
+
 fn stored_at(x: i64, y: i64) -> Value {
     let length = |mm: i64| {
         let steps = mm * construct_params::Length::STEPS_PER_MM;

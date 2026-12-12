@@ -61,7 +61,8 @@ function hull(points) {
 /** A slanted wall where the open plan cuts it (register.planCuts); undefined for any other shape. */
 function slantedCut(piece) {
   const display = piece.shape?.displays?.[0];
-  const parts = display?.parts;
+  // Its plan pieces where they are apart from its solids (piece A259), else its parts.
+  const parts = display?.plan?.length ? display.plan : display?.parts;
   if (!parts?.some((part) => part.top?.length)) return undefined;
   const cut = cutMm();
   const base = elevationMm(piece.el);

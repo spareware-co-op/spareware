@@ -160,6 +160,12 @@ pub struct Display {
     /// writes the same bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Part>,
+    /// Its plan's pieces where they are not its parts (job 28.1, piece A259): a joined wall's
+    /// layers cleaned by layer priority at its joints, as the other program's plan cuts them,
+    /// where its parts are its solids, plain butts (construct-standard 02-walls, "Default
+    /// corner"). Empty, and left out of its bytes, where the plan draws its parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<PlanPart>,
 }
 
 /// One solid of a shape made of several, as a [`Display`] draws it: a layer of a wall.
@@ -181,7 +187,40 @@ pub struct Part {
     pub top: Vec<[i64; 2]>,
 }
 
+/// One piece of a shape's plan where the plan is not its parts ([`Display::plan`]): a layer of a
+/// joined wall, cleaned at its joints.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PlanPart {
+    /// What it is made of: a material's ID (construct-materials).
+    pub material: String,
+    /// What it does: a layer's function (construct-walls).
+    pub function: String,
+    /// Its outline seen from above, as the plan draws it.
+    pub outline: Vec<[i64; 2]>,
+    /// Its outline at its top, corner for corner, where the top is not straight above it, as a
+    /// [`Part`]'s.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub top: Vec<[i64; 2]>,
+}
+
 impl Display {
+    /// The pieces its plan draws: its [`Display::plan`] when it has one, else its parts'.
+    #[must_use]
+    pub fn plan_pieces(&self) -> Vec<PlanPart> {
+        if !self.plan.is_empty() {
+            return self.plan.clone();
+        }
+        self.parts
+            .iter()
+            .map(|part| PlanPart {
+                material: part.material.clone(),
+                function: part.function.clone(),
+                outline: part.outline.clone(),
+                top: part.top.clone(),
+            })
+            .collect()
+    }
+
     /// The record's canonical bytes.
     #[must_use]
     pub fn bytes(&self) -> Vec<u8> {
@@ -390,6 +429,7 @@ mod tests {
             outline: vec![[0, 0]],
             top: Vec::new(),
             parts: Vec::new(),
+            plan: Vec::new(),
         };
         assert_eq!(
             one.bytes(),

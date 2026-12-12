@@ -124,6 +124,7 @@ impl<E: Engine> Kernel<E> {
                 outline: outline.clone(),
                 top: Vec::new(),
                 parts: vec![part.clone()],
+                plan: Vec::new(),
             })
             .collect();
         Ok(Built {
