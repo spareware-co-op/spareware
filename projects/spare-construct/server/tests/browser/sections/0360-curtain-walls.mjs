@@ -108,7 +108,15 @@ const cwSaid = [];
 const cwMarkFrom = await cwClickZoomed([0, 10000]);
 const cwMarkTo = await cwClickZoomed([6000, 10000]);
 const cwOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'curtain' && !known.includes(p.el.id))?.el.id;
-await ben.waitForFunction(cwOf, cwKnown).catch(async () => check(false, `the curtain wall Anna draws is in Ben's browser (${cwSaid.join(' | ')})`));
+await ben.waitForFunction(cwOf, cwKnown).catch(async () => {
+  const held = await anna.evaluate((known) => ({
+    refusal: document.querySelector('#pv-side [data-problem="curtain-draw"]')?.textContent ?? '',
+    pending: window.spare.pending.map((e) => e.cmd),
+    annaHas: [...window.spare.elements.values()].some((p) => p.el.kind === 'curtain' && !known.includes(p.el.id)),
+    step: window.spare.steps.undo?.cmd ?? null,
+  }), cwKnown);
+  check(false, `the curtain wall Anna draws is in Ben's browser (${cwSaid.join(' | ')}; Anna's page: ${JSON.stringify(held)})`);
+});
 const cwId = await ben.evaluate(cwOf, cwKnown);
 await anna.keyboard.press('Escape');
 await anna.evaluate((grids) => {
