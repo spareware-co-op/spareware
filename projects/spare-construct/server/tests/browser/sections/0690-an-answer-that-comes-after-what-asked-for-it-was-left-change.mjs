@@ -726,12 +726,17 @@ try {
       };
       window.laMoved = null;
       window.laMoveAt = null;
+      // Every entry the log sends meanwhile, with when it came and the pieces it changed: an entry's
+      // own loads go ahead of the asks again it sets off, so a piece another entry changed may be
+      // asked for before LA-W's filling; a piece no entry changed may not.
+      window.laEntries = [];
       const sendWas = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
         WebSocket.prototype.send = sendWas;
         this.addEventListener('message', (m) => {
           try {
             const got = JSON.parse(m.data);
+            if (got.t === 'entry' && got.entry) window.laEntries.push([performance.now(), got.entry.seq, got.entry.cmd, (got.entry.changes ?? []).map((c) => c.piece)]);
             if (got.t === 'entry' && got.entry?.cmd === 'element.move' && got.entry.args?.element === 'LA-W') window.laMoved = got.entry.changes.map((c) => c.piece);
           } catch {
             // not a message of the log
@@ -768,12 +773,16 @@ try {
       const after = window.laAsks.filter(([at]) => at >= from).map(([at, url]) => [Math.round(at - from), url.match(/\/filled\/([^/?]+)/)?.[1]]).filter(([, id]) => id);
       const first = after.findIndex(([, id]) => id === 'LA-W');
       const earlier = window.laAsks.filter(([at, url]) => at < from && /\/filled\/LA-W(\?|$)/.test(url)).map(([at]) => Math.round(at - from));
-      return { before: first < 0 ? after.map(([, id]) => id) : after.slice(0, first).map(([, id]) => id), asked: first >= 0, at: first >= 0 ? after[first][0] : null, earlier, moved: window.laMoved };
+      const until = first >= 0 ? from + after[first][0] : performance.now();
+      const heard = window.laEntries.filter(([at]) => at <= until).map(([at, seq, cmd, pieces]) => ({ ms: Math.round(at - from), seq, cmd, pieces }));
+      return { before: first < 0 ? after.map(([, id]) => id) : after.slice(0, first).map(([, id]) => id), asked: first >= 0, at: first >= 0 ? after[first][0] : null, earlier, moved: window.laMoved, heard };
     });
-    const laOthers = laBenAsked.before.filter((id) => !(laBenAsked.moved ?? []).includes(id));
+    // A piece an entry heard by then changed is that entry's load; anything else asked first is an ask again.
+    const laChanged = new Set(laBenAsked.heard.flatMap((e) => e.pieces));
+    const laOthers = laBenAsked.before.filter((id) => !laChanged.has(id));
     check(
       Array.isArray(laBenAsked.moved) && laBenAsked.asked && laOthers.length === 0,
-      `Ben's page asks for the moved wall's filling before any filling his move's entry did not change (its changes ${JSON.stringify(laBenAsked.moved)}; asked after the move before LA-W's ${JSON.stringify(laBenAsked.before)}; LA-W's asked ${laBenAsked.at} ms after the move; its fillings asked before the move, ms ${JSON.stringify(laBenAsked.earlier)}; the route counted ${laBenFill.asked()}, the move's being ask ${laMoveAsk})`,
+      `Ben's page asks for the moved wall's filling before any filling no entry it heard changed (the move's changes ${JSON.stringify(laBenAsked.moved)}; asked after the move before LA-W's ${JSON.stringify(laBenAsked.before)}, of which no entry's ${JSON.stringify(laOthers)}; entries heard ${JSON.stringify(laBenAsked.heard).slice(0, 1500)}; LA-W's asked ${laBenAsked.at} ms after the move; its fillings asked before the move, ms ${JSON.stringify(laBenAsked.earlier)}; the route counted ${laBenFill.asked()}, the move's being ask ${laMoveAsk})`,
     );
     laBenFill.letThrough(laMoveAsk);
     // Ben's page holds the record his move made: a record of the wall that is not the one it was drawn as.
