@@ -1187,7 +1187,9 @@ fn arc_of(
 }
 
 /// Whether the builders take a drawn wall's filled recipe, read the way they read it: the build
-/// failure, in their words, if not.
+/// failure, in their words, if not. A layered wall's solids are worked out here too, so a wall no
+/// taller than its type's regions allow is refused when drawn or lowered, in the other program's
+/// words, not only when built (job 28.35).
 fn builds(filled: &Recipe) -> Result<(), GeometryError> {
     if arc::is_arc(filled) {
         return arc::ArcWall::of(filled)
@@ -1197,7 +1199,10 @@ fn builds(filled: &Recipe) -> Result<(), GeometryError> {
     if stack::is_stacked(filled) {
         return stack::Stacked::of(filled).map(|_| ());
     }
-    Layered::of(filled).and_then(|wall| construct_regen::kernel::attach_holds(&wall))
+    Layered::of(filled).and_then(|wall| {
+        construct_regen::wall_regions::columns(&wall)?;
+        construct_regen::kernel::attach_holds(&wall)
+    })
 }
 
 async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {

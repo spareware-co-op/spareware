@@ -2612,3 +2612,70 @@ async fn a_wall_types_vertical_structure_is_sent_kept_and_listed() {
         .unwrap();
     assert_eq!(listed().await["vertical"], json!({ "sample": "8000 mm" }));
 }
+
+/// A wall no taller than its type's regions allow (the structure's middle from 2000 up to 1500 down:
+/// 3500) is refused when drawn, in the other program's words after the wall's name as every refused
+/// drawing is (read 12 Dec 2026), as the builders
+/// refuse it; one 4000 tall is taken, and its height set to 3500 or its top tied to a level 3000
+/// up is refused the same, writing nothing. Before, the command took the wall and only the build
+/// failed.
+#[tokio::test]
+async fn a_wall_no_taller_than_its_types_regions_allow_is_refused_when_drawn_or_lowered() {
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    let vertical = json!({
+        "sample": "8000 mm",
+        "cutoff": "6500 mm",
+        "regions": [
+            { "layer": 0, "across": ["0 mm", "20 mm"], "up": [{ "base": "0 mm" }, { "top": "0 mm" }] },
+            { "layer": 0, "across": ["20 mm", "220 mm"], "up": [{ "base": "2000 mm" }, { "top": "1500 mm" }] },
+            { "layer": 1, "across": ["20 mm", "220 mm"], "up": [{ "base": "0 mm" }, { "base": "2000 mm" }] },
+            { "layer": 1, "across": ["20 mm", "220 mm"], "up": [{ "top": "1500 mm" }, { "top": "0 mm" }] },
+        ],
+    });
+    let split = finish_over_structure("20 mm", Some(vertical));
+    stack
+        .edit(
+            "wall.type.create",
+            json!({ "type": "T-split", "name": "Split", "assembly": split }),
+        )
+        .await
+        .unwrap();
+    let refused = stack
+        .edit(
+            "wall.draw",
+            draw("W-1", "T-split", ["0", "0"], ["4 m", "0"]),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "W-1: Wall is shorter than minimum height allowed by its type. It is 3000 and must be at least 3500."
+    );
+    assert!(stack.record("W-1").await.is_none());
+
+    let mut tall = draw("W-1", "T-split", ["0", "0"], ["4 m", "0"]);
+    tall.as_object_mut().unwrap().remove("top");
+    tall["height"] = json!("4000 mm");
+    stack.edit("wall.draw", tall).await.unwrap();
+    let before = stack.record("W-1").await.unwrap();
+    for (args, height) in [
+        (json!({ "element": "W-1", "height": "3500 mm" }), 3500),
+        (json!({ "element": "W-1", "top": "L-1" }), 3000),
+    ] {
+        assert_eq!(
+            stack.edit("wall.levels", args).await.unwrap_err(),
+            format!(
+                "Wall is shorter than minimum height allowed by its type. It is {height} and must be at least 3500."
+            )
+        );
+        assert_eq!(stack.record("W-1").await.unwrap(), before);
+    }
+    stack
+        .edit(
+            "wall.levels",
+            json!({ "element": "W-1", "height": "3501 mm" }),
+        )
+        .await
+        .unwrap();
+}
