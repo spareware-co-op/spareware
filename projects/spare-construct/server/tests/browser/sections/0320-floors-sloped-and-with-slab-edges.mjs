@@ -33,12 +33,23 @@ const slFloorWith = (page, x) =>
       )?.el.id,
     [x * 6400, sfPixel],
   );
-for (const corners of [slFloorA, slFloorB]) {
-  await floorClicks(anna, [...corners, corners[0]]);
-  await anna.waitForSelector('#pv-side [data-floor-sketch="closed"]');
-  await anna.keyboard.press('Enter');
-  await anna.waitForSelector('#pv-side [data-floor-sketch="empty"]');
-}
+// The two floors are made by the command the floor tool sends, at their corners exactly: the slope
+// put on the first is exact only when its corners are on grid steps (the server refuses a slope that
+// puts a corner between two), and drawing a floor by clicks is the floors section's (0190), not this.
+await anna.evaluate(
+  ([floors]) => {
+    for (const [element, corners] of floors) {
+      window.spare.edit('floor.create', {
+        element,
+        level: window.spare.level,
+        type: 'floor-concrete-200',
+        boundary: { outer: corners.map(([x, y]) => ({ at: [`${x} mm`, `${y} mm`] })), holes: [] },
+      });
+    }
+  },
+  [[['F-slA', slFloorA], ['F-slB', slFloorB]]],
+);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
 // Ben's page can build the second floor before the first: wait until it holds both, then read them.
 await ben.waitForFunction(
   ([xs, pixel]) =>
@@ -97,11 +108,22 @@ const slTail = await onPlan(anna, 7000, -1400);
 await anna.mouse.click(slTail.x, slTail.y);
 await anna.waitForSelector('#pv-side [data-floor-pick="head"]');
 const slHead = await onPlan(anna, 10000, -1400);
+await anna.mouse.move(slHead.x, slHead.y, { steps: 3 });
+await anna.waitForTimeout(50);
+const slHeadMark = await anna.evaluate(() => document.querySelector('#pv-canvas g.snap-mark')?.dataset.at ?? 'none');
 await anna.mouse.click(slHead.x, slHead.y);
 const slArrow = (id) => `g.element[data-id="${id}"] [data-floor-slope="${id}"]`;
 const slBodyLow = (id) => window.spare.elements.get(id)?.shape?.bounds?.min?.[2] === -241 && window.spare.elements.get(id).shape.bounds.max[2] === 0;
 for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
-  await page.waitForSelector(slArrow(slIdA));
+  await page.waitForSelector(slArrow(slIdA)).catch(async () => {
+    const seen = await page.evaluate((id) => ({
+      toast: document.getElementById('toast-m')?.textContent ?? '',
+      pick: document.querySelector('#pv-side [data-floor-pick]')?.dataset.floorPick ?? 'none',
+      slope: Object.fromEntries(Object.entries(window.spare.elements.get(id)?.el.props ?? {}).filter(([k]) => /slope/.test(k))),
+      problem: document.querySelector('#pv-side [data-problem]')?.textContent ?? '',
+    }), slIdA);
+    check(false, `${who}'s plan draws the slope arrow (head clicked at the snap ${slHeadMark}; ${JSON.stringify(seen)})`);
+  });
   await page.waitForFunction(slBodyLow, slIdA);
   const heights = await page.locator(`${slArrow(slIdA)} text`).allTextContents();
   check(heights.join('|') === '0 mm|-40 mm', `${who}'s plan draws the slope arrow with its two heights, ${heights.join(' and ')}`);
