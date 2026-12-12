@@ -21,8 +21,8 @@
 //! on the join line, and when their materials are the same they are drawn as one, with no line
 //! between them. A membrane has no priority: it never cuts, and two membranes meet as a tie.
 //!
-//! The six functions are the other program's six, in its order: Structure [1], Substrate [2],
-//! Thermal/Air Layer [3], Finish 1 [4], Finish 2 [5], Membrane Layer (read from it, 2027, 11 Dec
+//! The six functions are the other program's six, in its order: Structure \[1\], Substrate \[2\],
+//! Thermal/Air Layer \[3\], Finish 1 \[4\], Finish 2 \[5\], Membrane Layer (read from it, 2027, 11 Dec
 //! 2026). Finish 1 is stored as `finish`, the name it had before Finish 2 was added, so every
 //! record written before reads as it did.
 //!

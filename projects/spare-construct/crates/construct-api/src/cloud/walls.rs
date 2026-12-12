@@ -30,7 +30,7 @@
 //! | `wall.attach` | `element`, `attach` (`top` or `base`), `to` (a floor or a ceiling) | The wall's top or base attached to `to`, kept in its recipe's `attached` (`attach`) |
 //! | `wall.detach` | `element`, `to` (left out, every one) | The wall detached from `to`, at both ends, or from all (`attach`) |
 //! | `wall.levels` | `element`; any of `level`, `offset`, `top`, `top_offset`, `height`, `base_extension`, `top_extension` | The wall's base and top: its Constraints and its shape arrows; its Base and Top Extension Distance (`reach`) |
-//! | `wall.slant` | `element`; `cross_section` (`vertical` or `slanted`), `angle` (typed, strictly between -90 and 90 degrees), either or both | The wall's Cross-Section and Angle From Vertical, its recipe's `slant`: there while Slanted (made Slanted it starts at 0), gone while Vertical ([`slant`]) |
+//! | `wall.slant` | `element`; `cross_section` (`vertical` or `slanted`), `angle` (typed, strictly between -90 and 90 degrees), either or both | The wall's Cross-Section and Angle From Vertical, its recipe's `slant`: there while Slanted (made Slanted it starts at 0), gone while Vertical (`slant`) |
 //!
 //! `assembly` is the layers from the exterior face to the interior face and the core between its
 //! two boundaries, as construct-walls takes them: `{"core":{"exterior":1,"interior":2},

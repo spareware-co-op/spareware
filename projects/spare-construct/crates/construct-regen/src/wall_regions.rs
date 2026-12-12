@@ -5,7 +5,7 @@
 //! material between its two faces, from its bottom to its top.
 //!
 //! The filled recipe's [`REGIONS`] argument holds them, filled from the wall's type by
-//! construct-regen's `walls` ([`arg`]) and never stored with the wall. Each region:
+//! construct-regen's `walls` (`arg`) and never stored with the wall. Each region:
 //! `{"layer":<owner>,"exterior":<length>,"interior":<length>,"up":[<rise>,<rise>]}`, its two faces
 //! offsets from the reference line as a layer's are (positive toward the exterior), its bottom and
 //! its top each `{"base":<length>}` (up from the wall's base) or `{"top":<length>}` (down from its

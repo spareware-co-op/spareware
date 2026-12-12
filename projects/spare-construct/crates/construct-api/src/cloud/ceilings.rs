@@ -28,7 +28,7 @@
 //! on the ceiling's level, found by the very search a room uses ([`construct_rooms::find`]) at the
 //! walls' faces, with its island walls as holes, and written as an ordinary boundary (it does not
 //! follow the walls afterwards). `lines` is sketch mode's loose lines, read as a floor's are
-//! ([`crate::cloud::sketch_lines`], piece A245), each side named by its line. Exactly one of the
+//! (`sketch_lines`, piece A245), each side named by its line. Exactly one of the
 //! three is given. A point not enclosed, or on a
 //! wall, is refused in the search's words.
 //!

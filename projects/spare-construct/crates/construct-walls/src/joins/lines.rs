@@ -8,7 +8,7 @@
 //! An edge is less what lies on an edge of another wall's piece of the same function and
 //! material (or, for the whole outline, of another wall's outline): exactly where the two lie on
 //! one line, which the rule's corners make them, each the true crossing rounded once to a step
-//! ([`super::exact`]); [`ON`] takes up that rounding and nothing more.
+//! ([`super::exact`]); `ON` takes up that rounding and nothing more.
 
 use super::{Joined, Outline, PlanWall};
 use construct_params::Length;

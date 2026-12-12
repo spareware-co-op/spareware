@@ -102,7 +102,7 @@ pub struct PlanWall {
     pub joining: Joining,
     /// How far it slants from upright, in angle units toward its interior for a positive angle
     /// (job 28.32): none for an upright wall. The rule reads upright walls; a slanted wall's
-    /// joints are its [`sections`]' at its base and at its top.
+    /// joints are its [`sections::sections`]' at its base and at its top.
     pub slant: i64,
     /// The height a slanted wall turns about: its level's, in the model.
     pub about: Length,

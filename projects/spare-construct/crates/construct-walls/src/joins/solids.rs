@@ -19,7 +19,7 @@ use construct_params::Length;
 /// The one priority every layer of a wall has in its solids.
 const ONE: u8 = 1;
 
-/// `walls` as their solids are joined: every layer with a priority given [`ONE`], and each
+/// `walls` as their solids are joined: every layer with a priority given `ONE`, and each
 /// corner (an L) with no choice of its own given a butt, kept by the wall that keeps its choice,
 /// the wall whose end was there first running through.
 #[must_use]

@@ -1510,6 +1510,10 @@ async fn a_floor_drawn_by_command_shows_its_quantities_in_units() {
         ids,
         [
             "floor.area",
+            "floor.elevation-bottom",
+            "floor.elevation-bottom-core",
+            "floor.elevation-top",
+            "floor.elevation-top-core",
             "floor.layer-1.mass",
             "floor.layer-1.volume",
             "floor.mass",
@@ -1517,6 +1521,21 @@ async fn a_floor_drawn_by_command_shows_its_quantities_in_units() {
             "floor.thickness",
             "floor.volume"
         ]
+    );
+    // Its four elevations, as the other program's (piece A250): a 200 mm floor all core, its top
+    // on the level at 0.
+    let elevations: Vec<Option<&str>> = [
+        "floor.elevation-top",
+        "floor.elevation-bottom",
+        "floor.elevation-top-core",
+        "floor.elevation-bottom-core",
+    ]
+    .iter()
+    .map(|id| read[*id].1.as_deref())
+    .collect();
+    assert_eq!(
+        elevations,
+        [Some("0 mm"), Some("-200 mm"), Some("0 mm"), Some("-200 mm")]
     );
     let area = construct_params::Value::Area(construct_params::Area::from_mm2(44_000_000));
     assert_eq!(

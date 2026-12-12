@@ -6,7 +6,7 @@
 //! and a test of the heights, which construct-api makes.
 //!
 //! Exact on the grid: every test is an orientation or a dot product of grid points in 128 bits
-//! ([`orient`], [`dot`]), and every point asked of is a corner or the middle of two corners,
+//! (`orient`, `dot`), and every point asked of is a corner or the middle of two corners,
 //! taken in doubled coordinates so it is a grid point too. Two areas overlap when the outline of
 //! one crosses the outline of the other, or when a stretch of one's outline, between the places
 //! the other's corners touch it, has the other's area on the side its own area is on: its middle

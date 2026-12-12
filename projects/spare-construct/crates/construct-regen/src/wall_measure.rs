@@ -12,7 +12,7 @@
 //!   exact for a wall along an axis. Joined, the other program's (its Area, read in its 2027, 12
 //!   Dec 2026, piece A259): the larger of its two outer faces as built on its solids, so a wall
 //!   running through a corner reads to the other wall's far face and one butting it to its near
-//!   face ([`built_face`]); an angled corner makes one face longer, and the longer is read.
+//!   face (`built_face`); an angled corner makes one face longer, and the longer is read.
 //! - **Volume**: per layer, the layer's plan area as built times the wall's height, less each
 //!   opening's width times the layer's thickness times the opening's height; the wall's is the
 //!   sum of its layers'. The layer's plan area is the sum of its solids' joined pieces' areas
@@ -472,7 +472,7 @@ fn built_face(
 }
 
 /// The wall's length and its one-face area, openings taken out: its length is its drawn line's,
-/// its face its larger outer face as built where it is joined ([`built_face`]), each opening's
+/// its face its larger outer face as built where it is joined (`built_face`), each opening's
 /// hole in it as built. `origin` is the wall's placement in grid steps, which the openings'
 /// places (in the model's plan) are taken from.
 ///
