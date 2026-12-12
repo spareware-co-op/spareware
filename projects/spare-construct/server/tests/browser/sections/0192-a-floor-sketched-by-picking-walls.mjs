@@ -1,7 +1,7 @@
 console.log('\n   A floor sketched by picking walls');
 // Covers: app/tools/architecture/sketch-mode.js app/tools/architecture/floor.js app/core/nav2d.js
 //   crates/construct-shapes/src/pick.rs crates/construct-shapes/src/sketch.rs
-//   crates/construct-slabs/src/lines.rs crates/construct-api/src/cloud/floors/lines.rs
+//   crates/construct-slabs/src/lines.rs crates/construct-api/src/cloud/floors.rs
 //   crates/construct-regen/src/wall_plan.rs app/pkg/
 // As the other program's 2027, read on 12 Dec 2026 (construct-standard 04, B and C): Anna draws four
 // Concrete 200 walls round a room where 0190's floor stood, joined at their corners, their exteriors

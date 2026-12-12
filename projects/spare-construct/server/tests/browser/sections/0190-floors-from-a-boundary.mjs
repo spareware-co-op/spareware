@@ -1,5 +1,5 @@
 console.log('\n   Floors, from a boundary');
-// Covers: app/tools/architecture/floor.js app/tools/architecture/sketch-mode.js design/ribbon/ribbon.js
+// Covers: app/tools/architecture/floor.js app/tools/architecture/sketch-mode.js /design/ribbon/ribbon.js
 //   crates/construct-slabs/ crates/construct-api/src/cloud/floors.rs crates/construct-shapes/src/sketch.rs
 //   crates/construct-api/src/cloud/floors/ crates/construct-regen/src/slabs.rs
 //   crates/construct-regen/src/floor_plan.rs crates/construct-types/ crates/construct-materials/

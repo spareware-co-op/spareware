@@ -1,5 +1,5 @@
 console.log('\n   The right-click menu on a wall');
-// Covers: app/core/menu.js design/ribbon/ribbon.js app/tools/modify/wall-grips.js app/core/selection.js
+// Covers: app/core/menu.js /design/ribbon/ribbon.js app/tools/modify/wall-grips.js app/core/selection.js
 //   app/core/nav2d.js app/core/registry.js crates/construct-walls/src/joins/mod.rs
 //   crates/construct-api/src/cloud/walls.rs app/tools/modify/wall-end-marks.js
 // Anna picks the first wall and right-clicks its end dot at the corner: the other program's menu in
