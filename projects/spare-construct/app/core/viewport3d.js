@@ -181,6 +181,18 @@ async function startThree() {
     });
   };
   controls.addEventListener('change', draw);
+  // The view's box changes size when the views are tiled or put back as tabs (core/windows.js), or the
+  // window does: the camera and the picture take the new size, and the view is drawn again.
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => {
+      const [width, height] = [box.clientWidth, box.clientHeight];
+      if (!(width > 0 && height > 0)) return;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height);
+      draw();
+    }).observe(box);
+  }
   // Leaving the 3D view (its screen is hidden, so the canvas no longer shows) stops what the feeders
   // are fetching; showing it again lets them carry on, and asks only for a draw: it notes no change.
   // A change noted while the view was hidden is fed by the frame that shows it (as is the one the

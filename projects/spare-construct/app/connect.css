@@ -222,6 +222,20 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .nav2d-region, .nav2d-region * { cursor: crosshair !important; }
 .nav2d-box { position: fixed; z-index: 50; pointer-events: none; border: 1px solid var(--info); background: var(--info-tint); opacity: .5; }
 
+/* View windows tiled (core/windows.js, Tile views): each open view a tile under its title bar, the
+   active one bordered; the tabs give way to the title bars. */
+#main.tiled #vtabs .rb-doc { display: none; }
+.views.tiled { display: grid; gap: 4px; background: var(--hairline); }
+.views.tiled > .tile { position: relative; isolation: isolate; min-width: 0; min-height: 0; overflow: hidden; background: var(--panel); }
+.views.tiled > .tile-on::after { content: ''; position: absolute; inset: 0; z-index: 20; pointer-events: none; border: 2px solid var(--app-strong); }
+.tile-bar { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 1px 4px; background: var(--sink); color: var(--ink-2); font-size: 12px; }
+.tile-bar.tile-on { background: var(--panel); color: var(--ink); box-shadow: inset 0 2px 0 var(--app-strong); }
+.tile-bar > button:first-child { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; padding: 2px 4px; border: 0; background: none; color: inherit; text-align: left; white-space: nowrap; }
+.tile-bar > button:first-child span { overflow: hidden; text-overflow: ellipsis; }
+.vpic { display: block; width: 100%; height: 100%; padding: 0; border: 0; cursor: pointer; }
+.vpic .canvas, .vpic svg { width: 100%; height: 100%; pointer-events: none; }
+.vpic:focus-visible { outline: 2px solid var(--app-strong); outline-offset: -2px; }
+
 /* More than one chosen in the plan (core/selection.js): each marked, and the box being drawn, solid
    for a window (what lies wholly inside), dashed for a crossing (what it touches). */
 .dw .sel-hover { filter: drop-shadow(0 0 2px var(--app)) drop-shadow(0 0 1px var(--app)); }
