@@ -75,9 +75,10 @@ if (shapeKernel) {
       (await dimShown('height')).length === 0,
     `a press on its lines chooses it, its Constraints the palette: four arrows, top, base and each end, its length ${wallLength} above it, no height beside it with its top on Level 2`,
   );
-  /** Millimetres on the sheet per screen pixel, from the pane's own drawing. */
-  const perPixel = await anna.evaluate(() => 1 / document.querySelector('#pv-canvas svg').getScreenCTM().a);
   const dragArrow = async (which, [dx, dy]) => {
+    // Millimetres on the sheet per screen pixel, from the pane's own drawing as it is now: the sheet
+    // can be drawn at another scale after a change (a height shown beside the wall).
+    const perPixel = await anna.evaluate(() => 1 / document.querySelector('#pv-canvas svg').getScreenCTM().a);
     const at = await boxOf(anna.locator(`${sheet} [data-wall-shape="${which}"]`), `the ${which} arrow`);
     const [hx, hy] = [at.x + at.width / 2, at.y + at.height / 2];
     await anna.mouse.move(hx, hy);
