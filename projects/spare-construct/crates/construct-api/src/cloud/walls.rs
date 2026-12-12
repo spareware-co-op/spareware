@@ -19,7 +19,7 @@
 //! | `wall.type.duplicate` | `type`, `new`, `name` | A copy of the wall type, layers and all, as `type.duplicate` |
 //! | `wall.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a wall is of it |
 //! | `wall.draw` | `element`, `name` (default the ID), `type`, `start`, `end`, `level`, `offset`, then `top` and `top_offset` or `height`, and `line`, `flipped`; for a curved wall `centre` and `turn`, or `through` | A new layered wall, straight or curved |
-//! | `wall.join` | `element`, `with` (two layered walls that meet), `kind` (`butt`, `mitre` or `square-off`), `first` (the wall that runs through: for a butt or a square-off at a corner, either; at a cross, either; default `element`) | The wall of the two whose ID is the lower: its recipe's `joining`, the joint's choice kept there (a mitre at a corner, the default, keeps none) |
+//! | `wall.join` | `element`, `with` (two layered walls that meet), `kind` (`butt`, `mitre` or `square-off`), `first` (the wall that runs through: for a butt or a square-off at a corner, either; at a cross, either; default `element`) | The wall of the two whose ID is the lower: its recipe's `joining`, the joint's choice kept there (a mitre with no wall that runs through) |
 //! | `wall.join.end` | `element`, `at` (`start` or `end`), `allow` (yes or no) | The wall: whether joins are allowed at that end, in its recipe's `joining` |
 //! | `wall.wrap` | `element`, `at` (`start` or `end`), `wrap` (whether that end wraps) | The wall: its wrapping at that end switched on or off, its recipe's `wrapping`, as the other program's control by each end; refused, in its words, where the wall's type does not wrap at ends |
 //! | `wall.type.wrap` | `type`, `ends` and `inserts`, each optional (left out, kept) | The wall type: its wrapping at free ends (`none`, `exterior`, `interior`) and at inserts (`none`, `exterior`, `interior`, `both`) |
@@ -1002,8 +1002,12 @@ async fn join<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
                 "A mitre has no wall that runs through: the two meet on it.".to_owned(),
             ));
         }
-        // A mitre at a corner is the default: nothing is kept.
-        (Some(Meeting::Corner), JoinKind::Mitre) => None,
+        // A mitre at a corner is kept: a corner with no choice is a butt, the wall there first
+        // running through (piece A259, as the other program's default join).
+        (Some(Meeting::Corner), JoinKind::Mitre) => Some(Choice {
+            kind: JoinKind::Mitre,
+            first: None,
+        }),
         (Some(_), kind) => Some(Choice {
             kind,
             first: Some(first.to_string()),
