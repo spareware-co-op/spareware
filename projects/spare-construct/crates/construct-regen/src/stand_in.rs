@@ -94,7 +94,8 @@ use crate::stair_plan::{self, PieceSolid, StairPlan};
 use crate::wall_plan::{self, Layered};
 use construct_families::{Limits, Seat, extents};
 use construct_model::geometry::{
-    Bounds, Built, Display, Edition, FaceName, Geometry, GeometryError, Hosted, Mesh, Part, Recipe,
+    Bounds, Built, Display, Edition, FaceName, Geometry, GeometryError, Hosted, Mesh, Part,
+    PlanPart, Recipe,
 };
 use construct_params::{Length, Value as ParamValue};
 use serde::Serialize;
@@ -255,6 +256,7 @@ fn floor_layers(
             material: layer.material.clone(),
             function: layer.function.clone(),
             triangles: [first, part_count(TRIANGLES.len() / 3)?],
+            top: Vec::new(),
             outline: outline.to_vec(),
         });
     }
@@ -339,7 +341,10 @@ fn floor(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -380,6 +385,7 @@ fn sloped_layers(
                 material: layer.material.clone(),
                 function: layer.function.clone(),
                 triangles: [start, part_count(triangles)?],
+                top: Vec::new(),
                 outline: own,
             });
             continue;
@@ -443,6 +449,7 @@ fn sloped_layers(
             material: layer.material.clone(),
             function: layer.function.clone(),
             triangles: [start, part_count(triangles)?],
+            top: Vec::new(),
             outline: outline.to_vec(),
         });
     }
@@ -585,6 +592,7 @@ fn flat_layers(
                 first,
                 part_count(TRIANGLES.len().checked_div(3).unwrap_or(0))?,
             ],
+            top: Vec::new(),
             outline: outline.to_vec(),
         });
     }
@@ -645,7 +653,10 @@ fn roof(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -851,6 +862,7 @@ fn stair(recipe: &Recipe) -> Result<Built, GeometryError> {
             material: plan.material.clone(),
             function: "structure".to_owned(),
             triangles: [start, part_count(triangles)?],
+            top: Vec::new(),
             outline,
         });
     }
@@ -866,7 +878,10 @@ fn stair(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: first_outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -931,6 +946,7 @@ fn railing(recipe: &Recipe) -> Result<Built, GeometryError> {
             material: plan.material.clone(),
             function: piece.part.clone(),
             triangles: [start, part_count(triangles)?],
+            top: Vec::new(),
             outline,
         });
     }
@@ -946,7 +962,10 @@ fn railing(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: first_outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -1200,6 +1219,7 @@ fn family(recipe: &Recipe) -> Result<Built, GeometryError> {
             material: solid.material.as_str().to_owned(),
             function: solid.step.as_str().to_owned(),
             triangles,
+            top: Vec::new(),
             outline,
         });
     }
@@ -1231,7 +1251,10 @@ fn family(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -1297,7 +1320,10 @@ fn room(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: Vec::new(),
+            plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -1370,6 +1396,7 @@ fn column(recipe: &Recipe) -> Result<Built, GeometryError> {
         material: plan.material.clone(),
         function: "structure".to_owned(),
         triangles: [0, part_count(TRIANGLES.len() / 3)?],
+        top: Vec::new(),
         outline: outline.clone(),
     };
     let displays = (0..2)
@@ -1378,7 +1405,10 @@ fn column(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: vec![part.clone()],
+            plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -1457,6 +1487,14 @@ pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
     Ok(box_names())
 }
 
+/// A layer extended beyond the integers.
+fn too_far() -> GeometryError {
+    GeometryError {
+        code: "TooBig".to_owned(),
+        message: "an extension distance takes a layer beyond the grid".to_owned(),
+    }
+}
+
 fn too_many() -> GeometryError {
     GeometryError {
         code: "TooBig".to_owned(),
@@ -1470,12 +1508,58 @@ fn part_count(n: usize) -> Result<u32, GeometryError> {
 }
 
 /// A layered wall's body, as the stand-in stores it: its outer outline and its height, in whole
-/// millimetres.
+/// millimetres, and where it is attached the lowest base it stands on (left out at 0).
 #[derive(Serialize)]
 struct WallBody {
     kind: &'static str,
     outline: Vec<[i64; 2]>,
     height: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    base: i64,
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
+/// The lowest base and the highest top of a layered wall in grid steps: from 0 to its height, or
+/// where its top or base is attached, those of its parts over its whole outline (construct-walls'
+/// `parts`, refused in the builder's words as the kernel refuses it), a sloped part's at its
+/// corners, where a plane is lowest and highest over it.
+fn rise(wall: &Layered, outline: &[[i64; 2]]) -> Result<(i64, i64, bool), GeometryError> {
+    let Some(attached) = &wall.attached else {
+        return Ok((0, wall.height, false));
+    };
+    crate::kernel::attach_holds(wall)?;
+    let parts = construct_walls::parts(outline, wall.height, &attached.tops, &attached.bases)
+        .map_err(|e| GeometryError {
+            code: "BadAttached".to_owned(),
+            message: e.to_string(),
+        })?;
+    let beyond = || GeometryError {
+        code: "BadAttached".to_owned(),
+        message: "a part's corner is beyond the grid".to_owned(),
+    };
+    let mut low = None::<i64>;
+    let mut high = None::<i64>;
+    for part in &parts {
+        let (bases, tops) = (
+            part.bases().ok_or_else(beyond)?,
+            part.tops().ok_or_else(beyond)?,
+        );
+        low = bases.into_iter().chain(low).min();
+        high = tops.into_iter().chain(high).max();
+    }
+    let whole = matches!(
+        parts.as_slice(),
+        [one] if one.base == construct_walls::Height::Flat(0)
+            && one.top == construct_walls::Height::Flat(wall.height)
+    );
+    Ok((low.unwrap_or(0), high.unwrap_or(wall.height), !whole))
 }
 
 /// A layered wall as one box of its whole thickness: the prism on its outer outline, the strip
@@ -1483,47 +1567,30 @@ struct WallBody {
 /// whole millimetre, from its base to its top. Its bounds are rounded outward. Its displays draw
 /// each layer with a thickness as a part of its own, the prism on that layer's strip, so a view
 /// shows the layers and their materials as the kernel's displays do; its body is the one box.
-fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
-    let wall = Layered::of(recipe)?;
-    let (exterior, interior) = wall.outer();
-    let (corners, _) = wall.plan.strip(exterior, interior)?;
-    let mut rounded = false;
-    let mut near = |steps: i64| {
-        let (mm, exact) = wall_plan::nearest_mm(steps);
-        rounded |= !exact;
-        mm
-    };
-    let outline: Vec<[i64; 2]> = corners.iter().map(|&[x, y]| [near(x), near(y)]).collect();
-    let height = near(wall.height);
-    let mut positions = Vec::new();
-    let mut indices = Vec::new();
-    let mut parts = Vec::new();
-    for layer in wall.layers.iter().filter(|layer| layer.thickness() > 0) {
-        let (strip, _) = wall.plan.strip(layer.exterior, layer.interior)?;
-        let shape: Vec<[i64; 2]> = strip.iter().map(|&[x, y]| [near(x), near(y)]).collect();
-        let (first, base) = (
-            part_count(indices.len() / 3)?,
-            part_count(positions.len() / 3)?,
-        );
-        for z in [0, height] {
-            for &[x, y] in &shape {
-                positions.extend([x, y, z]);
-            }
-        }
-        for index in TRIANGLES {
-            indices.push(base.checked_add(index).ok_or_else(too_many)?);
-        }
-        parts.push(Part {
-            material: layer.material.clone(),
-            function: layer.function.clone(),
-            triangles: [first, part_count(TRIANGLES.len() / 3)?],
-            outline: shape,
-        });
-    }
-    let deviation = i64::from(rounded);
-    let (mut min, mut max) = ([0, 0, 0], [0, 0, wall.height]);
+/// A wall whose top or base is attached is the box from its lowest base to its highest top, and
+/// strays from the wall by that whole rise (job 28.4). An extending layer (job 28.35) is drawn
+/// from its own base to its own top (one that is gone, not at all), and the box reaches the
+/// lowest and the highest of them, straying by that whole rise too. Interim, as every stand-in
+/// shape: its parts at their own heights are the kernel's to build (the interim register's row).
+/// `points` moved by `by`, in steps.
+fn moved(points: &[[i64; 2]], by: [i64; 2]) -> Result<Vec<[i64; 2]>, GeometryError> {
+    points
+        .iter()
+        .map(|&[x, y]| {
+            Ok([
+                x.checked_add(by[0]).ok_or_else(too_far)?,
+                y.checked_add(by[1]).ok_or_else(too_far)?,
+            ])
+        })
+        .collect()
+}
+
+/// The box of plan points `reach` from `low` to `high`, in steps, to the whole millimetres
+/// outside it.
+fn box_of(reach: &[[i64; 2]], low: i64, high: i64) -> Bounds {
+    let (mut min, mut max) = ([0, 0, low], [0, 0, high]);
     for axis in 0..2 {
-        let values = corners.iter().filter_map(|c| c.get(axis).copied());
+        let values = reach.iter().filter_map(|c| c.get(axis).copied());
         if let (Some(lo), Some(hi)) = (values.clone().min(), values.max())
             && let (Some(l), Some(h)) = (min.get_mut(axis), max.get_mut(axis))
         {
@@ -1536,10 +1603,159 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
         Some(0) => floor(s),
         _ => floor(s).saturating_add(1),
     };
+    Bounds {
+        min: min.map(floor),
+        max: max.map(ceil),
+    }
+}
+
+/// Each layer with a thickness from its own base to its own top, the wall rising from `low` to
+/// `high` (or each region of a type whose layers change up the height, job 28.35, from its own
+/// bottom to its own top, with them as heights above `low`): an extending one's moved at the edges
+/// it is unlocked at, one whose top comes to or below its base left out. Each with its bottom and
+/// top above the wall's base where they are not the wall's.
+fn spans_of(wall: &Layered, low: i64, high: i64) -> Result<Vec<Span3<'_>>, GeometryError> {
+    let mut spans = Vec::new();
+    for column in crate::wall_regions::columns(wall)? {
+        let layer = column.strip;
+        if layer.thickness() == 0 {
+            continue;
+        }
+        let (from, to) = match column.up {
+            Some([bottom, top]) => (
+                low.checked_add(bottom).ok_or_else(too_far)?,
+                low.checked_add(top).ok_or_else(too_far)?,
+            ),
+            None => (low, high),
+        };
+        let (lift_base, lift_top) = wall.extension.of(layer);
+        let lo = from.checked_add(lift_base).ok_or_else(too_far)?;
+        let hi = to.checked_add(lift_top).ok_or_else(too_far)?;
+        if hi > lo {
+            spans.push((layer, lo, hi, column.up));
+        }
+    }
+    Ok(spans)
+}
+
+/// A slanted wall's outline at its top (job 28.32), its `corners` there to the nearest millimetre
+/// by `near`; none for an upright wall.
+///
+/// # Errors
+///
+/// `TooBig` beyond the grid.
+fn leaned_outline(
+    wall: &Layered,
+    corners: &[[i64; 2]],
+    near: &mut dyn FnMut(i64) -> i64,
+) -> Result<Vec<[i64; 2]>, GeometryError> {
+    if wall.slant == 0 {
+        return Ok(Vec::new());
+    }
+    Ok(wall
+        .leaned(corners)?
+        .iter()
+        .map(|&[x, y]| [near(x), near(y)])
+        .collect())
+}
+
+/// A region's plan piece (job 28.35): its outline `shape` and its bottom and top `up` above the
+/// wall's base in whole millimetres where they are not the wall's, as the kernel's builder lists it.
+fn region_piece(layer: &wall_plan::Strip, shape: &[[i64; 2]], up: Option<[i64; 2]>) -> PlanPart {
+    PlanPart {
+        material: layer.material.clone(),
+        function: layer.function.clone(),
+        outline: shape.to_vec(),
+        top: Vec::new(),
+        lines: None,
+        up,
+    }
+}
+
+/// A solid of a stand-in layered wall: what it is built as, its bottom and top in steps, and its
+/// own bottom and top above the wall's base where they are not the wall's (a region's).
+type Span3<'a> = (&'a wall_plan::Strip, i64, i64, Option<[i64; 2]>);
+
+fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
+    let wall = Layered::of(recipe)?;
+    wall.slant_holds(false)?;
+    let (exterior, interior) = wall.outer();
+    // A slanted wall (job 28.32): its base cut widened across, its top moved across by its lean.
+    let (exterior, interior) = (wall.widened(exterior)?, wall.widened(interior)?);
+    let (corners, _) = wall.plan.strip(exterior, interior)?;
+    let lean = wall.lean()?;
+    let mut rounded = false;
+    let mut near = |steps: i64| {
+        let (mm, exact) = wall_plan::nearest_mm(steps);
+        rounded |= !exact;
+        mm
+    };
+    let outline: Vec<[i64; 2]> = corners.iter().map(|&[x, y]| [near(x), near(y)]).collect();
+    let top_outline = leaned_outline(&wall, &corners, &mut near)?;
+    let (low, high, parted) = rise(&wall, &corners)?;
+    let spans = spans_of(&wall, low, high)?;
+    let extended = spans
+        .iter()
+        .any(|&(layer, ..)| wall.extension.of(layer) != (0, 0));
+    let low = spans.iter().map(|&(_, lo, _, _)| lo).min().unwrap_or(low);
+    let high = spans.iter().map(|&(_, _, hi, _)| hi).max().unwrap_or(high);
+    let parted = parted || extended;
+    let (base_mm, height) = (near(low), near(high));
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    let mut parts = Vec::new();
+    let mut plan = Vec::new();
+    for (layer, lo, hi, up) in spans {
+        let (strip, _) = wall
+            .plan
+            .strip(wall.widened(layer.exterior)?, wall.widened(layer.interior)?)?;
+        let shape: Vec<[i64; 2]> = strip.iter().map(|&[x, y]| [near(x), near(y)]).collect();
+        let top: Vec<[i64; 2]> = moved(&strip, lean)?
+            .iter()
+            .map(|&[x, y]| [near(x), near(y)])
+            .collect();
+        let (first, base) = (
+            part_count(indices.len() / 3)?,
+            part_count(positions.len() / 3)?,
+        );
+        for (z, ring) in [(near(lo), &shape), (near(hi), &top)] {
+            for &[x, y] in ring {
+                positions.extend([x, y, z]);
+            }
+        }
+        for index in TRIANGLES {
+            indices.push(base.checked_add(index).ok_or_else(too_many)?);
+        }
+        if !wall.regions.is_empty() {
+            plan.push(region_piece(
+                layer,
+                &shape,
+                up.map(|[b, t]| [near(b), near(t)]),
+            ));
+        }
+        parts.push(Part {
+            material: layer.material.clone(),
+            function: layer.function.clone(),
+            triangles: [first, part_count(TRIANGLES.len() / 3)?],
+            top: if wall.slant == 0 { Vec::new() } else { top },
+            outline: shape,
+        });
+    }
+    let deviation = if parted {
+        height
+            .saturating_sub(base_mm)
+            .saturating_add(i64::from(rounded))
+    } else {
+        i64::from(rounded)
+    };
+    // Its box: its base's corners and, for a slanted wall, its top's.
+    let mut reach = corners.to_vec();
+    reach.extend(moved(&corners, lean)?);
     let body = WallBody {
         kind: "wall",
         outline: outline.clone(),
         height,
+        base: base_mm,
     };
     let displays = (0..2)
         .map(|lod| Display {
@@ -1550,15 +1766,15 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
                 indices: indices.clone(),
             },
             outline: outline.clone(),
+            top: top_outline.clone(),
             parts: parts.clone(),
+            plan: plan.clone(),
+            lines: Vec::new(),
         })
         .collect();
     Ok(Built {
         body: serde_json::to_vec(&body).unwrap_or_default(),
-        bounds: Bounds {
-            min: min.map(floor),
-            max: max.map(ceil),
-        },
+        bounds: box_of(&reach, low, high),
         names: box_names(),
         displays,
     })
@@ -1641,6 +1857,7 @@ fn curtain_door(
             material: solid.material.as_str().to_owned(),
             function: format!("door.{}", solid.step.as_str()),
             triangles: [first, part_count(TRIANGLES.len() / 3)?],
+            top: Vec::new(),
             outline: vec![
                 [lo[0], lo[1]],
                 [hi[0], lo[1]],
@@ -1705,6 +1922,7 @@ fn curtain(recipe: &Recipe) -> Result<Built, GeometryError> {
             material: solid.material.clone(),
             function: solid.function.to_owned(),
             triangles: [first, count],
+            top: Vec::new(),
             outline: shape,
         });
     }
@@ -1737,7 +1955,10 @@ fn curtain(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     Ok(Built {
@@ -1778,6 +1999,7 @@ fn seated_box(recipe: &Recipe, seat: &Seat) -> Result<Built, GeometryError> {
         kind: "box",
         outline: seated.outline.clone(),
         height,
+        base: 0,
     };
     let displays = (0..2)
         .map(|lod| Display {
@@ -1785,7 +2007,10 @@ fn seated_box(recipe: &Recipe, seat: &Seat) -> Result<Built, GeometryError> {
             deviation: i64::from(seated.rounded),
             mesh: mesh.clone(),
             outline: seated.outline.clone(),
+            top: Vec::new(),
             parts: Vec::new(),
+            plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     let (min, max) = seated.reach(0, height);
@@ -1866,7 +2091,10 @@ impl Geometry for Boxes {
                 deviation: 0,
                 mesh: mesh(size),
                 outline: outline.clone(),
+                top: Vec::new(),
                 parts: Vec::new(),
+                plan: Vec::new(),
+                lines: Vec::new(),
             })
             .collect();
         Ok(Built {
@@ -1991,6 +2219,51 @@ mod tests {
                 ],
             }),
         )
+    }
+
+    /// An attached wall is the box from its lowest base to its highest top, and strays from the
+    /// wall by that whole rise (and the millimetre its faces round by): a floor's underside raised
+    /// to 3200 mm over x 1000 to 2000 mm reaches it up to 3200; a base on a floor's top at 500 mm
+    /// over the rest keeps its bottom at 0, where the first part stands. A top below its base is
+    /// refused as the kernel refuses it.
+    #[test]
+    fn an_attached_wall_is_the_box_of_its_parts() {
+        let mm = |v: i64| q0(v * 6400);
+        let reach = |at: i64, x0: i64, x1: i64| {
+            json!({ "at": mm(at), "outline": [[mm(x0), mm(-1000)], [mm(x1), mm(-1000)],
+                                              [mm(x1), mm(1000)], [mm(x0), mm(1000)]] })
+        };
+        let mut wall = partition([0, 0], [25_600_000, 0]);
+        wall.args
+            .insert("tops".to_owned(), json!([reach(3200, 1000, 2000)]));
+        wall.args
+            .insert("bases".to_owned(), json!([reach(500, 2000, 5000)]));
+        let built = Boxes.build(&wall).unwrap();
+        assert_eq!(built.bounds.min, [0, -58, 0]);
+        assert_eq!(built.bounds.max, [4000, 58, 3200]);
+        assert_eq!(built.displays[0].deviation, 3201);
+        assert_eq!(
+            built.body,
+            br#"{"kind":"wall","outline":[[0,-58],[4000,-58],[4000,58],[0,58]],"height":3200}"#
+        );
+        let mut raised = partition([0, 0], [25_600_000, 0]);
+        raised
+            .args
+            .insert("bases".to_owned(), json!([reach(500, -1000, 5000)]));
+        let built = Boxes.build(&raised).unwrap();
+        assert_eq!(built.bounds.min, [0, -58, 500]);
+        assert_eq!(
+            built.body,
+            br#"{"kind":"wall","outline":[[0,-58],[4000,-58],[4000,58],[0,58]],"height":2700,"base":500}"#
+        );
+        let mut through = partition([0, 0], [25_600_000, 0]);
+        through
+            .args
+            .insert("tops".to_owned(), json!([reach(300, 1000, 2000)]));
+        through
+            .args
+            .insert("bases".to_owned(), json!([reach(500, 1500, 3000)]));
+        assert_eq!(Boxes.build(&through).unwrap_err().code, "AttachedThrough");
     }
 
     /// A layered wall is one box of its whole thickness: the prism on its outer outline, each

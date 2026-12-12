@@ -131,6 +131,7 @@ impl<E: Engine> Kernel<E> {
             material: plan.material.clone(),
             function: "ground".to_owned(),
             triangles: appended.triangles,
+            top: Vec::new(),
             outline: outline.clone(),
         };
         let deviation = i64::from(appended.rounded);
@@ -140,7 +141,10 @@ impl<E: Engine> Kernel<E> {
                 deviation,
                 mesh: mesh.clone(),
                 outline: outline.clone(),
+                top: Vec::new(),
                 parts: vec![part.clone()],
+                plan: Vec::new(),
+                lines: Vec::new(),
             })
             .collect();
         Ok(Built {

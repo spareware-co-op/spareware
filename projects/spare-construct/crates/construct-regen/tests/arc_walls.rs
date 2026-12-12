@@ -197,6 +197,26 @@ fn a_door_stands_square_to_the_arc_at_its_middle_and_moves_along_it() {
     }
 }
 
+/// A curved wall whose type's layers change up its height (job 28.35) is refused by name until it
+/// is read in the other program and built: never built as though its layers ran its whole height.
+#[test]
+fn a_curved_wall_with_regions_is_refused_by_name() {
+    let regions = json!([{
+        "layer": 0,
+        "exterior": q0(100 * MM),
+        "interior": q0(0),
+        "up": [{ "base": q0(0) }, { "top": q0(0) }],
+    }]);
+    let refused = ArcWall::of(&arc_wall(&json!({ "regions": regions }))).unwrap_err();
+    assert_eq!(
+        (refused.code.as_str(), refused.message.as_str()),
+        (
+            "RegionsNotYet",
+            "a curved wall whose type's layers change up its height is not built yet (job 28.35)"
+        )
+    );
+}
+
 #[test]
 fn its_quantities_are_along_its_arc_with_the_door_taken_out() {
     let filled = arc_wall(&json!({}));
@@ -253,8 +273,12 @@ fn its_quantities_are_along_its_arc_with_the_door_taken_out() {
 /// start at a right angle: the arc leaves (5000, 0) going +y, its exterior outward (+x); W-s
 /// arrives going +x, its exterior on its right (-y). So the corner's outside is toward +x, -y.
 fn corner(arc_extra: &Json) -> (Recipe, Recipe) {
+    corner_with(arc_extra, &json!({}))
+}
+
+fn corner_with(arc_extra: &Json, wall_extra: &Json) -> (Recipe, Recipe) {
     let arc = arc_wall(arc_extra);
-    let wall = straight([2_000, 0], [5_000, 0], &json!({}));
+    let wall = straight([2_000, 0], [5_000, 0], wall_extra);
     let filled = joins::among(&[("W-a", &arc), ("W-s", &wall)]);
     (filled[0].clone(), filled[1].clone())
 }
@@ -290,39 +314,64 @@ fn an_arc_and_a_straight_wall_mitre_at_a_corner_and_share_its_corners() {
 
 #[test]
 fn a_butt_runs_the_first_wall_through_either_way() {
-    let choice = |first: &str| {
+    let choice = |kind: JoinKind, first: Option<&str>| {
         let mut with = BTreeMap::new();
         with.insert(
             "W-s".to_owned(),
             Choice {
-                kind: JoinKind::Butt,
-                first: Some(first.to_owned()),
+                kind,
+                first: first.map(str::to_owned),
             },
         );
         let joining = Joining {
             allowed: [true, true],
             with,
+            ..Joining::default()
         };
         // W-a's ID is the lower: it keeps the choice.
         json!({ "joining": joining.to_json().unwrap() })
     };
-    let min_y = |ring: &[[i64; 2]]| ring.iter().map(|p| p[1]).min().unwrap() as f64 / MM as f64;
-    let max_x = |ring: &[[i64; 2]]| ring.iter().map(|p| p[0]).max().unwrap() as f64 / MM as f64;
-    // W-s first: its structure, and its exterior finish with it, runs through to the arc's
-    // exterior face (its chord, 1.6 mm out at y = -125 mm, as for the mitre); the arc's structure
-    // and exterior finish stop on W-s's structure, y = 115 mm; the two interior finishes butt,
-    // W-s's through.
-    let (arc, wall) = corner(&choice("W-s"));
-    let (low, high) = (min_y(&outline(&arc)), max_x(&outline(&wall)));
-    assert!((low - 115.0).abs() < 0.01, "{low}");
-    assert!((high - 5_126.6).abs() < 0.2, "{high}");
-    // The arc first: its structure and exterior finish run through to W-s's exterior face,
-    // y = -125 mm, and W-s's structure and exterior finish stop on the arc's structure, the chord
-    // of its 4885 mm face, 125 x 0.0129 = 1.6 mm out at y = -125 mm: x = 4886.6 mm.
-    let (arc, wall) = corner(&choice("W-a"));
-    let (low, high) = (min_y(&outline(&arc)), max_x(&outline(&wall)));
-    assert!((low + 125.0).abs() < 0.01, "{low}");
-    assert!((high - 4_886.6).abs() < 0.2, "{high}");
+    // The other program's plan of a butt (read in its 2027, 13 Dec 2026, construct-standard
+    // 02-walls "Default corner in PLAN"): the layers pair as a mitre pairs them, so with one
+    // material everywhere the butt draws the mitre, whichever wall is first.
+    let (mitre_arc, mitre_wall) = corner(&choice(JoinKind::Mitre, None));
+    for first in ["W-s", "W-a"] {
+        let (arc, wall) = corner(&choice(JoinKind::Butt, Some(first)));
+        assert_eq!(outline(&arc), outline(&mitre_arc), "{first} first");
+        assert_eq!(outline(&wall), outline(&mitre_wall), "{first} first");
+    }
+    // A pair of one priority and different materials gives its crossing whole to the wall there
+    // first: with W-s's structure of another material, the first wall's structure runs through
+    // the other's to its far face, and the other's stops on it, while the finishes still mitre.
+    let other = json!({ "layers": [
+        layer("finish", 125, 115),
+        { "function": "structure", "material": "n", "exterior": q0(115 * MM), "interior": q0(-115 * MM) },
+        layer("finish", -115, -125)
+    ] });
+    let arc_structure_low = |first: &str| {
+        let (arc, _) = corner_with(&choice(JoinKind::Butt, Some(first)), &other);
+        let filled = ArcWall::of(&arc).unwrap();
+        let pieces = filled.joined.as_ref().unwrap();
+        let low = |k: usize| {
+            pieces.layers[k]
+                .iter()
+                .flatten()
+                .map(|p| p[1])
+                .min()
+                .unwrap() as f64
+                / MM as f64
+        };
+        (low(0), low(1))
+    };
+    // W-s first: the arc's structure stops on W-s's, at y = 115 mm; its exterior finish mitres
+    // to the corner of the exterior faces, y = -125 mm.
+    let (finish, structure) = arc_structure_low("W-s");
+    assert!((structure - 115.0).abs() < 0.01, "{structure}");
+    assert!((finish + 125.0).abs() < 0.01, "{finish}");
+    // The arc first: its structure runs through W-s's to W-s's far structure face, y = -115 mm.
+    let (finish, structure) = arc_structure_low("W-a");
+    assert!((structure + 115.0).abs() < 0.01, "{structure}");
+    assert!((finish + 125.0).abs() < 0.01, "{finish}");
 }
 
 #[test]
@@ -353,6 +402,58 @@ fn a_free_end_wraps_as_its_type_says() {
             .any(|p| p[1].abs() < MM / 2 && p[0] < 5_100 * MM && p[0] > 4_880 * MM)
     );
     assert!(Boxes.build(&filled[0]).is_ok());
+}
+
+#[test]
+fn a_free_end_whose_wrapping_is_switched_off_ends_square() {
+    // As above, its wrapping switched off at its start: there the structure runs to the end
+    // (y = 0), not set back; at its end, (0, 5000) mm, it is still set back 10 mm round the arc.
+    // Switched off at its end instead, the two swap. A fill that lists an end twice, out of
+    // order or by another name is not read.
+    let structure_near = |wrap: &serde_json::Value, start: bool| {
+        let filled = joins::among(&[("W-a", &arc_wall(wrap))]);
+        let wall = ArcWall::of(&filled[0]).unwrap();
+        assert!(Boxes.build(&filled[0]).is_ok());
+        let pieces = wall.joined.as_ref().unwrap();
+        let points = pieces.layers[1].iter().flatten();
+        if start {
+            points
+                .filter(|p| p[0] > 4_000 * MM)
+                .map(|p| p[1])
+                .min()
+                .unwrap()
+        } else {
+            points
+                .filter(|p| p[1] > 4_000 * MM)
+                .map(|p| p[0])
+                .min()
+                .unwrap()
+        }
+    };
+    let off = |ends: serde_json::Value| {
+        json!({ "wrap": { "core": [1, 2], "ends": "exterior", "inserts": "none",
+                          "layers": [true, false, false], "off": ends } })
+    };
+    let mm = |steps: i64| steps as f64 / MM as f64;
+    let at_start = off(json!(["start"]));
+    assert!(mm(structure_near(&at_start, true)).abs() < 0.5);
+    assert!((mm(structure_near(&at_start, false)) - 10.0).abs() < 0.5);
+    let at_end = off(json!(["end"]));
+    assert!((mm(structure_near(&at_end, true)) - 10.0).abs() < 0.5);
+    assert!(mm(structure_near(&at_end, false)).abs() < 0.5);
+    for bad in [
+        json!([]),
+        json!(["end", "start"]),
+        json!(["start", "start"]),
+        json!(["middle"]),
+        json!("start"),
+    ] {
+        let filled = joins::among(&[("W-a", &arc_wall(&off(bad.clone())))]);
+        assert!(
+            ArcWall::of(&filled[0]).is_err() || Boxes.build(&filled[0]).is_err(),
+            "{bad}"
+        );
+    }
 }
 
 #[test]

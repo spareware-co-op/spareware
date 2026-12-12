@@ -35,6 +35,9 @@ const KINDS = {
   palettes: { req: { id: 's', palette: 'f' }, opt: { order: 'n', always: 'b' } },
   // Rows a tool adds under the core's own rows for a selected element of its kind (every answer).
   properties: { req: { id: 's', properties: 'f' }, opt: { order: 'n' } },
+  // A type's own Type Properties box ("Edit Type" under the selected element's type): the first
+  // whose `edits(view)` answers for the element's parameters view opens with `open(typeId)`.
+  typeEditors: { req: { id: 's', edits: 'f', open: 'f' }, opt: { order: 'n' } },
   // The side panel for a selection that is not an element (a dimension, a grid): the first answer.
   selections: { req: { id: 's', selection: 'f' }, opt: { order: 'n' } },
   // A kind of element: which elements are its own (`owns`), how the plan draws one (`inPlan`, and
@@ -46,6 +49,11 @@ const KINDS = {
   // piece `id` of any kind cannot be in the view's box `[x0, y0, x1, y1]` (millimetres), so the page
   // neither loads it with the listing nor for an entry until it holds it, as a site's tile out of
   // view; `undefined` when it has nothing to say).
+  // What the plan draws of a built shape at the open plan's cut plane where that is not its outline
+  // as built (a slanted wall, job 28.32): `cut(piece)` gives { parts, outline, beyond } (`parts` and
+  // `outline` as a display's, `beyond` the SVG of what lies below the cut plane outside the cut, in
+  // projection lines), or undefined to draw the shape as built.
+  planCuts: { req: { id: 's', cut: 'f' }, opt: { order: 'n' } },
   elements: {
     req: { id: 's', owns: 'f' },
     opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's', everyPlan: 's', near: 'f' },
@@ -109,6 +117,11 @@ const KINDS = {
   // three each, typed with no Enter; a command may have several), `run()` what it does, and `when()`
   // true while it can run (none: always). The first entry with the letters typed runs.
   shortcuts: { req: { id: 's', label: 's', keys: 'a', run: 'f' }, opt: { order: 'n', when: 'f' } },
+  // Entries of the right-click menu in a view (core/menu.js): `items(event)` gives this entry's rows
+  // for the right-click `event` (what is under the pointer is `event.target`), each `{ label, run }`
+  // with `key` its underlined letter and `disabled` true to show it greyed, or undefined for none.
+  // Each entry's rows are a group of the menu, a line between groups, in `order`.
+  menus: { req: { id: 's', items: 'f' }, opt: { order: 'n' } },
   // A dialog of the Manage tab, by the name it is opened with.
   // `title` is the dialog's heading and `load(base, get)` (awaited) reads its data from the model's URL `base`
   // with `get` (the page's api call) into `m.data`: a tool that has both needs nothing in core/dialogs.js.

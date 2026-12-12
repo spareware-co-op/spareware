@@ -48,6 +48,8 @@ fn wall(id: &str, start: [i64; 2], end: [i64; 2], layers: &[(Function, i64)]) ->
     for &(function, thick) in layers {
         listed.push(PlanLayer {
             function,
+            priority: function.priority(),
+            material: "m".to_owned(),
             exterior: Length::from_steps(face),
             interior: Length::from_steps(face - steps(thick)),
             wraps: false,

@@ -412,9 +412,11 @@ async fn a_door_whose_point_is_off_its_wall_is_refused() {
     assert_eq!(stack.area_of("W-s").await, area(24_000_000));
 }
 
-/// At a joined end, a door cuts what the join leaves; the wall's area is still its line's face
-/// less the part of the door inside the line's length. A room the walls bound stays bound with a
-/// door raised through the wall's top beside it.
+/// At a joined end, a door cuts what the join leaves; the wall's area is its larger face as built
+/// (piece A259: W-s runs through at both its corners, 125 mm past each end of its 8000 mm line, so
+/// 8250 x 3000) less the hole the door cuts in that face: from 7350 mm to the face's end at 8125
+/// mm, 775 x 2100. A room the walls bound stays bound with a door raised through the wall's top
+/// beside it.
 #[tokio::test]
 async fn a_door_at_a_joined_end_and_the_room_the_walls_bound() {
     let stack = Stack::new().await;
@@ -429,12 +431,13 @@ async fn a_door_at_a_joined_end_and_the_room_the_walls_bound() {
         .place("D-9", (DOOR, "d900x2100"), "W-s", "7800 mm", "0 mm")
         .await
         .unwrap();
-    assert_eq!(stack.area_of("W-s").await, area(22_635_000));
+    assert_eq!(stack.area_of("W-s").await, area(23_122_500));
     stack.later();
     stack
         .place("D-8", (DOOR, "d900x2100"), "W-s", "2 m", "1500 mm")
         .await
         .unwrap();
-    assert_eq!(stack.area_of("W-s").await, area(21_285_000));
+    // Its foot at 1500 and through the top: 900 x 1500 more.
+    assert_eq!(stack.area_of("W-s").await, area(21_772_500));
     assert_eq!(stack.warnings_of("Rm-1").await, room_before);
 }

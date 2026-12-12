@@ -35,7 +35,7 @@ use kit_store::memory::{Memory, MemoryFiles};
 use kit_store::{Kv, Reader, Scope, Txn, read_row, to_row};
 use kit_sync::{Clock, Orderers, Reply, read_log};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -568,13 +568,13 @@ async fn a_ceiling_clicked_in_a_room_has_the_rooms_outline() {
     both["boundary"] = rect(0, 0, 1000, 1000);
     assert_eq!(
         stack.edit("ceiling.create", both).await.unwrap_err(),
-        "A ceiling's outline is a boundary or a point in a room, not both."
+        "A ceiling's outline is one of a boundary, a sketch's lines or a point in a room."
     );
     let mut neither = clicked("C-9", "2700 mm", 2000, 1500);
     neither.as_object_mut().unwrap().remove("at");
     assert_eq!(
         stack.edit("ceiling.create", neither).await.unwrap_err(),
-        "This command needs a boundary or a point in a room."
+        "This command needs a boundary, a sketch's lines or a point in a room."
     );
     assert!(stack.record("C-9").await.is_none());
 }
@@ -1972,4 +1972,365 @@ async fn a_plain_ceiling_caps_a_room_only_between_its_base_and_its_top() {
             "a ceiling at {offset}"
         );
     }
+}
+
+/// One line of sketch mode as a command takes it, its ends in whole millimetres.
+fn sketch_line(id: &str, from: (i64, i64), to: (i64, i64)) -> Value {
+    json!({ "id": id, "from": [from.0.to_string(), from.1.to_string()],
+            "to": [to.0.to_string(), to.1.to_string()] })
+}
+
+/// A ceiling drawn in sketch mode (piece A245; construct-standard 04, "Ceiling"): its loose lines
+/// in any order and either way round make its outline as a floor's do, each side face named by
+/// its line, and change it; a sketch that makes none is refused in the other program's own words
+/// alone; lines with a boundary or a point are refused; nothing refused is written.
+#[tokio::test]
+async fn a_ceiling_is_made_and_changed_from_sketch_modes_loose_lines() {
+    let stack = with_defaults(false).await;
+    let square = json!([
+        sketch_line("s-top", (0, 3000), (4000, 3000)),
+        sketch_line("s-bottom", (0, 0), (4000, 0)),
+        sketch_line("s-left", (0, 0), (0, 3000)),
+        sketch_line("s-right", (4000, 3000), (4000, 0)),
+    ]);
+    let args = json!({ "element": "C-1", "type": PLASTER, "level": "L-g", "offset": "2700 mm",
+                       "lines": square });
+    stack.edit("ceiling.create", args).await.unwrap();
+    assert_eq!(
+        stack.bounds("C-1").await,
+        Ok(([0, 0, -13], [4000, 3000, 0]))
+    );
+    assert_eq!(stack.built("C-1").await.elevation, Some(length_text(2713)));
+    let BuiltResult::Shape { names, .. } = stack.built("C-1").await.result else {
+        panic!("C-1 builds");
+    };
+    let mut sides: Vec<&str> = names
+        .iter()
+        .map(|n| n.role.as_str())
+        .filter(|role| role.starts_with("side."))
+        .collect();
+    sides.sort_unstable();
+    assert_eq!(
+        sides,
+        ["side.s-bottom", "side.s-left", "side.s-right", "side.s-top"]
+    );
+
+    let smaller = json!([
+        sketch_line("t-1", (0, 0), (2000, 0)),
+        sketch_line("t-2", (2000, 0), (2000, 2000)),
+        sketch_line("t-3", (0, 2000), (2000, 2000)),
+        sketch_line("t-4", (0, 2000), (0, 0)),
+    ]);
+    stack
+        .edit(
+            "ceiling.boundary",
+            json!({ "element": "C-1", "lines": smaller }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.bounds("C-1").await,
+        Ok(([0, 0, -13], [2000, 2000, 0]))
+    );
+
+    let before = stack.rows("piece").await;
+    let open = json!([
+        sketch_line("o-1", (0, 0), (2000, 0)),
+        sketch_line("o-2", (2000, 0), (2000, 2000)),
+    ]);
+    let crossing = json!([
+        sketch_line("x-1", (0, 0), (2000, 2000)),
+        sketch_line("x-2", (2000, 0), (0, 2000)),
+        sketch_line("x-3", (0, 0), (2000, 0)),
+        sketch_line("x-4", (0, 2000), (2000, 2000)),
+    ]);
+    for (cmd, args, words) in [
+        (
+            "ceiling.create",
+            json!({ "element": "C-2", "type": PLASTER, "level": "L-g", "lines": open }),
+            "Lines must be in closed loops. The highlighted lines are open on one end.",
+        ),
+        (
+            "ceiling.create",
+            json!({ "element": "C-2", "type": PLASTER, "level": "L-g", "lines": [] }),
+            "Sketch is empty.",
+        ),
+        (
+            "ceiling.boundary",
+            json!({ "element": "C-1", "lines": crossing }),
+            "Lines cannot intersect each other. The highlighted lines currently intersect.",
+        ),
+        (
+            "ceiling.create",
+            json!({ "element": "C-2", "type": PLASTER, "level": "L-g", "lines": smaller,
+                    "at": ["500", "500"] }),
+            "A ceiling's outline is one of a boundary, a sketch's lines or a point in a room.",
+        ),
+        (
+            "ceiling.boundary",
+            json!({ "element": "C-1", "lines": smaller, "boundary": rect(0, 0, 1000, 1000) }),
+            "A ceiling's outline is one of a boundary, a sketch's lines or a point in a room.",
+        ),
+    ] {
+        assert_eq!(stack.edit(cmd, args).await.unwrap_err(), words);
+    }
+    assert_eq!(stack.rows("piece").await, before);
+}
+
+// ---- a ceiling's edges tied to its walls (piece A173) ----
+
+/// A ceiling record's outer loop, each corner in grid steps, with its edge.
+fn corners_of(record: &construct_model::element::Element) -> Vec<(String, i64, i64)> {
+    let boundary = ceiling_boundary(&record.recipe).unwrap();
+    boundary
+        .corners(construct_slabs::Ring::Outer)
+        .unwrap()
+        .into_iter()
+        .map(|(edge, p)| (edge.to_string(), p.x, p.y))
+        .collect()
+}
+
+/// Its outer corners alone, in grid steps, as a sorted list.
+fn points_of(record: &construct_model::element::Element) -> Vec<(i64, i64)> {
+    let mut points: Vec<(i64, i64)> = corners_of(record)
+        .into_iter()
+        .map(|(_, x, y)| (x, y))
+        .collect();
+    points.sort_unstable();
+    points
+}
+
+/// Tenths of a millimetre in grid steps (640 to the tenth).
+const fn tenths(t: i64) -> i64 {
+    t * 640
+}
+
+/// A length of grid steps that is a whole number of tenths of a millimetre, as typed.
+fn typed(steps: i64) -> String {
+    let t = steps / 640;
+    format!("{}.{} mm", t / 10, t % 10)
+}
+
+/// The box's clicked ceiling's corners, its east side at `east` tenths of a millimetre.
+fn box_corners(east: i64) -> Vec<(i64, i64)> {
+    let (w, s, n) = (tenths(575), tenths(575), tenths(29_425));
+    vec![(w, s), (w, n), (tenths(east), s), (tenths(east), n)]
+}
+
+/// The walls its edges are tied to, by edge.
+fn tied_walls(record: &construct_model::element::Element) -> BTreeMap<String, String> {
+    construct_slabs::ties_of(&record.recipe.args)
+        .unwrap()
+        .into_iter()
+        .map(|(edge, tie)| (edge.to_string(), tie.wall.to_string()))
+        .collect()
+}
+
+/// A ceiling placed by a click in the 4 m by 3 m box (its four 115 mm partitions on its edges) has
+/// each of its four edges tied to the wall it runs along, on that wall's finish face toward the
+/// room: its corners at 57.5 and 3942.5 across, 57.5 and 2942.5 up.
+#[tokio::test]
+async fn a_clicked_ceiling_has_each_edge_tied_to_its_wall() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    let record = stack.record("C-1").await.unwrap();
+    assert_eq!(points_of(&record), box_corners(39_425));
+    let walls: BTreeSet<String> = tied_walls(&record).into_values().collect();
+    assert_eq!(
+        walls,
+        ["W-e", "W-n", "W-s", "W-w"].map(str::to_owned).into()
+    );
+    // A sketched ceiling is tied to nothing.
+    stack
+        .edit(
+            "ceiling.create",
+            sketched("C-2", PLASTER, "2700 mm", rect(10_000, 10_000, 2000, 2000)),
+        )
+        .await
+        .unwrap();
+    assert!(tied_walls(&stack.record("C-2").await.unwrap()).is_empty());
+}
+
+/// The east wall moved 500 mm east: the clicked ceiling follows it in the same entry, its east edge
+/// on the wall's inner face at 4442.5 and its north and south edges run on to meet it; one undo
+/// puts both back. The sketched ceiling, tied to nothing, stays.
+#[tokio::test]
+async fn a_tied_ceiling_follows_its_wall_and_one_undo_takes_both_back() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "ceiling.create",
+            sketched("C-2", PLASTER, "2700 mm", rect(10_000, 10_000, 2000, 2000)),
+        )
+        .await
+        .unwrap();
+    let sketched_before = stack.record("C-2").await.unwrap();
+    stack
+        .edit(
+            "modify.move",
+            json!({ "elements": ["W-e"], "by": ["500 mm", "0 mm"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        points_of(&stack.record("C-1").await.unwrap()),
+        box_corners(44_425)
+    );
+    assert_eq!(stack.record("C-2").await.unwrap(), sketched_before);
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(
+        points_of(&stack.record("C-1").await.unwrap()),
+        box_corners(39_425)
+    );
+}
+
+/// The same, the ceiling made before the regenerator's cursor (found by the regenerator's list of
+/// ceilings, not among the entries after the cursor): it follows its wall all the same.
+#[tokio::test]
+async fn a_tied_ceiling_the_regenerator_has_listed_follows_its_wall() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    stack.regen.catch_up(&i("p")).await.unwrap();
+    stack
+        .edit(
+            "modify.move",
+            json!({ "elements": ["W-e"], "by": ["500 mm", "0 mm"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        points_of(&stack.record("C-1").await.unwrap()),
+        box_corners(44_425)
+    );
+}
+
+/// A wall deleted unties its edge where it is: the ceiling's outline stays as it was, and the other
+/// three edges keep their walls.
+#[tokio::test]
+async fn a_deleted_wall_unties_its_edge_where_it_is() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    let before = stack.record("C-1").await.unwrap();
+    stack
+        .edit("element.delete", json!({ "element": "W-w" }))
+        .await
+        .unwrap();
+    let after = stack.record("C-1").await.unwrap();
+    assert_eq!(points_of(&after), points_of(&before));
+    let walls: BTreeSet<String> = tied_walls(&after).into_values().collect();
+    assert_eq!(walls, ["W-e", "W-n", "W-s"].map(str::to_owned).into());
+}
+
+/// An edge moved off its wall's face by hand (`ceiling.boundary`) is untied; the edges left on
+/// their faces keep their ties, and a wall moved afterwards moves only the edge still tied to it.
+#[tokio::test]
+async fn an_edge_moved_off_its_wall_by_hand_is_untied() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    let record = stack.record("C-1").await.unwrap();
+    // The same corners, the east edge's two moved 300 mm in: its edge is off W-e's face.
+    let corners: Vec<Value> = corners_of(&record)
+        .into_iter()
+        .map(|(id, x, y)| {
+            let x = if x == tenths(39_425) {
+                tenths(36_425)
+            } else {
+                x
+            };
+            json!({ "id": id, "at": [typed(x), typed(y)] })
+        })
+        .collect();
+    stack
+        .edit(
+            "ceiling.boundary",
+            json!({ "element": "C-1", "boundary": { "outer": corners } }),
+        )
+        .await
+        .unwrap();
+    let edited = stack.record("C-1").await.unwrap();
+    let walls: BTreeSet<String> = tied_walls(&edited).into_values().collect();
+    assert_eq!(walls, ["W-n", "W-s", "W-w"].map(str::to_owned).into());
+    // W-e moved: nothing of the ceiling is tied to it any more.
+    stack
+        .edit(
+            "modify.move",
+            json!({ "elements": ["W-e"], "by": ["500 mm", "0 mm"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        points_of(&stack.record("C-1").await.unwrap()),
+        points_of(&edited)
+    );
+}
+
+/// A floor's lines picked from the box's walls (Pick Walls: each on its wall's far side from the
+/// floor, the exterior here, on its core's face, Extend into wall, offset 0: the partition's 90 mm
+/// core faces 45 mm out, so x -45 and 4045, y -45 and 3045) are tied to their walls as sent; a line
+/// sent with a tie but off its wall's face (the north line at 3000) is left untied. The east wall
+/// moved 500 mm east takes the floor's east side to 4545 in the same entry.
+#[tokio::test]
+async fn a_floors_picked_lines_are_tied_while_on_their_faces_and_follow_their_walls() {
+    let stack = with_defaults(true).await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let tied =
+        |wall: &str| json!({ "element": wall, "exterior": true, "core": true, "offset": "0 mm" });
+    let line = |id: &str, from: [i64; 2], to: [i64; 2], wall: &str| {
+        json!({ "id": id, "from": [format!("{} mm", from[0]), format!("{} mm", from[1])],
+                "to": [format!("{} mm", to[0]), format!("{} mm", to[1])], "wall": tied(wall) })
+    };
+    let lines = json!([
+        line("e-s", [-45, -45], [4045, -45], "W-s"),
+        line("e-e", [4045, -45], [4045, 3000], "W-e"),
+        line("e-n", [4045, 3000], [-45, 3000], "W-n"),
+        line("e-w", [-45, 3000], [-45, -45], "W-w"),
+    ]);
+    stack
+        .edit("floor.create", json!({ "element": "F-1", "type": "floor-concrete-200", "level": "L-g", "lines": lines }))
+        .await
+        .unwrap();
+    let walls: BTreeSet<String> = tied_walls(&stack.record("F-1").await.unwrap())
+        .into_values()
+        .collect();
+    assert_eq!(walls, ["W-e", "W-s", "W-w"].map(str::to_owned).into());
+    assert_eq!(floor_xs(&stack).await, vec![tenths(-450), tenths(40_450)]);
+    stack
+        .edit(
+            "modify.move",
+            json!({ "elements": ["W-e"], "by": ["500 mm", "0 mm"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(floor_xs(&stack).await, vec![tenths(-450), tenths(45_450)]);
+}
+
+/// The x of F-1's outer corners, each once, in grid steps.
+async fn floor_xs(stack: &Stack) -> Vec<i64> {
+    let floor = stack.record("F-1").await.unwrap();
+    let mut xs: Vec<i64> = construct_slabs::boundary_of(&floor.recipe)
+        .unwrap()
+        .corners(construct_slabs::Ring::Outer)
+        .unwrap()
+        .into_iter()
+        .map(|(_, p)| p.x)
+        .collect();
+    xs.sort_unstable();
+    xs.dedup();
+    xs
 }

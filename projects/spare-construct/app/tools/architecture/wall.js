@@ -130,9 +130,10 @@ function wallToolHtml() {
 // The server works every joint out (`filled`'s `joins`: the walls joined and why the others are
 // not); this palette shows what it says and sends a person's choices: how each joint is made and
 // which wall runs through (`wall.join`; a joint's choice is kept by the wall of the lower ID),
-// whether joins are allowed at each end (`wall.join.end`), and the wall's own wrapping over its
-// type's (`wall.wrap`). The type's wrapping is in the wall tool (`wall.type.wrap`). A refusal is
-// the server's reason, under the rows. Nothing is worked out here.
+// whether joins are allowed at each end (`wall.join.end`). The type's wrapping is in the wall tool
+// (`wall.type.wrap`); a wall's own is switched by the marks by its ends, as the other program's
+// (tools/modify/wall-end-marks.js), and has no rows here. A refusal is the server's reason, under the
+// rows. Nothing is worked out here.
 
 const JOIN_KINDS = [
   ['mitre', 'Mitre'],
@@ -171,9 +172,11 @@ function wallJoinsHtml(piece) {
   const off = canEdit() ? '' : ' disabled';
   let html = `<span class="lbl">Joins</span><table class="props" data-joins="${esc(e.id)}">`;
   for (const other of joins.with ?? []) {
+    // No choice is a butt, the wall that was there first running through (piece A259: the other
+    // program's default join), as the regenerator worked it out (`joins.through`).
     const choice = jointChoice(e.id, other);
-    const kind = choice?.kind ?? 'mitre';
-    const first = choice?.first ?? '';
+    const kind = choice?.kind ?? 'butt';
+    const first = choice?.first ?? (kind === 'mitre' ? '' : joins.through?.[other] ?? '');
     const name = C.elements.get(other)?.el.name ?? other;
     const options = JOIN_KINDS.map(([key, label]) => `<option value="${key}"${key === kind ? ' selected' : ''}>${label}</option>`).join('');
     const through = first ? ` <span class="small faint" data-through="${esc(first)}">${esc(C.elements.get(first)?.el.name ?? first)} runs through</span>` : '';
@@ -192,14 +195,7 @@ function wallJoinsHtml(piece) {
   }
   html += '</table>';
   for (const why of joins.unjoined ?? []) html += `<p class="pad small faint" data-unjoined>${esc(why)}</p>`;
-  html += problem(`joins:${e.id}`);
-  const wrapping = e.recipe.args.wrapping ?? {};
-  const byType = '<option value="type">By its type</option>';
-  html += `<span class="lbl">Wrapping of this wall</span><table class="props" data-wall-wrap="${esc(e.id)}">`;
-  html += prow('At ends', wrapSelect('stackwallwrap', 'ends', WRAP_ENDS, wrapping.ends ?? 'type', byType));
-  html += prow('At inserts', wrapSelect('stackwallwrap', 'inserts', WRAP_INSERTS, wrapping.inserts ?? 'type', byType));
-  html += '</table>';
-  return html + problem(`wrap:${e.id}`);
+  return html + problem(`joins:${e.id}`);
 }
 
 CHG.stackjoint = (select) => {
@@ -215,15 +211,14 @@ ACT.stackjointswitch = (button) => {
   const other = button.dataset.joint;
   const choice = jointChoice(S.sel, other);
   const kind = choice && choice.kind !== 'mitre' ? choice.kind : 'butt';
-  // With no choice kept, the wall of the lower ID runs through first.
-  const now = choice?.first ?? keeperOf(S.sel, other);
+  // With no choice kept, the wall that runs through is the one the regenerator found there first
+  // (`joins.through`, piece A259), else the wall of the lower ID.
+  const through = C.elements.get(S.sel)?.fill?.recipe?.args?.joins?.through?.[other];
+  const now = choice?.first ?? through ?? keeperOf(S.sel, other);
   manage('wall.join', { element: S.sel, with: other, kind, first: now === S.sel ? other : S.sel }, `joins:${S.sel}`);
 };
 CHG.stackjoinend = (select) => {
   if (S.sel) manage('wall.join.end', { element: S.sel, at: select.dataset.end, allow: select.value === 'yes' }, `joins:${S.sel}`);
-};
-CHG.stackwallwrap = (select) => {
-  if (S.sel) manage('wall.wrap', { element: S.sel, [select.dataset.wrap]: select.value }, `wrap:${S.sel}`);
 };
 CHG.stacktypewrap = (select) => {
   const view = wallTypes();
@@ -437,4 +432,4 @@ register.chains({
 // What files loaded before this one use from it, bound once it has loaded.
 provide({ get colourOf() { return colourOf; }, get wallJoinsHtml() { return wallJoinsHtml; } });
 
-export { colourOf, materialName, onWall, wallTop };
+export { colourOf, materialName, onWall, wallTop, wallTypes, wallTypesNow };

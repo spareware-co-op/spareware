@@ -37,6 +37,10 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
    materials), a neutral fill for a material not listed, and the wall's outline over them. */
 .dw .part { fill: var(--rule); stroke: var(--ink-2); stroke-width: .6px; vector-effect: non-scaling-stroke; }
 .dw .layered { fill: none; stroke: var(--ink); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+/* A joined wall's plan (piece A259): its parts and outline filled, only their own lines stroked. */
+.dw .part.bare, .dw .layered.lined:not(.sel) { stroke: none; }
+.dw .part-line { fill: none; stroke: var(--ink-2); stroke-width: .6px; vector-effect: non-scaling-stroke; }
+.dw .body-line { fill: none; stroke: var(--ink); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .dw .layered.sel { stroke: var(--app-strong); stroke-width: 1.5px; }
 /* A floor: its edge and holes, in its top layer's colour seen from above (set on it, from the
    server's materials), a quiet fill for a material not listed, under the walls; its sketch while it
@@ -44,6 +48,23 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .floor { fill: var(--sink); fill-opacity: .6; fill-rule: evenodd; stroke: var(--ink-3); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .dw .floor.sel { stroke: var(--app-strong); stroke-width: 1.5px; }
 .dw .floor-sketch { pointer-events: none; }
+/* Sketch mode (tools/architecture/sketch-mode.js): its lines in the sketch colour, the lines an error is
+   about highlighted, the wall under the pointer, the flip control, and the box at the view's corner. */
+.dw .sketch-line { fill: none; stroke: var(--sketch, #c026d3); stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .sketch-rubber { stroke-dasharray: 6 3; }
+.dw .sketch-fault { stroke: var(--danger); stroke-width: 4px; }
+.dw .sketch-hover { fill: none; stroke: var(--accent); stroke-width: 3px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .sketch-flip { fill: var(--sketch, #c026d3); cursor: pointer; }
+#pv-canvas.sketching g.element { opacity: .45; }
+/* No drawing chosen: a sketch line is picked by a band 12 px wide along it, lit under the pointer and in the selection colour once picked. */
+.dw .sketch-hit { fill: none; stroke: transparent; stroke-width: 12px; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: pointer; }
+.dw .sketch-lit { stroke: var(--accent); stroke-width: 3px; }
+.dw .sketch-chosen { stroke: var(--app-strong); stroke-width: 3px; }
+#sketch-box { z-index: 50; }
+.sketch-box { width: 340px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); box-shadow: 0 4px 16px rgb(0 0 0 / 25%); font-size: 12px; }
+.sketch-box-h { font-weight: 600; margin-bottom: 4px; }
+.sketch-box p { margin: 0 0 8px; padding: 6px; border: 1px solid var(--rule); min-height: 40px; }
+.sketch-box-f { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
 /* A roof: its eaves outline in its outer layer's colour seen from above, and the lines of its top face as the server gave them: ridge dashed, hips solid, valleys dotted, verges thin. */
 .dw .roof { fill: var(--sink); fill-opacity: .5; stroke: var(--ink-3); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .dw .roof.sel { stroke: var(--app-strong); stroke-width: 1.5px; }
@@ -82,6 +103,7 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .column { fill: var(--sink); fill-opacity: .2; stroke: var(--ink); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .dw .column-cut { fill: var(--ink); fill-opacity: .7; stroke-width: 1.5px; }
 .dw .column-below { fill: none; stroke: var(--ink-2); }
+.dw .beyond { fill: none; stroke: var(--ink-2); }
 .dw .column-above { fill: none; stroke: var(--ink-2); stroke-dasharray: 6 4; }
 .dw .column.sel { stroke: var(--app-strong); stroke-width: 2px; }
 .dw .column-cross { fill: var(--app-strong); stroke: none; pointer-events: none; }
@@ -134,8 +156,13 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
    draws no fill or outline of its own (it stays in the plan, transparent, so a click still picks
    it; a selected wall keeps its highlight). */
 .dw.drawn .part,
+.dw.drawn .part-line,
+.dw.drawn .body-line,
 .dw.drawn .layered:not(.sel) { fill: transparent !important; stroke: transparent !important; }
 .dw .drawn { pointer-events: none; }
+/* An opened section or elevation is its drawing alone: a press on an element's lines there is the
+   element's (a wall's chooses it, wall-shape.js). */
+.dw .drawn[data-section-view] [data-element] { pointer-events: visiblePainted; }
 #pv-canvas { position: relative; }
 .stack-plan-note { position: absolute; left: 8px; top: 8px; z-index: 1; padding: 2px 8px; font-size: 12px; color: var(--ink-2); background: var(--page); border: 1px solid var(--hairline); pointer-events: none; }
 .stack-plan-note.bad { color: var(--danger); border-color: var(--danger); }
@@ -233,3 +260,17 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw.drawn .sel-many .layered { stroke: var(--app-strong) !important; stroke-width: 1.5px; }
 .dw .sel-box { fill: var(--app); fill-opacity: 0.08; stroke: var(--app-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .sel-box.crossing { stroke-dasharray: 6 4; }
+
+/* A wall type's Edit Assembly box (tools/architecture/wall-type.js): the chosen row, the core
+   boundary rows in bold on grey as the other program draws them, and its refusal box. */
+.wall-ea-layers tr.on td { background: var(--sel, #d9e6ff); }
+.wall-ea-layers tr[data-core] td { background: #e4e4e4; }
+.wall-ea-layers td.num { cursor: pointer; width: 2em; }
+.wall-ea-layers input.inp { width: 6em; }
+.wall-ea-error { border: 1px solid #b00; padding: 8px; margin-bottom: 8px; color: #1a3d8f; }
+.wall-ea-split { display: flex; gap: 12px; align-items: flex-start; }
+.wall-ea-preview { flex: 0 0 300px; }
+.wall-ea-preview svg { width: 300px; height: 420px; display: block; background: #fff; border: 1px solid #bbb; }
+.wall-ea-edge, .wall-ea-padlock { cursor: pointer; }
+.wall-ea .btn.on { background: var(--sel, #d9e6ff); }
+.wall-tp-params tr.grp th { background: #c8d4e4; text-align: left; }

@@ -505,6 +505,157 @@ fn a_door_is_cut_from_each_layer_of_a_layered_wall() {
     assert_eq!(roles.len(), 6 + 3 + 3, "{roles:?}");
 }
 
+/// A wall whose layers run past its top or base (job 28.35), on prisms: each extending layer from
+/// its own base to its own top; a curved wall's the same.
+#[test]
+fn an_extending_layers_top_and_base_move_with_the_walls_distances() {
+    kernel_suite::extended::an_extending_layers_top_and_base_move_with_the_walls_distances(|| {
+        Prisms
+    });
+}
+
+#[test]
+fn a_curved_walls_extending_layers_move_with_its_distances() {
+    kernel_suite::extended::a_curved_walls_extending_layers_move_with_its_distances(|| Prisms);
+}
+
+/// A wall whose type's layers change up its height (job 28.35, piece A260), on prisms: each region
+/// from its own bottom to its own top in its owner's material, its plan pieces with their heights,
+/// its quantities by owner, and a wall no taller than its type's least height refused in the other
+/// program's words. (A door through them is cut on solidcore, in the server's kernel tests.)
+#[test]
+fn a_walls_regions_stand_from_their_own_bottom_to_their_own_top() {
+    kernel_suite::regions::a_walls_regions_stand_from_their_own_bottom_to_their_own_top(|| Prisms);
+}
+
+/// A corner of a wall with regions and a plain wall (piece A261), on prisms: joined band by band
+/// as the other program joins them, each band's pieces in the plan and as solids, the quantities
+/// by owner.
+#[test]
+fn a_corner_of_a_wall_with_regions_is_joined_band_by_band() {
+    kernel_suite::regions::a_corner_of_a_wall_with_regions_is_joined_band_by_band(|| Prisms);
+}
+
+#[test]
+fn a_wall_no_taller_than_its_types_least_height_is_refused() {
+    kernel_suite::regions::a_wall_no_taller_than_its_types_least_height_is_refused(|| Prisms);
+}
+
+/// A region's drawing solid (job 28.35) stands from its own bottom to its own top, its faces named
+/// by the layer faces and the wall's base and top they lie on, a face elsewhere by its region.
+#[test]
+fn a_regions_drawing_solid_stands_from_its_own_bottom_to_its_own_top() {
+    let k = construct_regen::kernel::Kernel::new(Recording::default()).unwrap();
+    let mm = |v: i64| v * 6400;
+    let solids = k
+        .layers(&kernel_suite::regions::with_regions(2700))
+        .unwrap();
+    let rises: Vec<[i64; 2]> = solids
+        .iter()
+        .map(|layer| [layer.solid.solid.lo[2], layer.solid.solid.hi[2]])
+        .collect();
+    assert_eq!(
+        rises,
+        [
+            [0, mm(2700)],
+            [0, mm(1000)],
+            [mm(1000), mm(2700)],
+            [mm(2100), mm(2700)],
+            [0, mm(2100)]
+        ]
+    );
+    let roles = |at: usize| -> Vec<String> {
+        let mut roles: Vec<String> = solids[at]
+            .solid
+            .faces
+            .iter()
+            .map(|face| face.name.role.clone())
+            .collect();
+        roles.sort();
+        roles
+    };
+    let sorted = |list: &[&str]| -> Vec<String> {
+        let mut list: Vec<String> = list.iter().map(|s| (*s).to_owned()).collect();
+        list.sort();
+        list
+    };
+    assert_eq!(
+        roles(0),
+        sorted(&["base", "top", "exterior", "face.1", "end0", "end1"])
+    );
+    assert_eq!(
+        roles(1),
+        sorted(&["base", "region.1.top", "face.1", "face.2", "end0", "end1"])
+    );
+    assert_eq!(
+        roles(3),
+        sorted(&[
+            "region.3.bottom",
+            "top",
+            "face.2",
+            "interior",
+            "end0",
+            "end1"
+        ])
+    );
+    let materials: Vec<String> = solids
+        .iter()
+        .map(|layer| layer.material.clone().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        materials,
+        ["cladding", "cladding", "concrete", "concrete", "plaster"]
+    );
+}
+
+/// An extending layer's drawing solid (job 28.35) stands from its own base to its own top, and a
+/// door to the floor is cut from it from its own foot (the interior finish run 300 mm under the
+/// base is cut from 0, not from 100 mm under it), its sill then named; the layers that do not
+/// extend are cut as before, by the one cutter from 100 mm under the base.
+#[test]
+fn an_extending_layers_drawing_solid_stands_from_its_own_base_to_its_own_top() {
+    use construct_model::element::Placement;
+    use construct_model::geometry::Hosted;
+    use construct_regen::kernel::Kernel;
+    let engine = Recording::default();
+    let tools = engine.tools.clone();
+    let k = Kernel::new(engine).unwrap();
+    let mm = |v: i64| v * 6400;
+    let wall = kernel_suite::extended::extended([Some("top"), None, Some("bottom")], -300, 400);
+    let whole = k.layers(&wall).unwrap();
+    let rises: Vec<[i64; 2]> = whole
+        .iter()
+        .map(|layer| [layer.solid.solid.lo[2], layer.solid.solid.hi[2]])
+        .collect();
+    assert_eq!(rises, [[0, mm(3100)], [0, mm(2700)], [mm(-300), mm(2700)]]);
+    let gone = kernel_suite::extended::extended([Some("top"), None, None], 0, -2700);
+    assert_eq!(k.layers(&gone).unwrap().len(), 2);
+    let door = kernel_suite::door_of(900, 2100, "x");
+    let hosted = [Hosted {
+        key: "D-1",
+        recipe: &door,
+        at: Placement {
+            x: 2500,
+            y: -150,
+            z: 0,
+        },
+    }];
+    let cut = k.layers_hosting(&wall, &hosted).unwrap();
+    let feet: Vec<i64> = tools.lock().unwrap().iter().map(|lo| lo[2]).collect();
+    assert_eq!(feet, [mm(-100), mm(-100), 0]);
+    let sill = "tool(D-1).sill".to_owned();
+    let roles = |at: usize| -> Vec<String> {
+        cut[at]
+            .solid
+            .faces
+            .iter()
+            .map(|f| f.name.role.clone())
+            .collect()
+    };
+    assert!(roles(2).contains(&sill), "{:?}", roles(2));
+    assert!(!roles(0).contains(&sill));
+}
+
 #[test]
 fn a_layered_wall_at_an_angle_is_its_strips_extruded() {
     kernel_suite::a_layered_wall_at_an_angle_is_its_strips_extruded(|| Prisms);
@@ -517,15 +668,18 @@ fn walls_joined_at_an_l_and_a_t_fill_the_joined_shape() {
 
 /// A test engine that answers only an extrusion straight up of a strictly convex polygon, which
 /// it keeps as the prism it is and meshes as its two caps (fans from the first corner) and a quad
-/// of two triangles per side. It is judged by the suite like any engine; it is not a geometry
-/// engine.
+/// of two triangles per side, and a polyhedron, which it keeps as its facets and meshes as a fan
+/// of each from its first corner, corners shared by position. It is judged by the suite like any
+/// engine; it is not a geometry engine.
 struct Prisms;
 
-/// A prism: its floor's corners counter-clockwise from above, its floor's height and its top's.
+/// A prism: its floor's corners counter-clockwise from above, its floor's height and its top's;
+/// or, made as a polyhedron, its facets' corners (each anticlockwise from outside) and no floor.
 #[derive(Clone, Debug)]
 struct Prism {
     corners: Vec<[i64; 2]>,
     z: [i64; 2],
+    faces: Vec<Vec<[i64; 3]>>,
 }
 
 impl Engine for Prisms {
@@ -574,6 +728,7 @@ impl Engine for Prisms {
         Ok(Prism {
             corners,
             z: [z, z + h],
+            faces: Vec::new(),
         })
     }
 
@@ -589,8 +744,24 @@ impl Engine for Prisms {
         Err(unsupported("loft"))
     }
 
-    fn polyhedron(&mut self, _: &[Facet]) -> Result<Prism, EngineError> {
-        Err(unsupported("polyhedron"))
+    fn polyhedron(&mut self, facets: &[Facet]) -> Result<Prism, EngineError> {
+        if facets.len() < 4 || facets.iter().any(|f| f.corners.len() < 3) {
+            return Err(unsupported("polyhedron"));
+        }
+        let rings = facets
+            .iter()
+            .map(|f| {
+                f.corners
+                    .iter()
+                    .map(|p| [p.x.get(), p.y.get(), p.z.get()])
+                    .collect()
+            })
+            .collect();
+        Ok(Prism {
+            corners: Vec::new(),
+            z: [0, 0],
+            faces: rings,
+        })
     }
 
     fn unite(&mut self, _: &Prism, _: &Prism) -> Result<Prism, EngineError> {
@@ -606,8 +777,26 @@ impl Engine for Prisms {
         reason = "a prism, its corners' count and two corners' numbers"
     )]
     fn mesh(&mut self, s: &Prism) -> Result<DisplayMesh, EngineError> {
-        let n = s.corners.len() as u32;
         let mut mesh = DisplayMesh::default();
+        if !s.faces.is_empty() {
+            let mut at = std::collections::BTreeMap::new();
+            for face in &s.faces {
+                let mut index = |p: [i64; 3]| {
+                    *at.entry(p).or_insert_with(|| {
+                        mesh.positions.push(p.map(|v| v as f64));
+                        mesh.normals.push([0.0, 0.0, 0.0]);
+                        (mesh.positions.len() - 1) as u32
+                    })
+                };
+                let corners: Vec<u32> = face.iter().map(|&p| index(p)).collect();
+                for i in 1..corners.len() - 1 {
+                    mesh.triangles
+                        .push([corners[0], corners[i], corners[i + 1]]);
+                }
+            }
+            return Ok(mesh);
+        }
+        let n = s.corners.len() as u32;
         for z in s.z {
             for c in &s.corners {
                 mesh.positions.push([c[0] as f64, c[1] as f64, z as f64]);
@@ -630,6 +819,27 @@ impl Engine for Prisms {
     fn section(&mut self, _: &Prism, _: &GridPlane) -> Result<Cut, EngineError> {
         Err(unsupported("section"))
     }
+}
+
+/// A slanted wall's layers lean by its angle (job 28.32, piece A253), on prisms: each a
+/// polyhedron between its ring at its base and its ring at its top.
+#[test]
+fn a_slanted_walls_layers_lean_by_its_angle() {
+    kernel_suite::slanted::a_slanted_walls_layers_lean_by_its_angle(|| Prisms);
+}
+
+/// Slanted walls joined (job 28.32, piece A254), on prisms: each cut by the other's faces where
+/// they stand at its base and at its top.
+#[test]
+fn slanted_walls_stay_joined_as_the_other_programs() {
+    kernel_suite::slanted::slanted_walls_stay_joined_as_the_other_programs(|| Prisms);
+}
+
+/// An L joined as the other program joins it by default (job 28.1, piece A259): a butt with its
+/// quantities, and no line between the walls in plan.
+#[test]
+fn an_l_is_a_butt_as_the_other_programs() {
+    kernel_suite::slanted::an_l_is_a_butt_as_the_other_programs(|| Prisms);
 }
 
 /// An engine's refusal comes back as a shape that can't build, with the engine's words kept.

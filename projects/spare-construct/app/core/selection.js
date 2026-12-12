@@ -607,6 +607,18 @@ function choosePrevious() {
 }
 ACT.stackselectprevious = choosePrevious;
 
+// Its rows of the right-click menu (core/menu.js), in the other program's words (construct-standard
+// 01-the-page.md 9.3, read 6 Dec): Select Previous, greyed until something was chosen, and Delete
+// while something is chosen that can be changed.
+register.menus({
+  id: 'selection',
+  order: 500,
+  items: () => [
+    { label: 'Select Previous', run: choosePrevious, disabled: !C.model || !previous.size },
+    ...(selected().length && canEdit() ? [{ label: 'Delete', run: deleteChosen }] : []),
+  ],
+});
+
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'ArrowLeft' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
   if (!['plan', '3d'].includes(S.screen) || event.target.closest?.('input,textarea,select')) return;

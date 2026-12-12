@@ -357,6 +357,16 @@ pub fn filled(recipe: &Recipe, placed: &Placed) -> Result<Recipe, GeometryError>
             serde_json::Value::from(whole_mm(height, name)?)
         };
     }
+    // A slanted wall turns about the level it stands on: how far up its base is goes in with it.
+    if out.args.contains_key(wall_plan::SLANT)
+        && let Some((_, offset)) = &placed.base
+        && offset.steps() != 0
+    {
+        out.args.insert(
+            wall_plan::SLANT_LIFT.to_owned(),
+            serde_json::Value::from(Value::Length(*offset).stored()),
+        );
+    }
     Ok(out)
 }
 

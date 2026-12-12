@@ -15,6 +15,8 @@
 //! - [`floor_type`]: [`new_floor_type`], [`with_layers`], [`layers_of`].
 //! - [`boundary`]: [`Boundary`], [`Segment`], [`Edge`], [`Ring`], [`Corner`]; every check and
 //!   refusal; [`Boundary::profile`] for the builder; the stored and the plain (command) forms.
+//! - [`lines`]: sketch mode's loose lines made into a floor's loops, or the other program's four
+//!   refusals in its own words with the lines they are about ([`lines::loops`], [`lines::Fault`]).
 //! - [`measure`]: [`area`], [`perimeter`], [`quantities`], [`read_only`], [`layer_read_only`].
 //! - [`shape`]: a sloped floor and slab edges (job 5.2): [`SlopeArrow`], [`Rise`],
 //!   [`EdgeProfile`], [`SlabEdge`], [`Shape`] (a boundary with both, checked), [`EdgePiece`],
@@ -52,7 +54,7 @@
 //! Interim: an arc edge is held in the data and refused ([`SlabError::Arc`]) because the engine
 //! seam's extrusion takes polygons only; it is built once the kernel's exact sweep takes arcs
 //! (geom-sweep, chapter 13.4). Not here, with their places kept: slab edges under a sloped floor
-//! ([`SlabError::SlopeWithEdges`]), floors by picking walls, openings by shafts (job 4.2),
+//! ([`SlabError::SlopeWithEdges`]), openings by shafts (job 4.2),
 //! structural decks.
 
 pub mod boundary;
@@ -64,10 +66,13 @@ pub mod error;
 pub mod floor;
 pub mod floor_type;
 pub mod layers;
+pub mod lines;
 pub mod measure;
+pub mod overlap;
 pub mod shape;
 pub mod square;
 pub mod stored;
+pub mod ties;
 pub mod tiles;
 pub mod top;
 mod triangles;
@@ -76,7 +81,7 @@ pub use boundary::{BOUNDARY_VERSION, Boundary, Corner, Edge, Ring, Segment};
 pub use ceiling::{
     CEILING_KIND, CEILING_OP, GRID_ARG, ceiling_boundary, ceiling_recipe, ceiling_record,
     ceiling_shape_of, ceiling_shaped_recipe, grid_of, is_ceiling, with_ceiling_boundary,
-    with_ceiling_top, with_grid,
+    with_ceiling_ties, with_ceiling_top, with_grid,
 };
 pub use ceiling_measure::{
     HIGHEST as CEILING_HIGHEST, LOWEST as CEILING_LOWEST, ceiling_read_only,
@@ -95,17 +100,20 @@ pub use floor::{
     BOUNDARY_ARG, DEPTHS_ARG, EDGES_ARG, EDITED_VERSION, FACE_DEPTHS_ARG, FACES_ARG, FLOOR_KIND,
     FLOOR_OP, LAYERS_ARG, LOOPS_ARG, OP_VERSION, SHAPED_VERSION, SLOPE_ARG, TOP_ARG, TOPS_ARG,
     boundary_of, filled, floor_recipe, floor_record, is_floor, layers_arg, reads_layers, shape_of,
-    shaped_recipe, with_boundary, with_edges, with_slope, with_top,
+    shaped_recipe, with_boundary, with_edges, with_floor_ties, with_slope, with_top,
 };
 pub use floor_type::{layers_of, new_floor_type, with_layers};
 pub use layers::{FloorLayer, Function, Layers, MOST_TOTAL};
 pub use measure::{
-    AREA, EdgeQuantity, HIGHEST, LOWEST, LayerQuantity, MASS, PERIMETER, Quantities,
-    ShapeQuantities, THICKNESS, TOP_AREA, VOLUME, area, layer_read_only, perimeter, quantities,
+    AREA, ELEVATION_BOTTOM, ELEVATION_BOTTOM_CORE, ELEVATION_TOP, ELEVATION_TOP_CORE, EdgeQuantity,
+    HIGHEST, LOWEST, LayerQuantity, MASS, PERIMETER, Quantities, ShapeQuantities, THICKNESS,
+    TOP_AREA, VOLUME, area, elevations_read_only, layer_read_only, perimeter, quantities,
     read_only, shape_layer_quantities, shape_quantities, shape_read_only,
 };
+pub use overlap::areas_overlap;
 pub use shape::{EdgePiece, EdgeProfile, Rise, Shape, SlabEdge, SlopeArrow, TopArea};
 pub use square::Depths;
-pub use stored::{FORMAT_VERSION, OWNER, VARIABLE_VERSION};
+pub use stored::{CORE_VERSION, FORMAT_VERSION, OWNER, VARIABLE_VERSION};
+pub use ties::{TIES_ARG, Ties, WallTie, kept_on, reshaped, ties_of, ties_value};
 pub use tiles::{Grid, MOST_TILES, Tiles, contains, interior_point};
 pub use top::{EditError, Edits, Face, SplitLine, Top, TopPoint};

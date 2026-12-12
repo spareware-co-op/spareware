@@ -19,19 +19,33 @@
 //! | `wall.type.duplicate` | `type`, `new`, `name` | A copy of the wall type, layers and all, as `type.duplicate` |
 //! | `wall.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a wall is of it |
 //! | `wall.draw` | `element`, `name` (default the ID), `type`, `start`, `end`, `level`, `offset`, then `top` and `top_offset` or `height`, and `line`, `flipped`; for a curved wall `centre` and `turn`, or `through` | A new layered wall, straight or curved |
-//! | `wall.join` | `element`, `with` (two layered walls that meet), `kind` (`butt`, `mitre` or `square-off`), `first` (the wall that runs through: for a butt or a square-off at a corner, either; at a cross, either; default `element`) | The wall of the two whose ID is the lower: its recipe's `joining`, the joint's choice kept there (a mitre at a corner, the default, keeps none) |
+//! | `wall.join` | `element`, `with` (two layered walls that meet), `kind` (`butt`, `mitre` or `square-off`), `first` (the wall that runs through: for a butt or a square-off at a corner, either; at a cross, either; default `element`) | The wall of the two whose ID is the lower: its recipe's `joining`, the joint's choice kept there (a mitre with no wall that runs through) |
 //! | `wall.join.end` | `element`, `at` (`start` or `end`), `allow` (yes or no) | The wall: whether joins are allowed at that end, in its recipe's `joining` |
-//! | `wall.wrap` | `element`, `ends` and `inserts`, each optional: a wrapping choice, or `type` to read its type's again | The wall: its own wrapping over its type's, its recipe's `wrapping` |
+//! | `wall.wrap` | `element`, `at` (`start` or `end`), `wrap` (whether that end wraps) | The wall: its wrapping at that end switched on or off, its recipe's `wrapping`, as the other program's control by each end; refused, in its words, where the wall's type does not wrap at ends |
 //! | `wall.type.wrap` | `type`, `ends` and `inserts`, each optional (left out, kept) | The wall type: its wrapping at free ends (`none`, `exterior`, `interior`) and at inserts (`none`, `exterior`, `interior`, `both`) |
 //! | `wall.type.stack` | `type`, `name`, `stack` | A stacked wall type (`stacked`): wall types one above another |
 //! | `wall.ends` | `element`; `start`, `end` or both | The wall's ends moved, the walls joined at a moved end with it, what it hosts kept from the end that stayed (`handles`) |
+//! | `wall.drag` | `element`, `by` | The straight wall moved square to its line, the walls joined to it going with it (`handles`) |
 //! | `wall.flip` | `element` | The wall flipped about its location line (`handles`) |
+//! | `wall.attach` | `element`, `attach` (`top` or `base`), `to` (a floor or a ceiling) | The wall's top or base attached to `to`, kept in its recipe's `attached` (`attach`) |
+//! | `wall.detach` | `element`, `to` (left out, every one) | The wall detached from `to`, at both ends, or from all (`attach`) |
+//! | `wall.levels` | `element`; any of `level`, `offset`, `top`, `top_offset`, `height`, `base_extension`, `top_extension` | The wall's base and top: its Constraints and its shape arrows; its Base and Top Extension Distance (`reach`) |
+//! | `wall.slant` | `element`; `cross_section` (`vertical` or `slanted`), `angle` (typed, strictly between -90 and 90 degrees), either or both | The wall's Cross-Section and Angle From Vertical, its recipe's `slant`: there while Slanted (made Slanted it starts at 0), gone while Vertical (`slant`) |
 //!
 //! `assembly` is the layers from the exterior face to the interior face and the core between its
 //! two boundaries, as construct-walls takes them: `{"core":{"exterior":1,"interior":2},
 //! "layers":[{"function":"finish","thickness":"12.5 mm","material":"plasterboard-gypsum",
-//! "wraps":true}, ...]}`; `function` is one of construct-walls' stored names, `thickness` typed
-//! text, `wraps` no when left out.
+//! "wraps":true}, ...]}`; `function` is one of construct-walls' stored names (`structure`,
+//! `substrate`, `thermal`, `finish` for Finish 1, `finish_2`, `membrane`), `thickness` typed text,
+//! `wraps` no when left out. A layer may give its own `priority` at joins, 1 to 5 (the other
+//! program's Priority column; its function's when left out, and given back only where it differs).
+//! A layer may also say `"structural":true` (its material is the type's
+//! structural material: one core layer at most) and `"variable":true` (its thickness may vary: one
+//! layer at most, never 0 thick); each is no when left out, and a type's layers are given back with
+//! each only where it is on. A layer may say `"extends"`: `top`, `bottom` or `both` (the edges at
+//! which it runs past its wall's top or base by the wall's Top and Base Extension Distance, the
+//! other program's unlocked region edges, job 28.35; never a layer 0 thick); `none` when left out,
+//! and given back only where it extends.
 //!
 //! `wall.draw`: `start` and `end` are the reference line's two points in the model's plan, each
 //! `[x, y]` as typed text (`["0", "4 m"]`); walking from `start` to `end`, the exterior is on the
@@ -116,10 +130,10 @@ use construct_regen::wall_plan::{self, Layered};
 use construct_regen::walls::type_arg;
 use construct_types::{ElementType, Instance, SYSTEM_KEY_PREFIX, TypeError, Types};
 use construct_walls::{
-    Assembly, AtEnds, AtInserts, Choice, FLIPPED, Function, JOINING, JoinKind, Joining,
-    LOCATION_LINE, Layer, LocationLine, Meeting, OwnWrap, Side, WRAPPING, WallEnd, WallError,
-    Wrapping, assembly_of, default_walls, keeper, location_line_value, new_wall_type,
-    parameter_definitions, with_assembly,
+    Assembly, AtEnds, AtInserts, Choice, Edge, Extends, FLIPPED, Function, JOINING, JoinKind,
+    Joining, LOCATION_LINE, Layer, LocationLine, Meeting, OwnWrap, Region, Rise, SAMPLE, Side,
+    WRAPPING, WallEnd, WallError, Wrapping, assembly_of, default_walls, is_stacked_type, keeper,
+    location_line_value, new_wall_type, parameter_definitions, vertical, with_assembly,
 };
 use kit_core::Id;
 use kit_ops::{Change, Claim, ClaimChange, Edit};
@@ -129,11 +143,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 
+pub(crate) mod arrivals;
+mod attach;
 mod handles;
+mod reach;
+mod slant;
 mod stacked;
 
 /// Every command here.
-pub const COMMANDS: [&str; 13] = [
+pub const COMMANDS: [&str; 18] = [
     "wall.draw",
     "wall.join",
     "wall.join.end",
@@ -146,7 +164,12 @@ pub const COMMANDS: [&str; 13] = [
     "wall.type.delete",
     stacked::CREATE,
     handles::ENDS,
+    handles::DRAG,
     handles::FLIP,
+    attach::ATTACH,
+    attach::DETACH,
+    reach::LEVELS,
+    slant::SLANT_COMMAND,
 ];
 
 /// The kind of a drawn wall's record.
@@ -222,6 +245,14 @@ struct Args {
     top: Option<Id>,
     top_offset: Option<String>,
     height: Option<String>,
+    /// `wall.levels`' Base Extension Distance, typed text (job 28.35).
+    base_extension: Option<String>,
+    /// `wall.levels`' Top Extension Distance, typed text.
+    top_extension: Option<String>,
+    /// `wall.slant`: the wall's Cross-Section, `vertical` or `slanted`.
+    cross_section: Option<String>,
+    /// `wall.slant`: its Angle From Vertical, typed.
+    angle: Option<String>,
     line: Option<String>,
     flipped: Option<bool>,
     /// `wall.join`'s other wall.
@@ -232,16 +263,25 @@ struct Args {
     /// `wall.join`'s wall that runs through.
     #[serde(default, with = "kit_ops::id::option")]
     first: Option<Id>,
+    /// `wall.drag`'s pull, `[x, y]` as typed text: only its part square to the wall's line counts.
+    by: Option<[String; 2]>,
     /// `wall.join.end`'s end: `start` or `end`.
     at: Option<String>,
     /// `wall.join.end`'s answer.
     allow: Option<bool>,
-    /// `wall.wrap`'s and `wall.type.wrap`'s wrapping at free ends.
+    /// `wall.wrap`'s answer: whether the end `at` wraps.
+    wrap: Option<bool>,
+    /// `wall.type.wrap`'s wrapping at free ends.
     ends: Option<String>,
     /// Their wrapping at inserts.
     inserts: Option<String>,
     /// A stacked wall type's parts and alignment (`wall.type.stack`).
     stack: Option<serde_json::Value>,
+    /// `wall.attach`'s end: `top` or `base`.
+    attach: Option<String>,
+    /// The element `wall.attach` attaches to, or `wall.detach` detaches from.
+    #[serde(default, with = "kit_ops::id::option")]
+    to: Option<Id>,
 }
 
 /// A wall type's layers and core as a person sends them, and its wrapping when it wraps.
@@ -251,6 +291,43 @@ struct AssemblyArgs {
     core: CoreArgs,
     layers: Vec<LayerArgs>,
     wrap: Option<WrapArgs>,
+    /// Its vertical structure (job 28.35); layers sent without it keep the type's.
+    vertical: Option<VerticalArgs>,
+}
+
+/// A wall type's vertical structure as a person sends it: its Sample Height (6000 mm left out),
+/// its cut-off height (half the Sample Height left out) and its regions (none: each layer its own
+/// thickness from base to top), each length as typed text.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerticalArgs {
+    #[serde(default)]
+    sample: Option<String>,
+    #[serde(default)]
+    cutoff: Option<String>,
+    #[serde(default)]
+    regions: Vec<RegionArgs>,
+}
+
+/// One region as a person sends it: its layer, its two depths from the exterior face, its bottom
+/// and top, and where it extends.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegionArgs {
+    layer: usize,
+    across: [String; 2],
+    up: [RiseArgs; 2],
+    #[serde(default)]
+    extends: Extends,
+}
+
+/// A rise as a person sends it: `{"base": "1000 mm"}` up from the wall's base, `{"top": ...}` down
+/// from its top.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum RiseArgs {
+    Base(String),
+    Top(String),
 }
 
 /// A wall type's wrapping as a person sends it.
@@ -279,6 +356,16 @@ struct LayerArgs {
     material: String,
     #[serde(default)]
     wraps: bool,
+    /// Its own priority, 1 to 5 (none for a membrane); its function's when left out.
+    #[serde(default)]
+    priority: Option<u8>,
+    #[serde(default)]
+    structural: bool,
+    #[serde(default)]
+    variable: bool,
+    /// Where it runs past its wall's top or base: `top`, `bottom`, `both` or `none` (left out).
+    #[serde(default)]
+    extends: Extends,
 }
 
 /// The part of a person's row a claim needs.
@@ -343,13 +430,83 @@ fn assembly(sent: AssemblyArgs) -> Result<Assembly, String> {
         let thickness = parse_length(&layer.thickness, &units())
             .map_err(|e| format!("layer {at}'s thickness: {e}"))?;
         let material = MaterialId::parse(&layer.material).map_err(|e| why(WallError::from(e)))?;
-        layers.push(Layer::new(layer.function, thickness, material, layer.wraps));
+        layers.push(
+            Layer::new(layer.function, thickness, material, layer.wraps)
+                .with_priority(layer.priority.or(layer.function.priority()))
+                .with_structural(layer.structural)
+                .with_variable(layer.variable)
+                .with_extends(layer.extends),
+        );
     }
     let made = Assembly::new(layers, sent.core.exterior, sent.core.interior).map_err(why)?;
-    Ok(match wrap {
+    let made = match wrap {
         Some(wrap) => made.with_wrapping(wrap),
         None => made,
-    })
+    };
+    match &sent.vertical {
+        Some(sent) => with_vertical(made, sent),
+        None => Ok(made),
+    }
+}
+
+/// `made` with the vertical structure a person sent, checked by construct-walls: the Sample
+/// Height, then the cut-off height, then the regions.
+fn with_vertical(made: Assembly, sent: &VerticalArgs) -> Result<Assembly, String> {
+    let made = match &sent.sample {
+        Some(sample) => made
+            .with_sample(length(sample).map_err(|e| format!("the Sample Height: {e}"))?)
+            .map_err(why)?,
+        None => made,
+    };
+    let cutoff = match &sent.cutoff {
+        Some(cutoff) => length(cutoff).map_err(|e| format!("the cut-off height: {e}"))?,
+        None => vertical::half(made.sample()),
+    };
+    let made = made.with_cutoff(cutoff).map_err(why)?;
+    let mut regions = Vec::with_capacity(sent.regions.len());
+    for (at, region) in sent.regions.iter().enumerate() {
+        let read =
+            |text: &str, what: &str| length(text).map_err(|e| format!("region {at}'s {what}: {e}"));
+        let rise = |sent: &RiseArgs, what: &str| -> Result<Rise, String> {
+            Ok(match sent {
+                RiseArgs::Base(by) => Rise {
+                    from: Edge::Base,
+                    by: read(by, what)?,
+                },
+                RiseArgs::Top(by) => Rise {
+                    from: Edge::Top,
+                    by: read(by, what)?,
+                },
+            })
+        };
+        let [near, far] = &region.across;
+        let [bottom, top] = &region.up;
+        regions.push(Region {
+            layer: region.layer,
+            across: [read(near, "depth")?, read(far, "depth")?],
+            up: [rise(bottom, "bottom")?, rise(top, "top")?],
+            extends: region.extends,
+        });
+    }
+    made.with_regions(regions).map_err(why)
+}
+
+/// `made` with the vertical structure of the type it replaces, `before`: its Sample Height, and
+/// its cut-off height and regions where it has regions (a plain type's layers set anew put the
+/// cut-off at half the Sample Height, as the other program's do). Regions a change of the layers'
+/// thicknesses no longer fits are refused: the layers and regions are then sent together.
+fn keeping_vertical(made: &Assembly, before: &Assembly) -> Result<Assembly, String> {
+    let made = made.with_sample(before.sample()).map_err(why)?;
+    if before.regions().is_empty() {
+        return made
+            .with_cutoff(vertical::half(before.sample()))
+            .map_err(why);
+    }
+    made.with_cutoff(before.cutoff())
+        .and_then(|made| made.with_regions(before.regions().to_vec()))
+        .map_err(|_| {
+            "a type whose layers change up its height takes a change of its layers' thicknesses with its regions".to_owned()
+        })
 }
 
 /// The document's parameter table with the two wall instance parameters defined and bound to
@@ -559,10 +716,15 @@ pub async fn apply<T: Txn>(
         "wall.draw" => draw(&mut run, &document, args).await,
         "wall.join" => join(&mut run, args).await,
         "wall.join.end" => join_end(&mut run, args).await,
-        "wall.wrap" => wall_wrap(&mut run, args).await,
+        "wall.wrap" => wall_wrap(&mut run, &document, args).await,
         stacked::CREATE => stacked::create(&mut run, &document, args).await,
         handles::ENDS => handles::move_ends(&mut run, args).await,
+        handles::DRAG => handles::drag_wall(&mut run, args).await,
         handles::FLIP => handles::flip(&mut run, args).await,
+        attach::ATTACH => attach::attach(&mut run, args).await,
+        attach::DETACH => attach::detach(&mut run, args).await,
+        reach::LEVELS => reach::set_levels(&mut run, &document, args).await,
+        slant::SLANT_COMMAND => slant::set_slant(&mut run, args).await,
         other => Ok(Err(format!("Unknown command {other}."))),
     }
 }
@@ -695,10 +857,10 @@ async fn set_layers<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args)
     let sent = (|| {
         let id = need(args.type_id, "a wall type")?;
         let sent = need(args.assembly, "the layers and core")?;
-        let keeps = sent.wrap.is_none();
+        let keeps = (sent.wrap.is_none(), sent.vertical.is_none());
         Ok::<_, String>((id, assembly(sent)?, keeps))
     })();
-    let (id, assembly, keeps_wrap) = match sent {
+    let (id, assembly, (keeps_wrap, keeps_vertical)) = match sent {
         Ok(sent) => sent,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -706,9 +868,18 @@ async fn set_layers<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args)
         Ok(ty) => ty,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    // Layers sent without a wrap keep the type's wrapping.
-    let assembly = match (keeps_wrap, assembly_of(&ty)) {
-        (true, Ok(before)) => assembly.with_wrapping(before.wrap()),
+    // Layers sent without a wrap keep the type's wrapping, and without a vertical structure its
+    // vertical structure.
+    let before = assembly_of(&ty).ok();
+    let assembly = match (keeps_wrap, &before) {
+        (true, Some(before)) => assembly.with_wrapping(before.wrap()),
+        _ => assembly,
+    };
+    let assembly = match (keeps_vertical, &before) {
+        (true, Some(before)) => match keeping_vertical(&assembly, before) {
+            Ok(kept) => kept,
+            Err(refusal) => return Ok(Err(refusal)),
+        },
         _ => assembly,
     };
     let changed = match with_assembly(ty, &assembly) {
@@ -831,8 +1002,12 @@ async fn join<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
                 "A mitre has no wall that runs through: the two meet on it.".to_owned(),
             ));
         }
-        // A mitre at a corner is the default: nothing is kept.
-        (Some(Meeting::Corner), JoinKind::Mitre) => None,
+        // A mitre at a corner is kept: a corner with no choice is a butt, the wall there first
+        // running through (piece A259, as the other program's default join).
+        (Some(Meeting::Corner), JoinKind::Mitre) => Some(Choice {
+            kind: JoinKind::Mitre,
+            first: None,
+        }),
         (Some(_), kind) => Some(Choice {
             kind,
             first: Some(first.to_string()),
@@ -888,36 +1063,53 @@ async fn join_end<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     run.put_checked(&record).await
 }
 
-async fn wall_wrap<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
-    let id = match need(args.element.clone(), "a wall") {
-        Ok(id) => id,
+/// `wall.wrap`: a wall's wrapping switched on or off at one end, as the other program's control
+/// by each end of a chosen wall (read from its 2027 on 12 Dec 2026). Its type says which side
+/// wraps; where the type does not wrap at ends it is refused in that program's words, as there.
+/// A stacked wall's parts each read their own type, so it is not refused for its stacked type.
+async fn wall_wrap<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {
+    let sent = (|| {
+        let id = need(args.element.clone(), "a wall")?;
+        let at = need(args.at.clone(), "an end: start or end")?;
+        let end = WallEnd::from_key(&at)
+            .ok_or_else(|| format!("{at:?} is not an end of a wall: start or end."))?;
+        let wrap = need(args.wrap, "whether that end wraps")?;
+        Ok::<_, String>((id, end, wrap))
+    })();
+    let (id, end, wrap) = match sent {
+        Ok(sent) => sent,
         Err(refusal) => return Ok(Err(refusal)),
     };
     let wall = match layered_wall(run, &id).await? {
         Ok(wall) => wall,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let changed = (|| {
-        let mut own = OwnWrap::from_json(wall.recipe.args.get(WRAPPING))
-            .map_err(|e| format!("{}: {e}", wall.name))?;
-        if args.ends.is_none() && args.inserts.is_none() {
-            return Err("This command needs a wrapping at ends or at inserts.".to_owned());
+    let Some(type_id) = construct_regen::parameters::type_of(&wall) else {
+        return Ok(Err(format!("{} names no wall type.", wall.name)));
+    };
+    let ty = match records::read_type(run.txn, run.project, run.document, &type_id, context).await?
+    {
+        Ok(ty) => ty,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if !is_stacked_type(&ty) {
+        let ends = match assembly_of(&ty) {
+            Ok(assembly) => assembly.wrap().ends,
+            Err(e) => return Ok(Err(why(e))),
+        };
+        if ends == AtEnds::None {
+            return Ok(Err("End wrapping is disabled in wall type.".to_owned()));
         }
-        // `type` reads the type's own again.
-        if let Some(ends) = &args.ends {
-            own.ends = (ends != "type").then(|| at_ends(ends)).transpose()?;
-        }
-        if let Some(inserts) = &args.inserts {
-            own.inserts = (inserts != "type")
-                .then(|| at_inserts(inserts))
-                .transpose()?;
-        }
-        Ok::<_, String>(with_arg(&wall, WRAPPING, own.to_json()))
-    })();
-    match changed {
-        Ok(record) => run.put_claimed(&record).await,
-        Err(refusal) => Ok(Err(refusal)),
     }
+    let mut own = match OwnWrap::from_json(wall.recipe.args.get(WRAPPING)) {
+        Ok(own) => own,
+        Err(e) => return Ok(Err(format!("{}: {e}", wall.name))),
+    };
+    if let Some(slot) = own.off.get_mut(end.index()) {
+        *slot = !wrap;
+    }
+    let record = with_arg(&wall, WRAPPING, own.to_json());
+    run.put_claimed(&record).await
 }
 
 /// A point from two typed lengths.
@@ -999,7 +1191,9 @@ fn arc_of(
 }
 
 /// Whether the builders take a drawn wall's filled recipe, read the way they read it: the build
-/// failure, in their words, if not.
+/// failure, in their words, if not. A layered wall's solids are worked out here too, so a wall no
+/// taller than its type's regions allow is refused when drawn or lowered, in the other program's
+/// words, not only when built (job 28.35).
 fn builds(filled: &Recipe) -> Result<(), GeometryError> {
     if arc::is_arc(filled) {
         return arc::ArcWall::of(filled)
@@ -1009,7 +1203,10 @@ fn builds(filled: &Recipe) -> Result<(), GeometryError> {
     if stack::is_stacked(filled) {
         return stack::Stacked::of(filled).map(|_| ());
     }
-    Layered::of(filled).map(|_| ())
+    Layered::of(filled).and_then(|wall| {
+        construct_regen::wall_regions::columns(&wall)?;
+        construct_regen::kernel::attach_holds(&wall)
+    })
 }
 
 async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {
@@ -1216,8 +1413,23 @@ pub fn assembly_args(assembly: &Assembly) -> serde_json::Value {
         .layers()
         .iter()
         .map(|layer| {
-            json!({ "function": layer.function, "thickness": layer.thickness.to_string(),
-                    "material": layer.material.as_str(), "wraps": layer.wraps })
+            let mut sent = json!({ "function": layer.function, "thickness": layer.thickness.to_string(),
+                    "material": layer.material.as_str(), "wraps": layer.wraps });
+            if let Some(object) = sent.as_object_mut() {
+                if layer.priority != layer.function.priority() {
+                    object.insert("priority".to_owned(), json!(layer.priority));
+                }
+                if layer.structural {
+                    object.insert("structural".to_owned(), json!(true));
+                }
+                if layer.variable {
+                    object.insert("variable".to_owned(), json!(true));
+                }
+                if !layer.extends.is_none() {
+                    object.insert("extends".to_owned(), json!(layer.extends.key()));
+                }
+            }
+            sent
         })
         .collect();
     let mut args = json!({
@@ -1236,7 +1448,50 @@ pub fn assembly_args(assembly: &Assembly) -> serde_json::Value {
             json!({ "ends": wrap.ends.key(), "inserts": wrap.inserts.key() }),
         );
     }
+    if let Some(sent) = vertical_args(assembly)
+        && let Some(object) = args.as_object_mut()
+    {
+        object.insert("vertical".to_owned(), sent);
+    }
     args
+}
+
+/// A type's vertical structure as `wall.type.layers` takes it, only what is not its default: its
+/// Sample Height where it is not 6000 mm, its cut-off height where it is not half that, its
+/// regions where its layers change up its height. `None` when all three are their defaults.
+fn vertical_args(assembly: &Assembly) -> Option<serde_json::Value> {
+    let mut sent = serde_json::Map::new();
+    if assembly.sample() != SAMPLE {
+        sent.insert("sample".to_owned(), json!(assembly.sample().to_string()));
+    }
+    if assembly.cutoff() != vertical::half(assembly.sample()) {
+        sent.insert("cutoff".to_owned(), json!(assembly.cutoff().to_string()));
+    }
+    if !assembly.regions().is_empty() {
+        let rise = |rise: &Rise| match rise.from {
+            Edge::Base => json!({ "base": rise.by.to_string() }),
+            Edge::Top => json!({ "top": rise.by.to_string() }),
+        };
+        let regions: Vec<serde_json::Value> = assembly
+            .regions()
+            .iter()
+            .map(|region| {
+                let mut one = json!({
+                    "layer": region.layer,
+                    "across": region.across.map(|depth| depth.to_string()),
+                    "up": region.up.iter().map(rise).collect::<Vec<_>>(),
+                });
+                if !region.extends.is_none()
+                    && let Some(object) = one.as_object_mut()
+                {
+                    object.insert("extends".to_owned(), json!(region.extends.key()));
+                }
+                one
+            })
+            .collect();
+        sent.insert("regions".to_owned(), json!(regions));
+    }
+    (!sent.is_empty()).then_some(serde_json::Value::Object(sent))
 }
 
 /// The `wall.type.create` arguments that make construct-walls' default wall types, in their order,

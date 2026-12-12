@@ -146,6 +146,7 @@ pub async fn read_warnings<R: Reader>(
     model.dimensions =
         crate::cloud::dimensions::measured_warnings(reader, project, document).await?;
     model.railings = crate::cloud::railings::measured_warnings(reader, project, document).await?;
+    model.floors = crate::cloud::floor_overlap::overlap_warnings(reader, project, document).await?;
     Ok(WarningsView {
         warnings: warnings_by(Tools::rules(), &model)
             .into_iter()

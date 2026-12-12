@@ -1164,16 +1164,32 @@ async fn listed_curtains<T: Txn>(
     document: &Id,
     keep: impl Fn(&Element) -> bool,
 ) -> Result<Vec<Element>, StoreError> {
-    let Ok(kind) = Id::parse(CURTAIN_KIND) else {
+    listed_of_kind(txn, project, document, CURTAIN_KIND, keep).await
+}
+
+/// The elements of `document` of the kind `kind` that `keep` keeps, each read as it is now, found
+/// as [`listed_systems_on`] finds the curtains: the regenerator's list of that kind as far as its
+/// cursor, and every element an entry after the cursor wrote, so a command reads those and not
+/// every record (construct-api's `replay_work` holds drawing a wall to that). An element of
+/// another kind that such an entry wrote is offered to `keep` too: `keep` checks the kind where
+/// that matters.
+pub(crate) async fn listed_of_kind<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    kind: &str,
+    keep: impl Fn(&Element) -> bool,
+) -> Result<Vec<Element>, StoreError> {
+    let Ok(kind) = Id::parse(kind) else {
         return Ok(Vec::new());
     };
-    let mut curtains = BTreeSet::new();
+    let mut listed = BTreeSet::new();
     for (key, _) in txn
         .scan(&keys::list::kind(project, document, &kind))
         .await?
     {
         if let Some(keys::Place::Kind { element, .. }) = keys::Place::parse(&key) {
-            curtains.insert(element);
+            listed.insert(element);
         }
     }
     let cursor = keys::Place::Regenerated {
@@ -1185,11 +1201,11 @@ async fn listed_curtains<T: Txn>(
     for entry in read_log(txn, &scope, through, head).await? {
         if entry.target == *document {
             let written = entry.changes.into_iter().filter(|c| c.after.is_some());
-            curtains.extend(written.map(|change| change.piece));
+            listed.extend(written.map(|change| change.piece));
         }
     }
     let mut found = Vec::new();
-    for element in curtains {
+    for element in listed {
         let now = records::read_element(txn, project, document, &element).await?;
         if let Some((_, record)) = now.filter(|(_, record)| keep(record)) {
             found.push(record);

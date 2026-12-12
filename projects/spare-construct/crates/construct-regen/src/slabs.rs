@@ -39,9 +39,9 @@ use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{Definition, Units, Value};
 use construct_slabs::{
     SlabError, ceiling_layers_of, ceiling_read_only, ceiling_shape_of, ceiling_shape_read_only,
-    filled as slabs_filled, grid_of, is_ceiling, is_floor, layer_read_only, layers_of, quantities,
-    read_only, reads_layers, shape_layer_quantities, shape_of, shape_quantities, shape_read_only,
-    slab_layers_of,
+    elevations_read_only, filled as slabs_filled, grid_of, is_ceiling, is_floor, layer_read_only,
+    layers_of, quantities, read_only, reads_layers, shape_layer_quantities, shape_of,
+    shape_quantities, shape_read_only, slab_layers_of,
 };
 use construct_types::ElementType;
 
@@ -136,6 +136,36 @@ pub fn read_only_view_cut(
             rows.extend(shape_read_only(&shape_quantities(&shape, &layers)?)?);
         }
         Ok::<_, SlabError>(rows)
+    })();
+    rows.map_or_else(
+        |_| Vec::new(),
+        |rows| {
+            rows.into_iter()
+                .map(|(def, value)| shown(&def, value, units))
+                .collect()
+        },
+    )
+}
+
+/// A floor's four elevations as a page shows them ([`construct_slabs::elevations_read_only`]):
+/// its top face at `top`, its level's elevation and its offset; without values while it slopes
+/// or its top is shape-edited. Not a floor, or one whose shape or type's layers cannot be read:
+/// none.
+#[must_use]
+pub fn elevations_view(
+    element: &Element,
+    ty: Option<&ElementType>,
+    top: construct_params::Length,
+    units: &Units,
+) -> Vec<ParameterView> {
+    if !is_floor(element) {
+        return Vec::new();
+    }
+    let rows = (|| {
+        let shape = shape_of(&element.recipe)?;
+        let layers = layers_of(ty.ok_or(SlabError::NotAFloor("it names no type".to_owned()))?)?;
+        let flat = shape.slope().is_none() && shape.top().is_none();
+        elevations_read_only(&layers, flat.then_some(top))
     })();
     rows.map_or_else(
         |_| Vec::new(),

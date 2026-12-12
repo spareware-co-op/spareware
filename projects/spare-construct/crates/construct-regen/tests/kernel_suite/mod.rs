@@ -33,6 +33,10 @@
     reason = "each test file that includes the suite runs the cases it needs"
 )]
 
+pub mod attached;
+pub mod extended;
+pub mod regions;
+pub mod slanted;
 pub mod stacked;
 
 use construct_model::geometry::{Built, Geometry, Mesh, Recipe};
@@ -1918,7 +1922,8 @@ fn parts_six_volumes(b: &Built) -> Vec<i128> {
 /// Two layered walls at an L and at a T, each built with its joints: each piece of each layer is
 /// a closed solid, and the pieces' volumes add up exactly to the joined shape's, so the two walls
 /// neither overlap nor leave a gap; the body asks the engine for each piece; the L's walls run to
-/// the outer corner (70, -70); the T's through wall is cut back for the stud in two pieces; the
+/// the outer corner (70, -70); the T's through wall is whole in its solids, as the other program
+/// builds a T (piece A259), and its plan's lining is cut back for the stud in two pieces; the
 /// display's outline is the joined outline.
 pub fn walls_joined_at_an_l_and_a_t_fill_the_joined_shape<E: Engine + Send + 'static>(
     make: impl Fn() -> E,
@@ -1927,7 +1932,7 @@ pub fn walls_joined_at_an_l_and_a_t_fill_the_joined_shape<E: Engine + Send + 'st
     let height = 2700_i128;
     for (case, walls, area, pieces) in [
         ("L", joined_l(), 3070 * 140 + 140 * 2930, [3, 3]),
-        ("T", joined_t(), 6000 * 140 + 140 * 2930, [4, 3]),
+        ("T", joined_t(), 6000 * 140 + 140 * 2930, [3, 3]),
     ] {
         let built: Vec<Built> = walls.iter().map(|w| built(&k, w)).collect();
         let mut six = 0;
@@ -1959,7 +1964,12 @@ pub fn walls_joined_at_an_l_and_a_t_fill_the_joined_shape<E: Engine + Send + 'st
     );
     let tee = joined_t();
     let through = built(&k, &tee[0]);
-    let lining: Vec<_> = through.displays[0].parts[..2]
+    assert_eq!(
+        through.displays[0].parts[0].outline,
+        vec![[-3000, -70], [3000, -70], [3000, -50], [-3000, -50]],
+        "its solids' lining runs through whole"
+    );
+    let lining: Vec<_> = through.displays[0].plan[..2]
         .iter()
         .map(|p| p.outline.clone())
         .collect();
@@ -4846,11 +4856,18 @@ pub fn joined_walls_at_any_angle_cut_their_pieces_in_cells<E: Engine + Send + 's
         assert_eq!(wall.args["joins"]["with"], json!(["B", "C"]), "{name}");
         let plan = Layered::of(wall).unwrap();
         let joints = plan.joined.clone().expect("the wall is joined");
-        let pieces: Vec<&Vec<[i64; 2]>> = joints.layers.iter().flatten().collect();
         assert_eq!(
             joints.layers.iter().map(Vec::len).collect::<Vec<_>>(),
             [1, 1, 2],
-            "{name}: the interior finish is cut back for the abutting structure"
+            "{name}: its plan's interior finish is cut back for the abutting structure"
+        );
+        // Its solids are the other program's: the through wall of a T whole (piece A259).
+        let solids = joints.solids();
+        let pieces: Vec<&Vec<[i64; 2]>> = solids.layers.iter().flatten().collect();
+        assert_eq!(
+            solids.layers.iter().map(Vec::len).collect::<Vec<_>>(),
+            [1, 1, 1],
+            "{name}: its solids are whole through the T"
         );
         let d = end.map(|c| c * mm);
         let seated: Vec<_> = elements
@@ -4889,11 +4906,10 @@ pub fn joined_walls_at_any_angle_cut_their_pieces_in_cells<E: Engine + Send + 's
             "{name}: nothing is subtracted"
         );
         let asked = body["layers"].as_array().unwrap();
-        assert_eq!(asked.len(), 4, "{name}: one asked layer per joined piece");
+        assert_eq!(asked.len(), 3, "{name}: one asked layer per joined piece");
         let mut exterior_corners = Vec::new();
         let mut joint_crossings = Vec::new();
-        for (at, ((layer, piece), count)) in asked.iter().zip(&pieces).zip([8, 8, 3, 5]).enumerate()
-        {
+        for (at, ((layer, piece), count)) in asked.iter().zip(&pieces).zip([8, 8, 8]).enumerate() {
             let outline: Vec<[i64; 3]> = serde_json::from_value(layer["extrude"].clone()).unwrap();
             assert_eq!(
                 outline.iter().map(|p| [p[0], p[1]]).collect::<Vec<_>>(),
@@ -4989,11 +5005,12 @@ pub fn joined_walls_at_any_angle_cut_their_pieces_in_cells<E: Engine + Send + 's
         }
         assert_eq!(
             joint_crossings,
-            [0, 1, 0, 0],
-            "{name}: the end jamb of the door by the L crosses the structure's mitre"
+            [0, 0, 0],
+            "{name}: no jamb crosses a joint's side: the wall runs square through the L, as the \
+             other program builds it, past the door's end jamb"
         );
-        assert_eq!(built.displays[0].parts.len(), 4, "{name}");
-        for at in 0..4 {
+        assert_eq!(built.displays[0].parts.len(), 3, "{name}");
+        for at in 0..3 {
             let six = pieces_six_volume(&part_mesh(&built.displays[0], at));
             assert!(six > 0, "{name}: piece {at} holds a volume");
         }
@@ -5199,12 +5216,12 @@ pub fn wrapped_wall(inserts: &str) -> Recipe {
 }
 
 /// A wall wrapped on the exterior at its free ends and at its inserts, with a door and a window:
-/// the cladding turns round both ends and into both openings (two jambs and a head at the door,
-/// and a sill at the window too), the cavity and the frame are cut back by the cladding's 20 mm,
-/// the lining is cut flush; the body lists each layer's own cutters; and nothing is lost or
-/// doubled: the parts' volumes add up to the wall less the two openings, exactly. Wrapped on both
-/// sides, the lining turns too and the frame is cut back from each side to its middle. Wrapping
-/// nothing at inserts builds the openings as before.
+/// the cladding turns round both ends and into both openings at their two jambs only, never at a
+/// head or a sill (as the other program), the cavity is cut back by the cladding's 20 mm and the frame by
+/// as much as far as the wall's centre, flush beyond it; the lining is cut flush; the body lists
+/// each layer's own cutters; and nothing is lost or doubled: the parts' volumes add up to the wall
+/// less the two openings, exactly. Wrapped on both sides, the lining turns too and the two meet
+/// at the wall's centre. Wrapping nothing at inserts builds the openings as before.
 pub fn a_wall_wraps_at_its_free_ends_and_its_inserts<E: Engine + Send + 'static>(
     make: impl Fn() -> E,
 ) {
@@ -5212,7 +5229,7 @@ pub fn a_wall_wraps_at_its_free_ends_and_its_inserts<E: Engine + Send + 'static>
     let door = door_of(900, 2100, "x");
     let window = door_of(1000, 1000, "x");
     let whole = 6 * (4000 * 220 * 2700 - 900 * 220 * 2100 - 1000 * 220 * 1000);
-    for (inserts, cladding, lining) in [("exterior", 3 + 7, 1), ("both", 3 + 7, 1 + 7)] {
+    for (inserts, cladding, lining) in [("exterior", 3 + 4, 1), ("both", 3 + 4, 1 + 4)] {
         let wall = wrapped_wall(inserts);
         let cut = hosting(
             &k,
@@ -5225,8 +5242,7 @@ pub fn a_wall_wraps_at_its_free_ends_and_its_inserts<E: Engine + Send + 'static>
         let fine = &cut.displays[0];
         let materials: Vec<&str> = fine.parts.iter().map(|p| p.material.as_str()).collect();
         let count = |m: &str| materials.iter().filter(|&&x| x == m).count();
-        // The cladding: its strip, a turn at each end, and at each opening its jambs and head,
-        // and the window's sill.
+        // The cladding: its strip, a turn at each end, and at each opening its two jambs.
         assert_eq!(count("brick-clay"), cladding, "{inserts}: {materials:?}");
         assert_eq!(
             count("plasterboard-gypsum"),
@@ -5267,6 +5283,34 @@ pub fn a_wall_wraps_at_its_free_ends_and_its_inserts<E: Engine + Send + 'static>
         [980 * per, 1920 * per],
         "the cavity's opening grown 20 mm at each jamb"
     );
+    let frame: Vec<&Value> = body["grown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["layer"] == 2)
+        .collect();
+    // The frame is cut back by the cladding only from the exterior face to the wall's centre (y 0,
+    // the other program's at a door whose family has no closure plane) and flush beyond it.
+    let spans: Vec<[i64; 4]> = frame
+        .iter()
+        .map(|g| {
+            let points = g["extrude"].as_array().unwrap();
+            let along = |i: usize| -> Vec<i64> {
+                points
+                    .iter()
+                    .map(|p| p[i].as_i64().unwrap() / per)
+                    .collect()
+            };
+            let (xs, ys) = (along(0), along(1));
+            [
+                *xs.iter().min().unwrap(),
+                *xs.iter().max().unwrap(),
+                *ys.iter().min().unwrap(),
+                *ys.iter().max().unwrap(),
+            ]
+        })
+        .collect();
+    assert_eq!(spans, vec![[980, 1920, -110, 0], [1000, 1900, 0, 110]]);
     // Wrapping nothing at inserts: the openings cut flush, no own cutters, no turns in them.
     let flush = wrapped_wall("none");
     let plain = hosting(&k, &flush, &[hosted("D-1", &door, at(&k, [1000, -150, 0]))]);

@@ -31,10 +31,12 @@ const slFloorWith = (page, x) =>
     x * 6400,
   );
 for (const corners of [slFloorA, slFloorB]) {
-  await floorClicks(anna, [...corners, corners[0]]);
-  await anna.waitForSelector('#pv-side [data-floor-sketch="closed"]');
-  await anna.keyboard.press('Enter');
-  await anna.waitForSelector('#pv-side [data-floor-sketch="empty"]');
+  if (corners === slFloorB) {
+    await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+    await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
+  }
+  await sketchLoops(anna, [corners]);
+  await finishSketch(anna);
 }
 // Ben's page can build the second floor before the first: wait until it holds both, then read them.
 await ben.waitForFunction(

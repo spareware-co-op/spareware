@@ -296,7 +296,8 @@ fn every_kind_is_one_entry_with_its_own_name() {
             "room.redundant",
             "wall.overlap",
             "insert.crosses_joined_wall",
-            "ceiling.not_enclosed"
+            "ceiling.not_enclosed",
+            "floor.overlap"
         ]
     );
     assert_eq!(Severity::Warning.word(), "warning");

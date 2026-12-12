@@ -111,7 +111,10 @@ fn both(mesh: &Mesh, outline: &[[i64; 2]], deviation: i64) -> Vec<Display> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.to_vec(),
+            top: Vec::new(),
             parts: Vec::new(),
+            plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect()
 }

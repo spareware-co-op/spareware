@@ -75,6 +75,17 @@ function handleRows(piece) {
   return html;
 }
 
+/**
+ * Edit Type: the tool the button names (the first that edited the type when the palette was drawn)
+ * opens its Type Properties box on the type the button names. Nothing is asked again at the click:
+ * the selected element's parameters may be being read again then.
+ */
+// Named stack… so the live page's click guard (core/frame.js) lets it through.
+ACT.stackedittype = (button) => {
+  const entry = entries('typeEditors').find((one) => one.id === button.dataset.e);
+  if (entry) entry.open(button.dataset.a);
+};
+
 function propertiesPalette() {
   const piece = C.elements.get(S.sel);
   let html = '<div class="sec">';
@@ -96,6 +107,11 @@ function propertiesPalette() {
     const icon = ['wall', 'door', 'window'].includes(e.kind) ? e.kind : 'family';
     html += typeSel(icon, esc(e.kind), `<b>${esc(e.name)}</b>`);
     const view = paramsFor(piece);
+    // Edit Type, under the type as in the other program's palette: when a tool edits this type.
+    const editor = view?.type ? entries('typeEditors').find((entry) => entry.edits(view)) : null;
+    if (editor) {
+      html += `<div class="pad"><button class="btn sm" data-act="stackedittype" data-e="${esc(editor.id)}" data-a="${esc(view.type.id)}">Edit Type</button></div>`;
+    }
     html += `<table class="props">${whereRow(e)}${prow('Level', esc(late.levelName(e)))}${prow('Recipe', `<span class="mono">${esc(e.recipe.op)}</span>`)}`;
     if (view) html += prow('Category', esc(view.category?.name || 'None')) + prow('Type', typeCell(view));
     if (shape) {
@@ -186,7 +202,7 @@ function drawPlanNow() {
   // Under the elements (register.layers): the server's picture of the open view, then grids and planes.
   for (const layer of entries('layers')) if (layer.under) shapes += layer.under(scale);
   // A layer that shows something in place of the plan (register.layers, `replaces`) leaves the elements out.
-  const replaced = entries('layers').some((layer) => layer.replaces?.());
+  const replaced = planReplaced();
   const ghost = (piece) => {
     if (!replaced && piece.shape && inThisPlan(piece.el)) shapes += outlineOf(piece, 'ln fn dsh stack-ghost');
   };
@@ -229,10 +245,16 @@ function drawPlanNow() {
     const box = around(piece);
     let group = S.sel === e.id ? RC(box.x - 100, box.y - 100, box.w + 200, box.d + 200, 'halo') : '';
     // A shape of several parts (a layered wall's layers) draws each in its material's cut colour,
-    // under its outline.
-    const parts = piece.shape.displays[0]?.parts;
+    // under its outline; where the plan's cut plane crosses it elsewhere than its outline as built
+    // (a slanted wall, register.planCuts), there, over what lies below the cut outside it.
+    const cut = firstAnswer('planCuts', (entry) => entry.cut(piece));
+    if (cut?.beyond) group += cut.beyond;
+    // A joined wall's plan pieces are its layers cleaned at its joints, its parts its solids
+    // (piece A259): the plan draws the first where there are any.
+    const display = piece.shape.displays[0];
+    const parts = cut ? cut.parts : display?.plan?.length ? display.plan : display?.parts;
     if (parts?.length) group += partsOf(piece, parts);
-    group += outlineOf(piece, `body ${parts?.length ? 'layered' : paint}${S.sel === e.id ? ' sel' : ''}`);
+    group += outlineOf(piece, `body ${parts?.length ? 'layered' : paint}${S.sel === e.id ? ' sel' : ''}`, cut?.outline, cut ? undefined : display?.lines);
     const claim = heldClaim(e.id);
     if (claim) {
       const theirs = claim.person !== C.me.person.id;
@@ -416,7 +438,12 @@ function placeWith(at, event) {
   else say(NOT_YET);
 }
 
+/** True while a layer shows something in place of the plan, such as a section opened (register.layers, `replaces`). */
+function planReplaced() {
+  return entries('layers').some((layer) => layer.replaces?.());
+}
+
 export {
-  claimedByOther, drawPlan, heldClaim, hint, plan, propertiesPalette, queueDraw, recipe, snap,
+  claimedByOther, drawPlan, heldClaim, hint, plan, planReplaced, propertiesPalette, queueDraw, recipe, snap,
   toModel,
 };

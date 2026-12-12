@@ -190,6 +190,10 @@ fn type_routes() -> Router<Shared> {
             get(columns),
         )
         .route(
+            "/api/projects/{project}/models/{model}/plan-cuts",
+            get(plan_cuts),
+        )
+        .route(
             "/api/projects/{project}/models/{model}/curtain-types",
             get(curtain_types),
         )
@@ -1119,6 +1123,18 @@ async fn columns(
     Ok(Json(
         app.service
             .columns(&person, &id(&project)?, &id(&model)?)
+            .await?,
+    ))
+}
+
+async fn plan_cuts(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .plan_cuts(&person, &id(&project)?, &id(&model)?)
             .await?,
     ))
 }

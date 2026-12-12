@@ -138,6 +138,15 @@ mod stair;
 
 pub use opening::Hosted;
 
+/// Whether an attached layered wall stands (the layered builder's `attach_holds`).
+///
+/// # Errors
+///
+/// The builder's refusal: `AttachedThrough`, `BadAttached`, or a piece that cannot be read.
+pub fn attach_holds(wall: &crate::wall_plan::Layered) -> Result<(), GeometryError> {
+    layered::attach_holds(wall)
+}
+
 use crate::arc::{self, ArcWall};
 use crate::families::{self, FamilySource};
 use crate::seating;
@@ -1041,6 +1050,9 @@ pub struct Opened {
     pub foot: i64,
     /// Its head, up from the wall's base.
     pub head: i64,
+    /// Where its own opening starts and ends along that axis, lowest first, not cut back to the
+    /// wall's ends: the hole it makes in a joined wall's face as built (piece A259).
+    pub reach: [i64; 2],
 }
 
 /// Where the elements `hosted` cut openings in `host`, one [`Opened`] each, in the order of their
@@ -1107,6 +1119,7 @@ pub fn openings(
         .iter()
         .map(|cut| {
             let ([from, to], [foot, head]) = cut.stretch();
+            let [own_from, own_to] = cut.run();
             Ok(Opened {
                 key: cut.key().to_owned(),
                 noun: cut.noun(),
@@ -1115,6 +1128,7 @@ pub fn openings(
                 high: units.to_q0(to, true)?,
                 foot: units.to_q0(foot, false)?,
                 head: units.to_q0(head, true)?,
+                reach: [units.to_q0(own_from, false)?, units.to_q0(own_to, true)?],
             })
         })
         .collect()
@@ -1437,14 +1451,20 @@ impl<E: Engine> Kernel<E> {
                 deviation: 0,
                 mesh: fine,
                 outline: outline.clone(),
+                top: Vec::new(),
                 parts: Vec::new(),
+                plan: Vec::new(),
+                lines: Vec::new(),
             },
             Display {
                 lod: 1,
                 deviation: opening::deviation(&cuts, units),
                 mesh: coarse,
                 outline,
+                top: Vec::new(),
                 parts: Vec::new(),
+                plan: Vec::new(),
+                lines: Vec::new(),
             },
         ];
         Ok(Built {

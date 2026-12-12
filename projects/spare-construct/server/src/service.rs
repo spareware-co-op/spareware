@@ -953,6 +953,26 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         let mut view = context
             .view_cut(&record, ty.as_ref(), &cuts)
             .map_err(Refusal::Bad)?;
+        // A floor's four elevations, from its top face's height as its level stands now.
+        if construct_regen::floor_plan::is_floor(&record.recipe)
+            && let Ok(placed) = construct_regen::levels::placed(
+                &mut snapshot,
+                project,
+                model,
+                &record,
+                records::At::Now,
+            )
+            .await?
+            && let Some(top) = placed.elevation
+        {
+            view.parameters
+                .extend(construct_regen::slabs::elevations_view(
+                    &record,
+                    ty.as_ref(),
+                    top,
+                    &context.units,
+                ));
+        }
         // A wall's length, area and volume, openings taken out and joints made, and each layer's
         // volume, worked out of the document as it stands and never stored.
         view.parameters.extend(
@@ -1247,6 +1267,24 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         cloud::floors::read_floor_types(&mut snapshot, project, model)
             .await?
             .map_err(Refusal::Bad)
+    }
+
+    /// Every floor plan's cut plane in a model, for what the plan draws at it (a slanted wall's
+    /// cut, job 28.32); needs `model.read`.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when the person may not read the model or the store fails.
+    pub async fn plan_cuts(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+    ) -> Result<Vec<cloud::stairs::PlanCutView>, Refusal> {
+        self.require(person, "model.read", Target::Model(project, model))
+            .await?;
+        let mut snapshot = self.kv.snapshot().await?;
+        Ok(cloud::plan_cuts::read_plan_cuts(&mut snapshot, project, model).await?)
     }
 
     /// A model's column types and columns, for the page's column tool and the read-only view: each

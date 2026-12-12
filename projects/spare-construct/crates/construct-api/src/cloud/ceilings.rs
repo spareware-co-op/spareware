@@ -16,8 +16,8 @@
 //! | `ceiling.type.duplicate` | `type`, `new`, `name` | A copy of the ceiling type, as `type.duplicate` |
 //! | `ceiling.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a ceiling is of it |
 //! | `ceiling.defaults` | none (`{}`) | Each of construct-slabs' default ceiling types the document lacks, as `ceiling.type.create` makes one |
-//! | `ceiling.create` | `element`, `name` (default the ID), `type`, `level`, `offset` (default `0`), `boundary` or `at`, `grid` (optional) | A new ceiling |
-//! | `ceiling.boundary` | `element`, `boundary` or `at` | The ceiling: its outline |
+//! | `ceiling.create` | `element`, `name` (default the ID), `type`, `level`, `offset` (default `0`), `boundary`, `lines` or `at`, `grid` (optional) | A new ceiling |
+//! | `ceiling.boundary` | `element`, `boundary`, `lines` or `at` | The ceiling: its outline |
 //! | `ceiling.grid` | `element`, `grid`: `{"width","depth","origin":[x, y],"angle":degrees}` | The ceiling: its grid pattern, set or changed |
 //! | `ceiling.grid.clear` | `element` | The ceiling: its grid taken away |
 //! | `ceiling.shape.*` | see `shape` | The ceiling: its top face shape-edited by points, split lines and supports, or reset (piece A121) |
@@ -27,7 +27,9 @@
 //! point `[x, y]` of typed text inside a room's walls: the outline is the loop of walls round it
 //! on the ceiling's level, found by the very search a room uses ([`construct_rooms::find`]) at the
 //! walls' faces, with its island walls as holes, and written as an ordinary boundary (it does not
-//! follow the walls afterwards). Exactly one of the two is given. A point not enclosed, or on a
+//! follow the walls afterwards). `lines` is sketch mode's loose lines, read as a floor's are
+//! (`sketch_lines`, piece A245), each side named by its line. Exactly one of the
+//! three is given. A point not enclosed, or on a
 //! wall, is refused in the search's words.
 //!
 //! `grid`: `width` and `depth` are a tile's size along the pattern's x and y axes (typed
@@ -73,6 +75,8 @@ use crate::cloud::floors::{
     Answer, BoundaryArgs, LayerArgs, Run, layers, layers_args, length, need, plain_boundary, why,
 };
 use crate::cloud::params::ParamTool;
+use crate::cloud::sketch_lines::{self, LineArgs};
+use crate::cloud::ties;
 use crate::cloud::tool::Tool;
 use crate::cloud::walls::{MaterialView, materials_view};
 use crate::cloud::{levels, params};
@@ -84,8 +88,8 @@ use construct_regen::levels as placing;
 use construct_regen::parameters::{self as records, At, Context, TYPE_KIND};
 use construct_slabs::{
     Boundary, Grid, Point, Ring, area, ceiling_boundary, ceiling_layers_of, ceiling_record,
-    default_ceiling_types, grid_of, is_ceiling, new_ceiling_type, with_ceiling_boundary,
-    with_ceiling_layers, with_grid,
+    default_ceiling_types, grid_of, is_ceiling, new_ceiling_type, ties_of, with_ceiling_boundary,
+    with_ceiling_layers, with_ceiling_ties, with_grid,
 };
 use construct_types::{ElementType, TypeError, Types};
 use kit_core::Id;
@@ -94,6 +98,7 @@ use kit_store::{Place, Reader, StoreError, Txn, to_row};
 use kit_sync::{Applied, Context as Ordered, Outcome};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
+use std::collections::BTreeMap;
 
 /// Every command here.
 pub const COMMANDS: [&str; 10] = [
@@ -193,6 +198,8 @@ struct Args {
     level: Option<Json>,
     offset: Option<String>,
     boundary: Option<BoundaryArgs>,
+    /// Sketch mode's loose lines, in place of `boundary`.
+    lines: Option<Vec<LineArgs>>,
     /// A point inside a room's walls, typed text.
     at: Option<[String; 2]>,
     grid: Option<GridArgs>,
@@ -392,31 +399,33 @@ async fn defaults<T: Txn>(run: &mut Run<'_, T>, context: &Context) -> Answer {
 }
 
 /// A ceiling's outline from what a person sent: `boundary`, each corner's typed text read as a
-/// length and checked by construct-slabs with its area held exactly, or `at`, the loop of walls
-/// round a point of the level `level`. The inner error is the refusal, in words, after `name`.
+/// length and checked by construct-slabs with its area held exactly, `lines`, sketch mode's loose
+/// lines, or `at`, the loop of walls round a point of the level `level`. The inner error is the
+/// refusal, in words, after `name` (a sketch's alone, in the other program's words).
 async fn outline<T: Txn>(
     run: &mut Run<'_, T>,
     name: &str,
     level: &Id,
-    boundary: Option<BoundaryArgs>,
-    at: Option<[String; 2]>,
-) -> Result<Result<Boundary, String>, StoreError> {
-    let plain = match (boundary, at) {
-        (Some(_), Some(_)) => {
+    sent: (
+        Option<BoundaryArgs>,
+        Option<Vec<LineArgs>>,
+        Option<[String; 2]>,
+    ),
+) -> Result<Result<(Boundary, BTreeMap<Id, Id>), String>, StoreError> {
+    let plain = match sent {
+        (None, Some(lines), None) => {
+            return Ok(sketch_lines::boundary(&lines, name).map(|b| (b, BTreeMap::new())));
+        }
+        (None, None, None) => {
             return Ok(Err(
-                "A ceiling's outline is a boundary or a point in a room, not both.".to_owned(),
+                "This command needs a boundary, a sketch's lines or a point in a room.".to_owned(),
             ));
         }
-        (None, None) => {
-            return Ok(Err(
-                "This command needs a boundary or a point in a room.".to_owned()
-            ));
-        }
-        (Some(sent), None) => match plain_boundary(sent) {
+        (Some(sent), None, None) => match plain_boundary(sent) {
             Ok(plain) => plain,
             Err(refusal) => return Ok(Err(refusal)),
         },
-        (None, Some([x, y])) => {
+        (None, None, Some([x, y])) => {
             let point = match (length(&x), length(&y)) {
                 (Ok(x), Ok(y)) => [x.steps(), y.steps()],
                 (Err(refusal), _) | (_, Err(refusal)) => return Ok(Err(refusal)),
@@ -436,10 +445,32 @@ async fn outline<T: Txn>(
                     let ring = |corners: &[construct_rooms::Corner]| -> Vec<Json> {
                         corners.iter().map(|c| json!({ "at": c.at })).collect()
                     };
-                    json!({
+                    let plain = json!({
                         "outer": ring(&found.outer),
                         "holes": found.holes.iter().map(|h| ring(h)).collect::<Vec<_>>(),
-                    })
+                    });
+                    let checked = Boundary::from_plain(&plain).and_then(|b| area(&b).map(|_| b));
+                    let boundary = match checked {
+                        Ok(boundary) => boundary,
+                        Err(e) => return Ok(Err(format!("{name}'s boundary: {e}"))),
+                    };
+                    // Each edge's wall (piece A173): the edge from corner k runs along corner k's
+                    // wall, the boundary keeping the search's corners in their order.
+                    let mut walls = BTreeMap::new();
+                    let found_rings = std::iter::once(&found.outer).chain(found.holes.iter());
+                    let rings = std::iter::once(Ring::Outer)
+                        .chain((0..boundary.holes().len()).map(Ring::Hole));
+                    for (ring, corners) in rings.zip(found_rings) {
+                        for ((edge, _), corner) in boundary
+                            .corners(ring)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .zip(corners)
+                        {
+                            walls.insert(edge, corner.wall.clone());
+                        }
+                    }
+                    return Ok(Ok((boundary, walls)));
                 }
                 Ok(None) => {
                     return Ok(Err(
@@ -449,9 +480,17 @@ async fn outline<T: Txn>(
                 Err(refusal) => return Ok(Err(refusal)),
             }
         }
+        _ => {
+            return Ok(Err(
+                "A ceiling's outline is one of a boundary, a sketch's lines or a point in a room."
+                    .to_owned(),
+            ));
+        }
     };
     let checked = Boundary::from_plain(&plain).and_then(|b| area(&b).map(|_| b));
-    Ok(checked.map_err(|e| format!("{name}'s boundary: {e}")))
+    Ok(checked
+        .map(|b| (b, BTreeMap::new()))
+        .map_err(|e| format!("{name}'s boundary: {e}")))
 }
 
 /// A grid from what a person sent, its origin at the lower left of `boundary`'s bounding box when
@@ -506,8 +545,13 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> 
         Ok(tie) => tie,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let boundary = match outline(run, &name, &tie.level, args.boundary, args.at).await? {
-        Ok(boundary) => boundary,
+    let line_ties = match args.lines.as_deref().map(sketch_lines::ties).transpose() {
+        Ok(ties) => ties.unwrap_or_default(),
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let sent = (args.boundary, args.lines, args.at);
+    let (boundary, walls) = match outline(run, &name, &tie.level, sent).await? {
+        Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
     let grid = match args
@@ -527,6 +571,17 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> 
         &boundary,
         grid.as_ref(),
     );
+    // Placed by a click in a room, each edge is tied to the wall it runs along; sketched, each line
+    // picked from a wall is tied to it while it lies on its face (piece A173).
+    let ties = if walls.is_empty() {
+        ties::still_on(run.txn, run.project, run.document, &boundary, &line_ties).await?
+    } else {
+        ties::tied_outline(run.txn, run.project, run.document, &boundary, &walls).await?
+    };
+    let record = match with_ceiling_ties(record, &ties) {
+        Ok(record) => record,
+        Err(e) => return Ok(Err(why(e))),
+    };
     if let Err(refusal) = buildable(run, &record).await? {
         return Ok(Err(refusal));
     }
@@ -599,11 +654,26 @@ async fn set_boundary<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Ok(None) => return Ok(Err(format!("{name} stands over no level."))),
         Err(e) => return Ok(Err(format!("{name}: {e}"))),
     };
-    let boundary = match outline(run, &name, &level, args.boundary, args.at).await? {
-        Ok(boundary) => boundary,
+    let line_ties = match args.lines.as_deref().map(sketch_lines::ties).transpose() {
+        Ok(ties) => ties,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let record = match with_ceiling_boundary(before, &boundary) {
+    let sent = (args.boundary, args.lines, args.at);
+    let (boundary, walls) = match outline(run, &name, &level, sent).await? {
+        Ok(found) => found,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    // Its ties (piece A173): found again from a room's walls, or those its sketch's lines carry or
+    // it held, each kept while its edge lies on its wall's face (an edge moved off it is untied).
+    let ties = if walls.is_empty() {
+        let held = line_ties.unwrap_or_else(|| ties_of(&before.recipe.args).unwrap_or_default());
+        ties::still_on(run.txn, run.project, run.document, &boundary, &held).await?
+    } else {
+        ties::tied_outline(run.txn, run.project, run.document, &boundary, &walls).await?
+    };
+    let record = match with_ceiling_boundary(before, &boundary)
+        .and_then(|record| with_ceiling_ties(record, &ties))
+    {
         Ok(record) => record,
         Err(e) => return Ok(Err(e.in_words("ceiling"))),
     };

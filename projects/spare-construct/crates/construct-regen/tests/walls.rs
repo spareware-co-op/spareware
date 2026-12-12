@@ -520,9 +520,10 @@ fn a_layered_walls_layers_are_read_from_its_type() {
     assert!(refused.message.contains("plain"), "{}", refused.message);
 }
 
-/// A wall's wrapping is filled from its type, each choice replaced by the wall's own where its
-/// record gives one, with each layer's flag and the core; a wall that wraps nothing is filled as
-/// before, with no `wrap`; a wall's own wrapping that does not read fails in words.
+/// A wall's wrapping is filled from its type, with each layer's flag and the core; a wall that
+/// wraps nothing is filled as before, with no `wrap`. The ends its own wrapping is switched off at
+/// are listed under `off`, start first, where its type wraps at ends, and nowhere else; an own
+/// wrapping that does not read (the old whole-wall choice among them) fails in words.
 #[test]
 fn a_walls_wrapping_is_filled_from_its_type_and_its_own() {
     use construct_walls::{AtEnds, AtInserts, Wrapping};
@@ -534,45 +535,58 @@ fn a_walls_wrapping_is_filled_from_its_type_and_its_own() {
         !filled.args.contains_key("wrap"),
         "the default partition wraps nothing"
     );
-    let wrapping = Wrapping {
+    let wrapped_type = |wrapping: Wrapping| {
+        let assembly = assembly_of(&ty).unwrap().with_wrapping(wrapping);
+        with_assembly(ty.clone(), &assembly).unwrap()
+    };
+    let both = wrapped_type(Wrapping {
         ends: AtEnds::Exterior,
         inserts: AtInserts::Both,
-    };
-    let assembly = assembly_of(&ty).unwrap().with_wrapping(wrapping);
-    let wrapped_type = with_assembly(ty.clone(), &assembly).unwrap();
-    let filled = walls::filled(&element.recipe, &context, &element, Some(&wrapped_type)).unwrap();
+    });
+    let filled = walls::filled(&element.recipe, &context, &element, Some(&both)).unwrap();
     assert_eq!(
         filled.args["wrap"],
         json!({ "core": [1, 2], "ends": "exterior", "inserts": "both",
                 "layers": [true, false, true] })
     );
-    // The wall's own choice over its type's, one at a time.
+    // Switched off at its end, then at both.
     let mut own = element.clone();
     own.recipe
         .args
-        .insert("wrapping".to_owned(), json!({ "inserts": "none" }));
-    let filled = walls::filled(&own.recipe, &context, &own, Some(&wrapped_type)).unwrap();
-    assert_eq!(filled.args["wrap"]["inserts"], "none");
-    assert_eq!(filled.args["wrap"]["ends"], "exterior");
-    // Its own wrapping where its type wraps nothing.
-    own.recipe
-        .args
-        .insert("wrapping".to_owned(), json!({ "ends": "interior" }));
-    let filled = walls::filled(&own.recipe, &context, &own, Some(&ty)).unwrap();
-    assert_eq!(filled.args["wrap"]["ends"], "interior");
-    assert_eq!(filled.args["wrap"]["inserts"], "none");
-    // Both its own choices none over a type that wraps: nothing wraps.
-    own.recipe.args.insert(
-        "wrapping".to_owned(),
-        json!({ "ends": "none", "inserts": "none" }),
+        .insert("wrapping".to_owned(), json!({ "off": ["end"] }));
+    let filled = walls::filled(&own.recipe, &context, &own, Some(&both)).unwrap();
+    assert_eq!(
+        filled.args["wrap"],
+        json!({ "core": [1, 2], "ends": "exterior", "inserts": "both",
+                "layers": [true, false, true], "off": ["end"] })
     );
-    let filled = walls::filled(&own.recipe, &context, &own, Some(&wrapped_type)).unwrap();
-    assert!(!filled.args.contains_key("wrap"));
     own.recipe
         .args
-        .insert("wrapping".to_owned(), json!({ "ends": "sideways" }));
-    let refused = walls::filled(&own.recipe, &context, &own, Some(&ty)).unwrap_err();
-    assert_eq!(refused.code, "BadWrapping");
+        .insert("wrapping".to_owned(), json!({ "off": ["start", "end"] }));
+    let filled = walls::filled(&own.recipe, &context, &own, Some(&both)).unwrap();
+    assert_eq!(filled.args["wrap"]["off"], json!(["start", "end"]));
+    // A type that wraps at inserts alone: the switch means nothing, and is not listed.
+    let inserts = wrapped_type(Wrapping {
+        ends: AtEnds::None,
+        inserts: AtInserts::Both,
+    });
+    let filled = walls::filled(&own.recipe, &context, &own, Some(&inserts)).unwrap();
+    assert_eq!(
+        filled.args["wrap"],
+        json!({ "core": [1, 2], "ends": "none", "inserts": "both",
+                "layers": [true, false, true] })
+    );
+    // A type that wraps nothing: no wrap at all.
+    let filled = walls::filled(&own.recipe, &context, &own, Some(&ty)).unwrap();
+    assert!(!filled.args.contains_key("wrap"));
+    for bad in [
+        json!({ "ends": "interior" }),
+        json!({ "off": ["sideways"] }),
+    ] {
+        own.recipe.args.insert("wrapping".to_owned(), bad);
+        let refused = walls::filled(&own.recipe, &context, &own, Some(&ty)).unwrap_err();
+        assert_eq!(refused.code, "BadWrapping");
+    }
 }
 
 /// Walls joined at an angle off every whole ratio keep, at their free ends, the corners their
@@ -792,6 +806,30 @@ async fn a_layered_walls_top_tie_is_filled_exactly() {
     );
 }
 
+/// Each solid piece's least and most stored length along `axis` (0 for x, 1 for y) in a filled
+/// `joins` argument's `solid` layers (piece A259), in grid steps.
+fn solid_reach(joins: &Json, axis: usize) -> Vec<(i64, i64)> {
+    let at = |v: &Json| -> i64 {
+        v.as_str()
+            .and_then(|t| t.rsplit(':').next())
+            .and_then(|n| n.parse().ok())
+            .unwrap()
+    };
+    let mut out = Vec::new();
+    for pieces in joins["solid"]["layers"].as_array().unwrap() {
+        for piece in pieces.as_array().unwrap() {
+            let v: Vec<i64> = piece
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| at(&p[axis]))
+                .collect();
+            out.push((*v.iter().min().unwrap(), *v.iter().max().unwrap()));
+        }
+    }
+    out
+}
+
 /// Through the log: two layered walls drawn to meet at an L are each built with their joint (the
 /// first built again when the second is drawn), and each `reads` row lists the other; a wall
 /// drawn to abut the first's side makes a T with it; a change to the second's type builds the
@@ -827,6 +865,24 @@ async fn walls_drawn_to_meet_are_joined_and_a_change_to_one_rebuilds_the_other()
         .map(|p| p[0].as_str().unwrap())
         .collect();
     assert!(lining.contains(&q0(4100 * 6400).as_str()), "{lining:?}");
+    // Its solids are plain butts (job 28.1, piece A259), as the other program builds them: every
+    // layer of W-1, the wall of the lower ID, runs to W-2's far face, and every layer of W-2 stops
+    // on one face of W-1; its plan's pieces stay cleaned by priority, above.
+    let through = solid_reach(&first, 0);
+    assert!(
+        !through.is_empty() && through.iter().all(|&(_, most)| most == 4100 * 6400),
+        "{through:?}"
+    );
+    let mut stops: Vec<i64> = solid_reach(&stack.joins("W-2").await, 1)
+        .iter()
+        .map(|&(least, _)| least)
+        .collect();
+    stops.dedup();
+    assert_eq!(stops.len(), 1, "{stops:?}");
+    assert_ne!(
+        first["solid"]["layers"], first["layers"],
+        "its plan is cleaned apart from its solids"
+    );
 
     stack
         .put(&wall("W-3", PARTITION, [2000, -3000], [2000, 0]))

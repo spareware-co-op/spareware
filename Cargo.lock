@@ -947,6 +947,8 @@ dependencies = [
  "kit-sync",
  "num-bigint",
  "num-integer",
+ "num-rational",
+ "num-traits",
  "serde",
  "serde_json",
  "tokio",
@@ -1020,6 +1022,8 @@ version = "0.0.0"
 dependencies = [
  "construct-model",
  "construct-regen",
+ "construct-slabs",
+ "kit-core",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -1201,6 +1205,7 @@ version = "0.0.0"
 dependencies = [
  "bolero",
  "construct-categories",
+ "construct-dimensions",
  "construct-materials",
  "construct-model",
  "construct-params",
@@ -1208,6 +1213,7 @@ dependencies = [
  "kit-core",
  "num-bigint",
  "num-integer",
+ "num-rational",
  "num-traits",
  "serde",
  "serde_json",
