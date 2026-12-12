@@ -19,6 +19,22 @@ console.log('\n   Curved walls, with a door along the arc');
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
 await roofHome(anna);
 await roofHome(ben);
+// The arc is round its centre only if the three points are exactly where they are aimed (a few
+// millimetres off the bow moves the centre by many more), and a free click lands where the pointer
+// is: each point is clicked, zoomed in, on a crossing of grid lines the server puts there, which go
+// once the wall is drawn.
+const arcGrids = [
+  ['G-arc0', 'ARC0', [-1500, 0], [-1500, 7000]],
+  ['G-arc1', 'ARC1', [-1900, 0], [-1900, 7000]],
+  ['G-arc2', 'ARC2', [-2500, 1500], [-500, 1500]],
+  ['G-arc3', 'ARC3', [-2500, 3500], [-500, 3500]],
+  ['G-arc4', 'ARC4', [-2500, 5500], [-500, 5500]],
+];
+await anna.evaluate((grids) => {
+  for (const [grid, name, [x0, y0], [x1, y1]] of grids) window.spare.edit('grid.create', { grid, name, x0: `${x0} mm`, y0: `${y0} mm`, x1: `${x1} mm`, y1: `${y1} mm` });
+}, arcGrids);
+for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), arcGrids);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
 const arcKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
@@ -27,16 +43,18 @@ await anna.waitForSelector('#pv-side select[data-key="wall-shape"]');
 await anna.locator('#pv-side select[data-key="wall-shape"]').selectOption('three');
 await anna.waitForSelector('#hint:has-text("Curved wall")');
 await anna.locator('#pv-side select[data-key="wall-type"]').selectOption({ label: 'Concrete 200' });
-for (const [x, y] of [[-1500, 1500], [-1500, 5500], [-1900, 3500]]) {
-  const at = await onPlan(anna, x, y);
-  await anna.mouse.click(at.x, at.y);
-}
+const arcMarks = [];
+for (const point of [[-1500, 1500], [-1500, 5500], [-1900, 3500]]) arcMarks.push(await cwClickZoomed(point));
 await shot(anna, 'anna-curved-wall-drawn');
 const arcWallOf = (known) =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.arc' && !known.includes(p.el.id))?.el.id;
 await ben.waitForFunction(arcWallOf, arcKnown);
 const arcWall = await ben.evaluate(arcWallOf, arcKnown);
 await anna.keyboard.press('Escape');
+await anna.evaluate((grids) => {
+  for (const [grid] of grids) window.spare.edit('grid.delete', { grid });
+}, arcGrids);
+for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => !document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), arcGrids);
 await ben.waitForFunction((id) => window.spare.elements.get(id)?.fill?.recipe?.args?.layers, arcWall);
 const arcCircle = await ben.evaluate((id) => {
   const args = window.spare.elements.get(id).el.recipe.args;
@@ -45,7 +63,7 @@ const arcCircle = await ben.evaluate((id) => {
 }, arcWall);
 check(
   Math.abs(arcCircle.cx - 3300) < 1 && Math.abs(arcCircle.cy - 3500) < 1 && Math.abs(arcCircle.r - 5200) < 1 && arcCircle.turn === 'right',
-  `Anna's curved wall is round (${arcCircle.cx}, ${arcCircle.cy}) mm, ${arcCircle.r} mm away, clockwise, and is in Ben's browser`,
+  `Anna's curved wall is round (${arcCircle.cx}, ${arcCircle.cy}) mm, ${arcCircle.r} mm away, clockwise, and is in Ben's browser (snaps ${JSON.stringify(arcMarks)})`,
 );
 // What a page draws of `id`: its outline's corners, each its distance from the arc's centre.
 const arcRadii = (page, id) =>
