@@ -489,7 +489,18 @@ const nvClicked = [
 const nvClickedRegion = await nvRegionOf(nvClicked);
 // ZZ is Zoom in region too.
 await nvType('zz');
-await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region')).catch(async (error) => {
+  const seen = await anna.evaluate(() => ({
+    hint: document.querySelector('#hint')?.textContent ?? null,
+    screen: S.screen,
+    view: S.view,
+    tool: S.tool,
+    focus: document.activeElement ? `${document.activeElement.localName}#${document.activeElement.id}.${document.activeElement.className}` : null,
+    dialog: !document.querySelector('#dlg')?.hidden,
+  }));
+  throw new Error(`FAILED: ZZ starts Zoom in region (${error.message.split('
+')[0]}; the page shows ${JSON.stringify(seen)})`);
+});
 await anna.mouse.click(...nvClicked[0]);
 await anna.mouse.click(...nvClicked[1]);
 await nvZoomedToRegion(nvClickedRegion);
