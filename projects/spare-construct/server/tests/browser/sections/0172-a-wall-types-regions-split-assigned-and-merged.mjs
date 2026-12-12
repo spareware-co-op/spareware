@@ -59,7 +59,8 @@ check(
 );
 await anna.fill('#dlg-b input[data-chg="walleasample"]', '8000');
 await anna.press('#dlg-b input[data-chg="walleasample"]', 'Tab');
-await anna.waitForFunction(() => document.querySelector('#dlg-b input[data-chg="walleasample"]')?.value === '8000');
+// The box takes it and writes it back in its own spelling, to a tenth, as Total thickness reads.
+await anna.waitForFunction(() => document.querySelector('#dlg-b input[data-chg="walleasample"]')?.value === '8000.0');
 await rgTool('split').click();
 await anna.waitForSelector('[data-act="stackwalleatool"][data-a="split"][aria-pressed="true"]');
 // Before any region tool the section draws the layers, by row: the structure is row 3.
