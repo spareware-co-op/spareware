@@ -243,9 +243,32 @@ export async function runSections(here = path.dirname(fileURLToPath(import.meta.
   if (saving && !process.env.STACK_SAVE) fail('STACK_SAVE is not set');
 
   // What a later section may use from the ones before the start: a name that a kept section
-  // declared, and that the sections to run mention.
-  const runText = sections.slice(first, last + 1).map((s) => source.slice(s.start, s.end)).join('\n');
-  const mentioned = (name) => new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?![\\w$])`).test(runText);
+  // declared, and that the sections to run mention, themselves or through a function kept from a
+  // section before the start, followed through the functions it names in turn (run 48956149065: a
+  // stretch from "Levels, on the page" used Anna's page only through asAnna, a function of "Types
+  // and parameters, on the page", and Anna was never signed in).
+  const nameIn = (text, name) => new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?![\\w$])`).test(text);
+  const keptFunctions = new Map();
+  for (const s of sections.slice(0, first)) {
+    for (const node of s.nodes) {
+      if ((node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') && node.id) {
+        keptFunctions.set(node.id.name, source.slice(node.start, node.end));
+      } else if (node.type === 'VariableDeclaration') {
+        for (const d of node.declarations) if (isFunction(d.init)) for (const name of bindings(d.id)) keptFunctions.set(name, source.slice(d.start, d.end));
+      }
+    }
+  }
+  let runText = sections.slice(first, last + 1).map((s) => source.slice(s.start, s.end)).join('\n');
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [name, text] of keptFunctions) {
+      if (!nameIn(runText, name)) continue;
+      runText += `\n${text}`;
+      keptFunctions.delete(name);
+      grew = true;
+    }
+  }
+  const mentioned = (name) => nameIn(runText, name);
 
   // The signed-in pages the sections to run can use, which the cut-down sections keep.
   const keptPages = [];
