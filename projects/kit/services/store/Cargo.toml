@@ -29,7 +29,7 @@ kit-ops = { path = "../../crates/kit-ops" }
 # What every store promises, as the one suite each store runs on itself (tests/promises.rs).
 kit-store = { path = "../../crates/kit-store", features = ["promises"] }
 kit-sync = { path = "../../crates/kit-sync" }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 # A folder of its own for each test of the file store's promises. MIT OR Apache-2.0.
 tempfile = "=3.27.0"
 tokio = { version = "=1.54.1", features = ["full"] }

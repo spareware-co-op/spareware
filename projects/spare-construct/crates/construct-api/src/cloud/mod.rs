@@ -107,6 +107,7 @@ pub mod stairs;
 pub mod text;
 pub mod tool;
 pub mod transaction;
+pub mod trimming;
 pub mod undo;
 pub mod view_templates;
 pub mod views;
@@ -156,4 +157,5 @@ tool::tools! {
     dimensions::AutoDimensionTool,
     beams::BeamTool,
     deleting::DeleteTool,
+    trimming::TrimTool,
 }

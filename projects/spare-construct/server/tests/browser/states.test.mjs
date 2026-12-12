@@ -289,6 +289,32 @@ test('a state saved before an edit to helpers.mjs is refused, with or without ca
   }
 });
 
+// 9b. A targeted run on a push (SECTION_STATES_TARGETED, SAVE_SECTIONS) runs its stretches one after
+// another on one folder of states. A stretch that starts on the seed must not throw away the states
+// the later stretches start on: main's run 47810105465 failed so, its first stretch (from "Before
+// signing in") emptying the folder before the second asked for the state after "Formulas, on the page".
+
+test('a targeted stretch from the seed keeps the states the later stretches start on', () => {
+  const t = madeUpTest();
+  try {
+    t.write('sections/0030-the-last-section.mjs', ["console.log('\\nThe last section');", 'const last = 3;', ''].join('\n'));
+    const whole = t.run({});
+    assert.equal(whole.status, 0, `${whole.stdout}${whole.stderr}`);
+    const targeted = { SECTION_STATES_TARGETED: '1' };
+    const first = t.run({ ...targeted, START_AT: 'Sign one person in', STOP_AT: 'Sign one person in' });
+    assert.equal(first.status, 0, `${first.stdout}${first.stderr}`);
+    assert.ok(fs.existsSync(path.join(t.states, stateName('A later section'), 'meta.json')), 'the state after the second section is still there');
+    const second = t.run({ ...targeted, START_AT: 'The last section', SECTIONS_RESTORED: '1' });
+    assert.equal(second.status, 0, `the later stretch starts on it: ${second.stdout}${second.stderr}`);
+    // A whole run from the seed (not targeted) still makes every state anew.
+    const fresh = t.run({ START_AT: 'Sign one person in', STOP_AT: 'Sign one person in' });
+    assert.equal(fresh.status, 0, `${fresh.stdout}${fresh.stderr}`);
+    assert.ok(!fs.existsSync(path.join(t.states, stateName('A later section'))), 'a run that is not targeted clears the old states');
+  } finally {
+    fs.rmSync(t.dir, { recursive: true, force: true });
+  }
+});
+
 // 10. The module a run writes beside the test is never left behind: a page error in signIn ends the
 // process with process.exit(1), which skips cleanup after the run.
 
@@ -329,4 +355,50 @@ test('the browser is closed before the closing line, and after the last section 
   } finally {
     fs.rmSync(t.dir, { recursive: true, force: true });
   }
+});
+
+// 9. A targeted run (select.mjs's TARGETED_STACK) starts stretches on main's states though a section
+// before them changed, and hands on every complete state it holds, less those from a red stretch on.
+
+test('a targeted carried state is taken though the test before it changed; never after another section or on another engine', () => {
+  const targeted = { ...want, targeted: true };
+  assert.equal(stateRefusal(meta, { ...targeted, testHash: 'h2' }), null);
+  assert.match(stateRefusal(meta, { ...targeted, label: 'S2' }), /saved after "S1"/);
+  assert.match(stateRefusal(meta, { ...targeted, code: 'abc123 kernel' }), /another engine/);
+  assert.match(stateRefusal(meta, { ...targeted, planBase: 'bbbb' }), /did not measure the change/);
+  // Targeted alone, without carried states, is no reason to take one from other code.
+  assert.match(stateRefusal(meta, { ...targeted, carried: false, testHash: 'h2' }), /saved from other code/);
+});
+
+const labels = ['L0', 'L1', 'L2', 'L3', 'L4', 'L5'];
+const named = labels.map((l) => stateName(l));
+
+test('a targeted run that passed hands on every complete state of a section still in the test', () => {
+  const at = folder([...named.map((n, i) => [n, i % 2 ? OLD : NEW]), ['s-removed', OLD]]);
+  fs.rmSync(path.join(at, named[5], 'meta.json'));
+  const { kept, left } = keepStates({ folder: at, names: named, targeted: true });
+  assert.deepEqual(kept, named.slice(0, 5));
+  assert.deepEqual(left.sort(), [named[5], 's-removed'].sort());
+});
+
+test('a targeted run with a red stretch leaves out the states from that stretch on', () => {
+  const at = folder(named.map((n) => [n, OLD]));
+  const { kept } = keepStates({ folder: at, names: named, targeted: true, failedFrom: 'L3' });
+  // The state after L2 (the one the red stretch started on) stays, so a later run starts there.
+  assert.deepEqual(kept, named.slice(0, 3));
+  assert.deepEqual(fs.readdirSync(at).sort(), named.slice(0, 3).sort());
+  // A red stretch at the first section leaves none.
+  const all = folder(named.map((n) => [n, OLD]));
+  assert.deepEqual(keepStates({ folder: all, names: named, targeted: true, failedFrom: 'L0' }).kept, []);
+});
+
+test('the keep command takes --targeted and --failed-from', () => {
+  const at = folder(named.map((n) => [n, OLD]));
+  const lines = [];
+  assert.equal(cli(['--keep', '--states', at, '--started', path.join(at, 'never'), '--targeted', '--failed-from', 'L4'], { names: named, print: (l) => lines.push(l) }), 0);
+  assert.deepEqual(fs.readdirSync(at).sort(), named.slice(0, 4).sort());
+  assert.equal(lines.at(-1), `4 of ${named.length} states kept`);
+  const none = folder(named.map((n) => [n, OLD]));
+  assert.equal(cli(['--keep', '--states', none, '--started', path.join(none, 'never'), '--targeted', '--failed-from', ''], { names: named, print: () => {} }), 0);
+  assert.equal(fs.readdirSync(none).length, named.length);
 });

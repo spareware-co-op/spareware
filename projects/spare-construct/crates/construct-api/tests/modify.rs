@@ -769,6 +769,148 @@ async fn floors_rooms_and_grids_move_and_copy_as_their_own_kinds() {
     assert_eq!(stack.record("G.2.1").await.unwrap().name, "C");
 }
 
+/// A stored length of a record's recipe, in grid steps.
+fn arg_steps(record: &Element, arg: &str) -> i64 {
+    match Stored::from_stored(record.recipe.args[arg].as_str().unwrap()) {
+        Some(Stored::Length(l)) => l.steps(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A wall's face aligned onto a grid line moves the wall square to it with the door and the
+/// opening it hosts, writing only the wall; the other wall stays; one undo takes it back. A line
+/// already on its reference, or not parallel to it, is refused in words.
+#[tokio::test]
+async fn a_wall_is_aligned_onto_a_grid_line_with_what_it_hosts() {
+    let stack = Stack::new().await;
+    a_house(&stack).await;
+    stack
+        .edit(
+            "grid.create",
+            json!({ "grid": "G-1", "name": "1", "x0": "-1 m", "y0": "2 m", "x1": "9 m", "y1": "2 m" }),
+        )
+        .await
+        .unwrap();
+    let door = stack.record("F-1").await.unwrap();
+    let other = stack.record("W-2").await.unwrap();
+    let before = cuts_of(&stack, "W-1").await;
+    let pieces = stack.rows("piece").await;
+    let align = json!({ "elements": ["W-1"], "reference": [["-1 m", "2 m"], ["9 m", "2 m"]],
+                        "line": [["5 m", "0"], ["1 m", "0"]] });
+    stack.edit("modify.align", align).await.unwrap();
+    let moved = stack.record("W-1").await.unwrap();
+    assert_eq!(point_of(&moved, "start"), [0, 2000 * MM]);
+    assert_eq!(point_of(&moved, "end"), [6000 * MM, 2000 * MM]);
+    assert_eq!(
+        stack.record("F-1").await.unwrap(),
+        door,
+        "the door follows unwritten"
+    );
+    assert_eq!(stack.record("W-2").await.unwrap(), other);
+    let after = cuts_of(&stack, "W-1").await;
+    for (key, [x, y, z]) in &before {
+        assert_eq!(after[key], [*x, y + 2000, *z], "{key}");
+    }
+    assert_eq!(
+        stack.state("anna").await.undo.map(|step| step.cmd),
+        Some("modify.align".to_owned())
+    );
+    let aligned = stack.rows("piece").await;
+    let there = json!({ "elements": ["W-1"], "reference": [["-1 m", "2 m"], ["9 m", "2 m"]],
+                        "line": [["5 m", "2 m"], ["1 m", "2 m"]] });
+    let refusals = [
+        (
+            there,
+            "That line is on the reference already: nothing moves.",
+        ),
+        (
+            json!({ "elements": ["W-1"], "reference": [["-1 m", "2 m"], ["9 m", "2 m"]],
+                    "line": [["0", "2 m"], ["6 m", "2001 mm"]] }),
+            "The line to align is not parallel to the reference: align lines that run the same \
+             way.",
+        ),
+    ];
+    for (args, refusal) in refusals {
+        assert_eq!(stack.edit("modify.align", args).await.unwrap_err(), refusal);
+    }
+    assert_eq!(stack.rows("piece").await, aligned);
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(stack.rows("piece").await, pieces);
+}
+
+/// An offset moves an element square to a line by a distance, to the side a point is on: a wall
+/// 500 mm on, and a grid line copied 3 m across under the next free name; a 3:4:5 line moves
+/// exactly; each one undo step.
+#[tokio::test]
+async fn an_offset_moves_or_copies_square_to_a_line() {
+    let stack = Stack::new().await;
+    a_house(&stack).await;
+    stack
+        .edit(
+            "modify.offset",
+            json!({ "elements": ["W-2"], "line": [["0", "4 m"], ["6 m", "4 m"]],
+                    "distance": "500 mm", "toward": ["3 m", "9 m"] }),
+        )
+        .await
+        .unwrap();
+    let wall = stack.record("W-2").await.unwrap();
+    assert_eq!(point_of(&wall, "start"), [0, 4500 * MM]);
+    assert_eq!(point_of(&wall, "end"), [6000 * MM, 4500 * MM]);
+    assert_eq!(
+        stack.state("anna").await.undo.map(|step| step.cmd),
+        Some("modify.offset".to_owned())
+    );
+
+    stack
+        .edit(
+            "grid.create",
+            json!({ "grid": "G-A", "name": "A", "x0": "0", "y0": "-1 m", "x1": "0", "y1": "9 m" }),
+        )
+        .await
+        .unwrap();
+    let grid = stack.record("G-A").await.unwrap();
+    stack
+        .edit(
+            "modify.offset",
+            json!({ "elements": ["G-A"], "line": [["0", "-1 m"], ["0", "9 m"]],
+                    "distance": "3 m", "toward": ["-50 mm", "0"], "copy": "K" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.record("G-A").await.unwrap(),
+        grid,
+        "the original stays"
+    );
+    let copy = stack.record("K.1").await.unwrap();
+    assert_eq!(copy.name, "B");
+    assert_eq!(arg_steps(&copy, "x0"), -3000 * MM);
+    assert_eq!(arg_steps(&copy, "x1"), -3000 * MM);
+    assert_eq!(arg_steps(&copy, "y0"), -1000 * MM);
+
+    // At 3:4:5 a 5 m offset is (-4 m, 3 m) exactly.
+    stack
+        .edit(
+            "grid.create",
+            json!({ "grid": "G-D", "name": "D", "x0": "0", "y0": "0", "x1": "3 m", "y1": "4 m" }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "modify.offset",
+            json!({ "elements": ["G-D"], "line": [["0", "0"], ["3 m", "4 m"]],
+                    "distance": "5 m", "toward": ["0", "1 m"] }),
+        )
+        .await
+        .unwrap();
+    let turned = stack.record("G-D").await.unwrap();
+    assert_eq!(
+        ["x0", "y0", "x1", "y1"].map(|arg| arg_steps(&turned, arg)),
+        [-4000 * MM, 3000 * MM, -1000 * MM, 7000 * MM]
+    );
+}
+
 /// Every refusal is in words and writes nothing.
 #[tokio::test]
 async fn a_modify_is_refused_in_words() {
@@ -816,6 +958,56 @@ async fn a_modify_is_refused_in_words() {
             "modify.copy",
             json!({ "elements": ["W-1"], "by": ["0", "0"], "copy": "C" }),
             "That would put every copy on its original.",
+        ),
+        (
+            "modify.align",
+            json!({ "elements": ["W-1"], "reference": [["0", "1 m"], ["1 m", "1 m"]],
+                    "line": [["0", "0"], ["1 m", "0"]], "copy": "C" }),
+            "modify.align moves: it makes no copy.",
+        ),
+        (
+            "modify.align",
+            json!({ "elements": ["W-1"], "line": [["0", "0"], ["1 m", "0"]] }),
+            "This command needs a reference line.",
+        ),
+        (
+            "modify.align",
+            json!({ "elements": ["W-1"], "reference": [["0", "1 m"], ["1 m", "1 m"]] }),
+            "This command needs the line to align.",
+        ),
+        (
+            "modify.align",
+            json!({ "elements": ["W-1"], "reference": [["1 m", "1 m"], ["1 m", "1 m"]],
+                    "line": [["0", "0"], ["1 m", "0"]] }),
+            "A direction needs a length.",
+        ),
+        (
+            "modify.offset",
+            json!({ "elements": ["W-1"], "line": [["0", "0"], ["6 m", "0"]],
+                    "toward": ["0", "1 m"] }),
+            "This command needs a distance.",
+        ),
+        (
+            "modify.offset",
+            json!({ "elements": ["W-1"], "line": [["0", "0"], ["6 m", "0"]], "distance": "0",
+                    "toward": ["0", "1 m"] }),
+            "An offset is a distance above zero.",
+        ),
+        (
+            "modify.offset",
+            json!({ "elements": ["W-1"], "line": [["0", "0"], ["6 m", "0"]], "distance": "1 m",
+                    "toward": ["9 m", "0"] }),
+            "The side to offset to is a point off the line, on that side.",
+        ),
+        (
+            "modify.offset",
+            json!({ "elements": ["W-1"], "distance": "1 m", "toward": ["0", "1 m"] }),
+            "This command needs the line to offset.",
+        ),
+        (
+            "modify.offset",
+            json!({ "elements": ["W-1"], "line": [["0", "0"], ["6 m", "0"]], "distance": "1 m" }),
+            "This command needs a point on the side to offset to.",
         ),
     ] {
         let refused = stack.edit(cmd, args).await.unwrap_err();
