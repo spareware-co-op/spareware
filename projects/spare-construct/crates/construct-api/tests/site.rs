@@ -2495,6 +2495,7 @@ async fn the_generic_commands_do_not_go_behind_a_sub_division() {
     }
     assert_eq!(stack.rows("piece").await, pieces);
     assert!(!stack.exists("S-9").await);
+}
 
 /// A site's import is one step: the `site.create` and the `site.points` and `site.breaklines`
 /// parts of that site sent right after it are taken back by one undo and put back by one redo. An
