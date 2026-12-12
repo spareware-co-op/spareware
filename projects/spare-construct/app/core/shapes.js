@@ -188,6 +188,8 @@ function fillAgain(model, into, seq, which = readsOwnRecords, first = null) {
   for (const [, piece] of picked) {
     piece.stale = true;
     piece.asked = (piece.asked || 0) + 1;
+    // An ask of it already out asks again when it comes back: that ask waits for the loads too.
+    piece.loadsFirst = first;
   }
   first.then(() => {
     for (const [id, piece] of picked) if (into.get(id) === piece) refill(model, into, id, piece);
@@ -226,6 +228,13 @@ async function refill(model, into, id, piece) {
   piece.filling = true;
   try {
     while (into.get(id) === piece) {
+      // Loads an entry that asked for it again goes behind (`fillAgain`) come first.
+      if (piece.loadsFirst) {
+        const loads = piece.loadsFirst;
+        await loads.catch(() => null);
+        if (piece.loadsFirst === loads) piece.loadsFirst = null;
+        if (into.get(id) !== piece) return;
+      }
       const asked = piece.asked;
       // While it is out, the entry that set this ask off (the newest that asked: `fillAgain`, or a
       // load that found an entry had asked); the browser test tells an entry's asks from another's by it.
