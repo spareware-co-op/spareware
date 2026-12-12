@@ -3,13 +3,15 @@
 // it: the element moves square to the reference, what it hosts with it. `modify.align`, one undo
 // step for each element lined up. With Multiple alignment the reference is kept for the next
 // element; otherwise the next click picks a new reference. Esc lets go of a reference, then ends
-// the tool. Works on what is under the pointer, not on the selection.
+// the tool. Works on what is under the pointer, not on the selection. A wall's end face picked
+// square to the reference moves that end alone, the wall growing or shrinking (piece A212).
 //
-// Prefer: wall faces or wall centres, which of a wall's lines a click takes when it is near both.
+// Prefer: which of a wall's lines along it a click anywhere on the wall takes: its centre line (the
+// default), its nearer finish face, its core's centre line or its nearer core face (lines.js).
 
 import { register } from '../../core/registry.js';
 import { say } from '../../core/state.js';
-import { hint } from '../../core/plan.js';
+import { hint, queueDraw } from '../../core/plan.js';
 import { STEPS_PER_MM } from '../../core/shapes.js';
 import { canEdit, manage, problem } from '../../core/problems.js';
 import { LABELS, V, choose_, describe, hintOf, modifyRibbon } from './common.js';
@@ -38,15 +40,25 @@ function place(at, event) {
   }
   const picked = lineAt(event, at, { prefer: V.prefer, along: reference.points });
   if (picked.why) {
+    // Nothing moves, and the tool goes back to its first pick, as the other program does; the
+    // reason is said in words, as every refusal here is.
     say(picked.why);
+    S.pend = null;
+    $('#hint').innerHTML = hint();
     return;
   }
   if (picked.id === reference.id) {
     say('Pick a line of another element to bring onto the reference.');
     return;
   }
-  manage('modify.align', { elements: [picked.id], reference: typedLine(reference.points), line: typedLine(picked.points) }, WHERE);
-  if (!V.multipleAlign) S.pend = null;
+  // A wall's end face, picked square to the reference: that end alone moves (piece A212).
+  const args =
+    picked.what === 'end'
+      ? { elements: [picked.id], reference: typedLine(reference.points), end: picked.end === 0 ? 'start' : 'end' }
+      : { elements: [picked.id], reference: typedLine(reference.points), line: typedLine(picked.points) };
+  manage('modify.align', args, WHERE);
+  // Multiple alignment, or Ctrl with the click, keeps the reference for the next.
+  if (!V.multipleAlign && !event.ctrlKey && !event.metaKey) S.pend = null;
   $('#hint').innerHTML = hint();
 }
 
@@ -59,6 +71,8 @@ document.addEventListener(
     event.stopImmediatePropagation();
     S.pend = null;
     $('#hint').innerHTML = hint();
+    // The reference's dashed line goes with it.
+    queueDraw();
   },
   true,
 );
@@ -77,8 +91,10 @@ function alignPanel() {
     `<input type="checkbox" data-chg="stackmodify" data-modify-field="multipleAlign" data-key="modify-multipleAlign"${V.multipleAlign ? ' checked' : ''} aria-label="Multiple alignment">`,
   );
   const prefer = choose_('prefer', 'Prefer', [
-    ['faces', 'Wall faces'],
     ['centres', 'Wall centres'],
+    ['faces', 'Wall faces'],
+    ['core-centres', 'Core centres'],
+    ['core-faces', 'Core faces'],
   ]);
   const picked = prow('Reference', referenceOf() ? '<span data-align-reference>picked</span>' : '<span class="faint">None yet: click one</span>');
   return `${typeSel('align', 'Modify', `<b>${LABELS.align}</b>`)}<table class="props" data-modify-tool="align">${picked}${multiple}${prefer}</table>${problem(WHERE)}`;
@@ -89,7 +105,8 @@ function referenceSvg() {
   const reference = referenceOf();
   if (!reference) return '';
   const [[ax, ay], [bx, by]] = reference.points.map((p) => p.map((v) => v / STEPS_PER_MM));
-  return `<line class="ln ap dd" data-align-reference-line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}"/>`;
+  // Drawn over what it was picked from, it takes no clicks: a click there is on the line beneath.
+  return `<line class="ln ap dd" data-align-reference-line pointer-events="none" x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}"/>`;
 }
 
 register.tools({ id: 'align', discipline: 'architecture', order: 190, place, commands: ['modify.align'] });

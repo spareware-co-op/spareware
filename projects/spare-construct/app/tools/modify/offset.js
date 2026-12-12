@@ -27,7 +27,7 @@ function place(at, event) {
     return;
   }
   // A wall's centre line: a click on either half of the wall offsets it to that side.
-  const picked = lineAt(event, at, { prefer: 'centres' });
+  const picked = lineAt(event, at, { only: ['centre', 'line'] });
   if (picked.why) {
     say(picked.why);
     return;
