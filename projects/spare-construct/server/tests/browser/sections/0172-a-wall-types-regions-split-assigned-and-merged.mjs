@@ -42,6 +42,12 @@ const rgPress = async (rect, fx, fy) => {
 };
 const rgTool = (key) => anna.locator(`[data-act="stackwalleatool"][data-a="${key}"]`);
 
+// Back from the Workshop to the plan, where the wall is, in both browsers.
+for (const page of [anna, ben]) {
+  await page.click('#b-disc');
+  await page.click('#disc-menu [data-a="architecture"]');
+  await page.waitForSelector(`#pv-canvas g.element[data-id="${layeredId}"]`);
+}
 await anna.keyboard.press('Escape');
 await pickWall(anna, layeredId);
 await rgOpen();
@@ -53,7 +59,8 @@ check(
 );
 await anna.fill('#dlg-b input[data-chg="walleasample"]', '8000');
 await anna.press('#dlg-b input[data-chg="walleasample"]', 'Tab');
-await anna.waitForFunction(() => document.querySelector('#dlg-b input[data-chg="walleasample"]')?.value === '8000');
+// The box takes it and writes it back in its own spelling, to a tenth, as Total thickness reads.
+await anna.waitForFunction(() => document.querySelector('#dlg-b input[data-chg="walleasample"]')?.value === '8000.0');
 await rgTool('split').click();
 await anna.waitForSelector('[data-act="stackwalleatool"][data-a="split"][aria-pressed="true"]');
 // Before any region tool the section draws the layers, by row: the structure is row 3.

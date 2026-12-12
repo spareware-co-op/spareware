@@ -1042,13 +1042,17 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
     let refused = stack.edit_as("ben", "wall.join", butt).await.unwrap_err();
     assert_eq!(refused, "anna is working on this.");
     stack.later();
-    // A mitre at a corner is kept, with no wall that runs through: a corner with no choice is a
-    // butt, the wall there first running through (piece A259).
+    // A mitre at a corner is kept, no wall running through: a corner with no choice is a butt
+    // (piece A259), so the mitre is a choice like any other.
     let mitre = json!({ "element": "W-1", "with": "W-2", "kind": "mitre" });
     stack.edit_as("ben", "wall.join", mitre).await.unwrap();
     assert_eq!(
         joining(&stack.record("W-1").await.unwrap()),
         Some(json!({ "with": { "W-2": { "kind": "mitre" } } }))
+    );
+    assert_eq!(
+        filled_joins(&stack, "W-1").await["through"].get("W-2"),
+        None
     );
     // Its display, the Wall Joins tool's Don't clean join, is kept beside the kind, which stays;
     // at a T too, where there is no kind to choose; `view` takes it away again.

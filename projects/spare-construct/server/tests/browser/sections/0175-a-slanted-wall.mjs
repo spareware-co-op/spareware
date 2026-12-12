@@ -77,12 +77,6 @@ const swlPick = async (page, id) => {
   await page.waitForFunction((w) => S.sel === w, id);
 };
 
-// Back from the Workshop to the plan, where the wall is, in both browsers.
-for (const page of [anna, ben]) {
-  await page.click('#b-disc');
-  await page.click('#disc-menu [data-a="architecture"]');
-  await page.waitForSelector(`#pv-canvas g.element[data-id="${layeredId}"]`);
-}
 await anna.keyboard.press('Escape');
 await pickWall(anna, layeredId);
 await anna.waitForSelector(swlRows());
