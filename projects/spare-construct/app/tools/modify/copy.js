@@ -4,7 +4,7 @@
 import { register } from '../../core/registry.js';
 import { say } from '../../core/state.js';
 import { hint } from '../../core/plan.js';
-import { APPLY, V, check, choose, chosen, copyKey, degreesOf, describe, displacement, field, hintOf, leave, lengthOf, mm, modifyRibbon, panel, pointOf, send } from './common.js';
+import { APPLY, check, choose, chosen, copyKey, degreesOf, describe, displacement, field, hintOf, leave, lengthOf, mm, modifyRibbon, modifyTab, panel, pointOf, send, V } from './common.js';
 
 describe('copy', 'copied', 'a copy');
 
@@ -55,7 +55,7 @@ hintOf('copy', () =>
       : '<b>Copy:</b> pick the base point, or type a distance and an angle.',
 );
 
-register.tools({ id: 'copy', discipline: 'architecture', order: 150, place, commands: ['modify.copy'] });
+register.tools({ id: 'copy', discipline: 'architecture', order: 150, place, tab: modifyTab('copy'), commands: ['modify.copy'] });
 register.ribbons({ id: 'copy', order: 1110, ribbon: (config) => modifyRibbon(config, 'copy') });
 register.palettes({
   id: 'copy',
