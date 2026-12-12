@@ -42,7 +42,7 @@ const V = {
   linear: 'spacing',
   radial: 'between',
   step: '60',
-  prefer: 'faces',
+  prefer: 'centres',
   multipleAlign: false,
   offsetDistance: '1000 mm',
   offsetCopy: true,
