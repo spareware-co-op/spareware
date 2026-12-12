@@ -125,10 +125,21 @@ const oeDraw = async (y, height, known) => {
   // Each end clicked with the plan zoomed in about it (a pixel 3 mm or less): on the plan fitted to
   // the whole level a pixel is many millimetres, and the snaps' reach of a few pixels took the end
   // to something drawn some 50 mm off.
-  await cwClickZoomed([oeX, y]);
-  await cwClickZoomed([oeX + 3000, y]);
+  // The wall runs between the points the snaps showed (a point of something drawn within their
+  // reach can hold a click a few millimetres off the one aimed at): each shown, on one level line
+  // 3000 mm long, within 5 mm of the point aimed at.
+  const marks = [await cwClickZoomed([oeX, y]), await cwClickZoomed([oeX + 3000, y])];
   await anna.keyboard.press('Escape');
-  const want = [oeX, y, oeX + 3000, y];
+  const ats = marks.map((m) => m.match(/ at (-?[\d.]+) (-?[\d.]+)$/)?.slice(1).map(Number) ?? null);
+  check(
+    ats.every(Boolean) &&
+      Math.abs(ats[0][1] - ats[1][1]) < 0.01 &&
+      Math.abs(ats[1][0] - ats[0][0] - 3000) < 0.01 &&
+      Math.abs(ats[0][0] - oeX) <= 5 &&
+      Math.abs(ats[0][1] - y) <= 5,
+    `the wall ${height} high is drawn on one level line 3000 mm long, where Anna aimed (${JSON.stringify(marks)})`,
+  );
+  const want = [...ats[0], ...ats[1]];
   const wall = await oeWallAlong(anna, 'Anna', known, want);
   check((await oeWallAlong(ben, 'Ben', known, want)) === wall, `the wall Anna drew ${height} high is in Ben's page`);
   return wall;
