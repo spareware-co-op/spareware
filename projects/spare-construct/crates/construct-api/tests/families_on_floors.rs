@@ -383,6 +383,54 @@ async fn what_would_meet_a_familys_void_is_refused_where_it_is_made() {
     }
 }
 
+/// A family turned on its floor is fitted again before it is kept (`family.turn`): a floor waste
+/// 100 mm square, 10 mm clear of the floor's edge or of an opening, turned 45 degrees reaches 70.7
+/// mm from its point and is refused in the words its floor's openings and shafts are fitted in,
+/// naming what it meets, and nothing is written; turned 90 degrees it is still clear, and kept.
+#[tokio::test]
+async fn a_family_turned_into_its_floors_edge_or_an_opening_is_refused() {
+    let stack = a_storey().await;
+    stack
+        .edit("family.place", place("FW-1", "F-1", "60 mm", "3 m"))
+        .await
+        .unwrap();
+    let before = stack.record("FW-1").await.unwrap();
+    stack
+        .refuses(
+            "family.turn",
+            json!({ "element": "FW-1", "turn": "45" }),
+            OVER_THE_EDGE,
+        )
+        .await;
+    assert_eq!(stack.record("FW-1").await.unwrap(), before);
+    stack
+        .edit("family.turn", json!({ "element": "FW-1", "turn": "90" }))
+        .await
+        .unwrap();
+
+    let opening =
+        json!({ "element": "O-1", "host": "F-1", "outline": rect(2060, 2900, 2300, 3100) });
+    stack.edit("opening.draw", opening).await.unwrap();
+    stack
+        .edit("family.place", place("FW-2", "F-1", "2 m", "3 m"))
+        .await
+        .unwrap();
+    let before = stack.record("FW-2").await.unwrap();
+    let refused = stack
+        .edit("family.turn", json!({ "element": "FW-2", "turn": "45" }))
+        .await
+        .unwrap_err();
+    assert!(
+        refused.contains("opening O-1") && refused.contains("family FW-2"),
+        "{refused}"
+    );
+    assert_eq!(stack.record("FW-2").await.unwrap(), before);
+    stack
+        .edit("family.turn", json!({ "element": "FW-2", "turn": "90" }))
+        .await
+        .unwrap();
+}
+
 /// A family moved within its floor is kept; moved past its floor's edge, it is refused in the
 /// builder's words before it is kept, and nothing is written; a floor turned 30 degrees with a
 /// family on it is kept, and both build.
