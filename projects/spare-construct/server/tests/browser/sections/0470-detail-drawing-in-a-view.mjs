@@ -62,10 +62,13 @@ await anna.locator('#pv-side select[data-key="detail-region-pattern"]').selectOp
 // faces took them. Zoomed in, the first two land on that wall's end and middle (7000, 9000 and
 // 9000, 9000 exactly) and the others a step of the increments from the one before; then zoom to fit.
 for (const corner of [[7000, 9000], [9000, 9000], [9000, 10000], [7000, 10000]]) await cwClickZoomed(corner);
-await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
-await anna.waitForTimeout(300);
 await anna.waitForSelector('#pv-side [data-detail-corners]:has-text("4 picked")');
 await anna.keyboard.press('Enter');
+// Zoom to fit only now: the button keeps the keyboard once clicked, and an Enter before this would
+// press it in place of making the region.
+await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.evaluate(() => document.activeElement?.blur());
+await anna.waitForTimeout(300);
 await dtHeld(anna, '(l) => l.regions.length === 1');
 await dtHeld(ben, '(l) => l.regions.length === 1');
 await ben.waitForSelector(dtGroup('region'));
