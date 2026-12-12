@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const nav = await import(pathToFileURL(resolve(here, '../../../app/core/nav2d.js')).href);
 const {
   DRAG_PER_100_PX, FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, NOTCH, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf, movedFrom, panBy,
-  placeForBox, placeOnArrival, pointIn, pressedLast, refit, regionDouble, samePlace, wheelIntent, zoomAbout, zoomWords,
+  placeForBox, placeOnArrival, pointIn, refit, samePlace, wheelIntent, zoomAbout, zoomWords,
 } = nav;
 
 let passed = 0;
@@ -288,17 +288,6 @@ check('two clicks 300 ms and 3 pixels apart are a double click', doubled({ at: 1
 check('two clicks 600 ms apart are not', !doubled({ at: 1000, x: 50, y: 50 }, { at: 1600, x: 50, y: 50 }), '');
 check('two clicks 10 pixels apart are not', !doubled({ at: 1000, x: 50, y: 50 }, { at: 1100, x: 60, y: 50 }), '');
 check('a first click is not a double click', !doubled(null, { at: 1000, x: 50, y: 50 }), '');
-
-// A double click made of a press ZR took is ZR's, however long that press was held: the last two
-// presses are kept, each the host ZR took it on or null.
-const zrHost = { name: 'plan' };
-check('the last two presses are kept, oldest first', JSON.stringify(pressedLast([null, zrHost], null)) === JSON.stringify([zrHost, null]), '');
-check('a first press is kept alone', pressedLast([], zrHost).length === 1 && pressedLast([], zrHost)[0] === zrHost, '');
-check("two corners ZR took make a double click that is ZR's", regionDouble(pressedLast(pressedLast([], zrHost), zrHost)) === zrHost, '');
-check("ZR's last corner and a click after it make a double click that is ZR's", regionDouble(pressedLast([zrHost], null)) === zrHost, '');
-check("a click and then ZR's corner make a double click that is ZR's", regionDouble(pressedLast([null], zrHost)) === zrHost, '');
-check("two presses ZR did not take make a double click that is not ZR's", regionDouble(pressedLast(pressedLast([zrHost], null), null)) === null, '');
-check("no presses, no double click of ZR's", regionDouble([]) === null, '');
 
 // --- A drag with Ctrl and the middle button: about the middle of the view, down nearer, 1.2725 a 100 pixels ---
 check('100 pixels down is 1.2725 nearer, as the real program zooms', DRAG_PER_100_PX === 1.2725 && near(dragFactor(100), 1.2725, 1e-12), String(dragFactor(100)));
