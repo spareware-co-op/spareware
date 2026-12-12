@@ -160,6 +160,9 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw.drawn .body-line,
 .dw.drawn .layered:not(.sel) { fill: transparent !important; stroke: transparent !important; }
 .dw .drawn { pointer-events: none; }
+/* An opened section or elevation is its drawing alone: a press on an element's lines there is the
+   element's (a wall's chooses it, wall-shape.js). */
+.dw .drawn[data-section-view] [data-element] { pointer-events: visiblePainted; }
 #pv-canvas { position: relative; }
 .stack-plan-note { position: absolute; left: 8px; top: 8px; z-index: 1; padding: 2px 8px; font-size: 12px; color: var(--ink-2); background: var(--page); border: 1px solid var(--hairline); pointer-events: none; }
 .stack-plan-note.bad { color: var(--danger); border-color: var(--danger); }
