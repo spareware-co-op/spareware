@@ -115,7 +115,19 @@ await anna.evaluate(() => {
   const heard = socket.onmessage;
   window.wvHeard = [];
   socket.onmessage = (event) => {
-    if (window.wvHeard.length < 40) window.wvHeard.push(String(event.data).slice(0, 400));
+    // Each entry in short (its seq, author, command and the pieces it changed, "-gone" for one it
+    // took away); anything else cut to 300 characters.
+    let said = String(event.data).slice(0, 300);
+    try {
+      const got = JSON.parse(event.data);
+      if (got.t === 'entry') {
+        const { seq, author, cmd, changes = [] } = got.entry;
+        said = `${seq} ${author} ${cmd} ${changes.map((c) => `${c.piece}${c.after ? '' : '-gone'}`).join(',')}`;
+      }
+    } catch {
+      // not JSON: kept as cut
+    }
+    if (window.wvHeard.length < 80) window.wvHeard.push(said);
     return heard.call(socket, event);
   };
 });
@@ -169,23 +181,24 @@ await anna.evaluate(() => ACT.seltool());
 await anna.waitForFunction(() => S.tool === 'select');
 await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'wall.draw');
 // What the server says to Anna's page from her undo click, kept to say why if her wall stays.
-const wvUndoing = await anna.evaluate(() => {
+const wvUndoing = await anna.evaluate((wall) => {
+  // What was heard from the end click to here, then the undo's own.
+  window.wvBefore = window.wvHeard;
   window.wvHeard = [];
-  return window.spare.steps.undo;
-});
+  return { undo: window.spare.steps.undo, wall: { seq: window.spare.elements.get(wall)?.seq ?? null }, before: window.wvBefore };
+}, wvWall);
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 await anna.waitForFunction((id) => !window.spare.elements.has(id), wvWall, { timeout: 30000 }).catch(async (error) => {
   const said = await anna.evaluate(() => ({
+    heard: window.wvHeard,
     connected: window.spare.connected,
     head: window.spare.head,
     steps: window.spare.steps,
     pending: window.spare.pending.map(({ counter, base, cmd, args }) => ({ counter, base, cmd, args })),
     problems: [...window.spare.problems],
-    claims: [...window.spare.claims].slice(0, 20),
-    heard: window.wvHeard,
   }));
   throw new Error(
-    `FAILED: Anna's undo takes her wall ${wvWall} away (${error.message.split('\n')[0]}; the undo shown when she clicked ${JSON.stringify(wvUndoing)}; her page then holds and heard ${JSON.stringify(said).slice(0, 6000)})`,
+    `FAILED: Anna's undo takes her wall ${wvWall} away (${error.message.split('\n')[0]}; the undo shown when she clicked ${JSON.stringify(wvUndoing)}; her page then heard and holds ${JSON.stringify(said).slice(0, 8000)})`,
   );
 });
 await ben.waitForFunction(() => window.spare.steps.undo?.cmd === 'wall.draw');
