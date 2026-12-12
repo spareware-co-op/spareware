@@ -739,16 +739,24 @@ const nvFree = await anna.evaluate((sel) => {
   const ctm = svg.getScreenCTM();
   const [bx, by, bw, bh] = VB[S.view];
   const box = svg.getBoundingClientRect();
-  // Inside the drawing, and nothing drawn at any depth under the point (a tool's press layer or the
-  // paper may lie on top; what counts is that no element, mark or grid is there).
+  // Inside the drawing, and nothing at any depth under the point that a wall's click could land on
+  // (a tool's press layer or the paper may lie on top): no wall, door, window, column, mark, grid or
+  // note. A floor, room, ceiling, area or site tile under it is the ground a wall stands on.
+  const ground = new Set(['floor', 'room', 'ceiling', 'area', 'site', 'tile', 'roof']);
   const bare = (mx, my) => {
     const at = new DOMPoint(mx, my).matrixTransform(ctm);
     if (at.x < box.left + 4 || at.x > box.right - 4 || at.y < box.top + 4 || at.y > box.bottom - 4) return false;
-    return !document.elementsFromPoint(at.x, at.y).some((el) => el.closest?.('g.element, g.secmark, [data-datum], [data-id]'));
+    return !document.elementsFromPoint(at.x, at.y).some((el) => {
+      if (el.closest?.('g.secmark, [data-datum]')) return true;
+      const id = el.closest?.('[data-id]')?.getAttribute('data-id');
+      if (!id) return false;
+      const kind = window.spare.elements.get(id)?.el?.kind ?? '';
+      return !ground.has(kind);
+    });
   };
   const step = (v) => Math.round(v / 100) * 100;
-  for (let fy = 0.2; fy <= 0.8; fy += 0.05) {
-    for (let fx = 0.05; fx <= 0.6; fx += 0.05) {
+  for (let fy = 0.05; fy <= 0.95; fy += 0.05) {
+    for (let fx = 0; fx <= 0.7; fx += 0.05) {
       const y = step(by + bh * fy);
       const x0 = step(bx + bw * fx);
       const x1 = x0 + 3000;
