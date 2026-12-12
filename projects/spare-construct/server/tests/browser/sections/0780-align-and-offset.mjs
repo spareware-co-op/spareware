@@ -15,7 +15,7 @@ console.log('\n   Align and offset');
 // the wall moves it 1 m to that side. A reference plane is offset 1 m, then aligned back onto a
 // detail line drawn with the Detail Line tool, each exactly. With Tab, an L of two joined walls is
 // offset 300 mm in as one chain, meeting at its own corner, exactly; a room's four walls with a
-// partition across them (a T at each end) are offset 100 mm in as one closed chain, the partition
+// partition across them (a T at each end) are offset 50 mm in as one closed chain, the partition
 // left out. Every body is the server's in both browsers.
 // A level of her own (the align deck, 50 m up, so its plan holds nothing of the building) and its
 // floor plan, opened on both pages, on the Architecture discipline and tab.
@@ -87,11 +87,11 @@ const [aoX, aoY] = await anna.evaluate(() => {
   // grids' ends, the reference's click, a point on the cross grid, and the copy's line.
   const points = [[600, 1000], [2400, 1000], [1500, 1000], [0, 2000], [3000, 2000], [2800, 2000], [3500, 0], [3500, 3000], [3500, 1500], [1500, 500],
     [200, 2300], [1000, 2300], [1800, 2300], [200, 2800], [1000, 2800], [1800, 2800], [1000, 3800],
-    [3900, 400], [4600, 400], [5400, 400], [5400, 1400], [5400, 2400], [4600, 700], [5100, 1400],
-    [3800, 2700], [5400, 2700], [5400, 3500], [3800, 3500], [4600, 2700], [4600, 3500], [4200, 2750]];
+    [2000, 1400], [2600, 1400], [3200, 1400], [3200, 2050], [3200, 2700], [2600, 1450], [2600, 1700], [2900, 2050],
+    [200, 3200], [1800, 3200], [1800, 3600], [200, 3600], [1000, 3200], [1000, 3600], [600, 3220]];
   const clear = (x0, y0) => !points.some(([x, y]) => taken(x0 + x, y0 + y));
   for (let y0 = Math.ceil((from.y + 300) / 500) * 500; y0 + 3600 <= to.y; y0 += 500) {
-    for (let x0 = Math.ceil((from.x + 300) / 500) * 500; x0 + 5600 <= to.x; x0 += 500) if (clear(x0, y0)) return [x0, y0];
+    for (let x0 = Math.ceil((from.x + 300) / 500) * 500; x0 + 4100 <= to.x; x0 += 500) if (clear(x0, y0)) return [x0, y0];
   }
   return [null, null, from, to];
 });
@@ -478,15 +478,16 @@ await aoClick(anna, aoX + 1000, aoY + 3800);
 await aoPlaneAt(aoY + 2300, 'Align with the detail line as the reference brings the plane onto it, exactly, in both browsers');
 await anna.keyboard.press('Escape');
 
-// A chain of walls offset at once (piece A214): an L, (3800, 400)-(5400, 400) and (5400, 400)-(5400,
-// 2400), joined at its corner. Offset, Copy off and 300 mm; Tab turns the chain on; a click on the
+// A chain of walls offset at once (piece A214): an L, (2000, 1400)-(3200, 1400) and (3200, 1400)-
+// (3200, 2700), joined at its corner, in the ground between the wall's copy, the grid along it (now at
+// 3 m) and the grid across it. Offset, Copy off and 300 mm; Tab turns the chain on; a click on the
 // first wall's inner half moves both walls 300 mm in, meeting at their own corner, read exactly from
 // the records both pages hold.
 const aoChain = ['W-aoc1', 'W-aoc2'];
 await anna.evaluate(
   ([ids, level, x, y]) => {
-    window.spare.edit('wall.draw', { element: ids[0], type: 'wall-concrete-200', level, start: [`${x + 3800} mm`, `${y + 400} mm`], end: [`${x + 5400} mm`, `${y + 400} mm`], height: '3000 mm' });
-    window.spare.edit('wall.draw', { element: ids[1], type: 'wall-concrete-200', level, start: [`${x + 5400} mm`, `${y + 400} mm`], end: [`${x + 5400} mm`, `${y + 2400} mm`], height: '3000 mm' });
+    window.spare.edit('wall.draw', { element: ids[0], type: 'wall-concrete-200', level, start: [`${x + 2000} mm`, `${y + 1400} mm`], end: [`${x + 3200} mm`, `${y + 1400} mm`], height: '3000 mm' });
+    window.spare.edit('wall.draw', { element: ids[1], type: 'wall-concrete-200', level, start: [`${x + 3200} mm`, `${y + 1400} mm`], end: [`${x + 3200} mm`, `${y + 2700} mm`], height: '3000 mm' });
   },
   [aoChain, aoLevel.level, aoX, aoY],
 );
@@ -512,7 +513,7 @@ const aoChainIs = async (want, label, ids = aoChain) => {
   }
 };
 await aoChainIs(
-  [[[aoX + 3800, aoY + 400], [aoX + 5400, aoY + 400]], [[aoX + 5400, aoY + 400], [aoX + 5400, aoY + 2400]]],
+  [[[aoX + 2000, aoY + 1400], [aoX + 3200, aoY + 1400]], [[aoX + 3200, aoY + 1400], [aoX + 3200, aoY + 2700]]],
   'two walls stand joined in an L',
 );
 for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.element[data-id="${aoChain[1]}"] .body`);
@@ -523,36 +524,37 @@ await anna.evaluate(() => document.activeElement?.blur());
 await anna.keyboard.press('Tab');
 await anna.waitForFunction(() => /chain of joined walls to/.test(document.getElementById('hint')?.textContent ?? ''));
 pass('Tab turns the chain on, and the prompt says so');
-await aoClick(anna, aoX + 4600, aoY + 450);
+await aoClick(anna, aoX + 2600, aoY + 1450);
 await aoChainIs(
-  [[[aoX + 3800, aoY + 700], [aoX + 5100, aoY + 700]], [[aoX + 5100, aoY + 700], [aoX + 5100, aoY + 2400]]],
+  [[[aoX + 2000, aoY + 1700], [aoX + 2900, aoY + 1700]], [[aoX + 2900, aoY + 1700], [aoX + 2900, aoY + 2700]]],
   'with Tab, Offset moves the chain 300 mm in, the walls meeting at their own corner, exactly, in both browsers',
 );
 await anna.keyboard.press('Escape');
 
-// A room of four walls, (3800, 2700) to (5400, 3500), with a partition across it from the middle
-// of its south wall to the middle of its north wall (a T at each end). With Tab, a click inside the
-// south wall offsets the room's four walls 100 mm in as one closed chain, meeting at their own
+// A room of four stud walls, (200, 3200) to (1800, 3600), beyond the grid along the wall, with a
+// partition across it from the middle of its south wall to the middle of its north wall (a T at
+// each end). With Tab, a click inside the south wall offsets the room's four walls 50 mm in as one
+// closed chain, meeting at their own
 // corners; the partition, joined to them at their middles, is not in the chain and stays.
 const aoRoom = ['W-aor1', 'W-aor2', 'W-aor3', 'W-aor4'];
 const aoPart = 'W-aorp';
 await anna.evaluate(
   ([ids, part, level, x, y]) => {
-    const corners = [[3800, 2700], [5400, 2700], [5400, 3500], [3800, 3500]];
+    const corners = [[200, 3200], [1800, 3200], [1800, 3600], [200, 3600]];
     const at = ([cx, cy]) => [`${x + cx} mm`, `${y + cy} mm`];
     ids.forEach((element, k) => {
       const [start, end] = [corners[k], corners[(k + 1) % 4]];
-      window.spare.edit('wall.draw', { element, type: 'wall-concrete-200', level, start: at(start), end: at(end), height: '3000 mm' });
+      window.spare.edit('wall.draw', { element, type: 'wall-partition-stud-90', level, start: at(start), end: at(end), height: '3000 mm' });
     });
-    window.spare.edit('wall.draw', { element: part, type: 'wall-concrete-200', level, start: at([4600, 2700]), end: at([4600, 3500]), height: '3000 mm' });
+    window.spare.edit('wall.draw', { element: part, type: 'wall-partition-stud-90', level, start: at([1000, 3200]), end: at([1000, 3600]), height: '3000 mm' });
   },
   [aoRoom, aoPart, aoLevel.level, aoX, aoY],
 );
 const aoRoomAt = (inset) => {
-  const [x0, y0, x1, y1] = [aoX + 3800 + inset, aoY + 2700 + inset, aoX + 5400 - inset, aoY + 3500 - inset];
+  const [x0, y0, x1, y1] = [aoX + 200 + inset, aoY + 3200 + inset, aoX + 1800 - inset, aoY + 3600 - inset];
   return [[[x0, y0], [x1, y0]], [[x1, y0], [x1, y1]], [[x1, y1], [x0, y1]], [[x0, y1], [x0, y0]]];
 };
-const aoPartAt = [[[aoX + 4600, aoY + 2700], [aoX + 4600, aoY + 3500]]];
+const aoPartAt = [[[aoX + 1000, aoY + 3200], [aoX + 1000, aoY + 3600]]];
 await aoChainIs(aoRoomAt(0), 'a room of four walls stands', aoRoom);
 await aoChainIs(aoPartAt, 'with a partition across it, joined at the middles of two of them', [aoPart]);
 for (const page of [anna, ben]) {
@@ -562,13 +564,13 @@ for (const page of [anna, ben]) {
   );
 }
 await aoTool(anna, 'offset');
-await anna.locator('#pv-side [data-key="modify-offsetDistance"]').fill('100 mm');
+await anna.locator('#pv-side [data-key="modify-offsetDistance"]').fill('50 mm');
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').press('Enter');
 await anna.evaluate(() => document.activeElement?.blur());
 await anna.keyboard.press('Tab');
 await anna.waitForFunction(() => /chain of joined walls to/.test(document.getElementById('hint')?.textContent ?? ''));
-await aoClick(anna, aoX + 4200, aoY + 2750);
-await aoChainIs(aoRoomAt(100), "with Tab, Offset moves the room's four walls 100 mm in as one chain, meeting at their own corners, in both browsers", aoRoom);
+await aoClick(anna, aoX + 600, aoY + 3220);
+await aoChainIs(aoRoomAt(50), "with Tab, Offset moves the room's four walls 50 mm in as one chain, meeting at their own corners, in both browsers", aoRoom);
 await aoChainIs(aoPartAt, 'and the partition joined at their middles is not in the chain: it stays', [aoPart]);
 await anna.keyboard.press('Escape');
 await ben.waitForTimeout(1500);
