@@ -333,7 +333,9 @@ fn an_extending_layers_top_and_base_move_with_the_walls_distances() {
 
 #[test]
 fn a_door_cuts_an_extending_layer_from_its_own_foot_to_its_own_head() {
-    kernel_suite::extended::a_door_cuts_an_extending_layer_from_its_own_foot_to_its_own_head(engine);
+    kernel_suite::extended::a_door_cuts_an_extending_layer_from_its_own_foot_to_its_own_head(
+        engine,
+    );
 }
 
 #[test]
@@ -1029,8 +1031,10 @@ async fn layered_walls_drawn_through_commands_are_built_one_solid_per_layer() {
     for role in ["exterior", "interior", "face.1", "face.2", "end0", "end1"] {
         assert!(names.iter().any(|n| n.role == role), "{role}: {names:?}");
     }
+    // W-900 was there first, so it runs through and W-901 stops at its face (57.5 mm up), as the
+    // other program butts them (piece A259).
     let (concrete, _, bounds) = layered(&s, &project, &model, "W-901").await;
-    assert_eq!(bounds, ([53_900, -45, 0], [54_100, 4000, 2700]));
+    assert_eq!(bounds, ([53_900, 57, 0], [54_100, 4000, 2700]));
     assert_eq!(concrete.display.as_ref().unwrap().parts.len(), 1);
 
     let exterior = names
@@ -1265,8 +1269,13 @@ async fn walls_drawn_to_meet_through_commands_are_joined_on_the_kernel() {
     assert_eq!(bounds, ([60_000, -20_070, 0], [64_070, -19_930, 2700]));
     assert_eq!(
         first.display.as_ref().unwrap().parts.len(),
+        3,
+        "its solids run whole through the T, as the other program builds it (piece A259)"
+    );
+    assert_eq!(
+        first.display.as_ref().unwrap().plan.len(),
         4,
-        "its exterior lining is in two pieces"
+        "its plan's exterior lining is in two pieces"
     );
     let mut six = parts_six(&first);
     for wall in ["W-911", "W-912"] {

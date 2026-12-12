@@ -243,19 +243,23 @@ pub fn an_l_is_a_butt_as_the_other_programs<E: Engine + Send + 'static>(make: im
     let a = layered_wall([0, 0], [4000, 0], 3000, &FOUR);
     let b = layered_wall([4000, 0], [4000, -3000], 3000, &FOUR);
     let joined = construct_regen::joins::among(&[("A", &a), ("B", &b)]);
-    let (one, two) = (built(&k, &joined[0]), built(&k, &joined[1]));
-    // Cubic millimetres: each layer's area in plan times 3000, summed over its parts.
-    for (built, cubic) in [(&one, 3_285_337_500_i128), (&two, 2_279_662_500)] {
-        let fine = &built.displays[0];
-        let six: i128 = (0..fine.parts.len())
-            .map(|at| closed_mesh_six_volume(&part_mesh(fine, at)))
-            .sum();
-        // Within a thousandth: the display's corners are each the nearest millimetre.
-        assert!(
-            (six / 6 - cubic).abs() * 1000 <= cubic,
-            "{six} against {cubic}"
+    // Its quantities, exactly the other program's: Area the longer outer face as built times the
+    // height, Volume every layer to the butt.
+    for (recipe, area, volume) in [
+        (&joined[0], 12_397_500, 3_285_337_500),
+        (&joined[1], 8_602_500, 2_279_662_500),
+    ] {
+        let wall = construct_regen::wall_plan::Layered::of(recipe).unwrap();
+        let read = construct_regen::wall_measure::quantities(&wall, [0, 0], &[]).unwrap();
+        assert_eq!(
+            (read.area, read.volume),
+            (
+                construct_params::Area::from_mm2(area),
+                construct_params::Volume::from_mm3(volume)
+            )
         );
     }
+    let (one, two) = (built(&k, &joined[0]), built(&k, &joined[1]));
     let fine = |b: &construct_model::geometry::Built| b.displays[0].clone();
     let (one, two) = (fine(&one), fine(&two));
     // No line of the outline on the joint (x = 4000 - 132.5 to 4000 + 132.5, y = 0).

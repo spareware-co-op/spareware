@@ -7,9 +7,12 @@
 //! - **Length**: the wall's reference line, start to end, in grid steps. Exact for a wall along an
 //!   axis; for a wall at any other angle the nearest whole grid step to the true length (an
 //!   integer square root, within half a step), as a floor's perimeter is.
-//! - **Area**: one face, the reference line's: length times height, less each opening's width
-//!   times its height (the opening the wall's builder cuts, [`crate::inserts`]). Exact for a wall
-//!   along an axis. It is the face on the location line, whatever the wall's thickness.
+//! - **Area**: one face, less each opening's width times its height (the opening the wall's
+//!   builder cuts, [`crate::inserts`]). Unjoined, the reference line's: length times height,
+//!   exact for a wall along an axis. Joined, the other program's (its Area, read in its 2027, 12
+//!   Dec 2026, piece A259): the larger of its two outer faces as built on its solids, so a wall
+//!   running through a corner reads to the other wall's far face and one butting it to its near
+//!   face ([`built_face`]); an angled corner makes one face longer, and the longer is read.
 //! - **Volume**: per layer, the layer's plan area as built times the wall's height, less each
 //!   opening's width times the layer's thickness times the opening's height; the wall's is the
 //!   sum of its layers'. The layer's plan area is the sum of its solids' joined pieces' areas
@@ -303,8 +306,118 @@ fn product(a: Length, b: Length) -> Result<Area, MeasureError> {
     a.checked_mul(b).ok_or(MeasureError::OutOfRange)
 }
 
-/// The wall's length and its one-face area, openings taken out: what does not depend on how its
-/// joints cut its layers.
+/// One stretch of an outer face as built: an edge of a piece of the face's layer lying on the
+/// face's line, and the piece.
+struct Run<'a> {
+    ends: [[i64; 2]; 2],
+    piece: &'a [[i64; 2]],
+}
+
+/// The stretches of the face `offset` steps to the right of the wall's line among `pieces` (its
+/// outer layer's solid pieces): each piece's edges with both ends within a step of the face's line.
+fn runs<'a>(
+    wall: &Layered,
+    pieces: &'a [Vec<[i64; 2]>],
+    offset: i64,
+) -> Result<Vec<Run<'a>>, MeasureError> {
+    let [start, end] = wall
+        .plan
+        .face(offset)
+        .map_err(|_| MeasureError::OutOfRange)?;
+    let wide = |v: i64| i128::from(v);
+    let less = |p: [i64; 2], q: [i64; 2]| -> Option<[i128; 2]> {
+        Some([
+            wide(p[0]).checked_sub(wide(q[0]))?,
+            wide(p[1]).checked_sub(wide(q[1]))?,
+        ])
+    };
+    let d = less(end, start).ok_or(MeasureError::OutOfRange)?;
+    let reach = d[0].unsigned_abs().max(d[1].unsigned_abs());
+    // Within a step of the line: the corners are each rounded to the nearest step.
+    let on = |p: [i64; 2]| -> Option<bool> {
+        let r = less(p, start)?;
+        let cross = d[0]
+            .checked_mul(r[1])?
+            .checked_sub(d[1].checked_mul(r[0])?)?;
+        Some(cross.unsigned_abs() <= reach)
+    };
+    let mut out = Vec::new();
+    for piece in pieces {
+        for (at, &a) in piece.iter().enumerate() {
+            let next = at.checked_add(1).and_then(|n| n.checked_rem(piece.len()));
+            let Some(&b) = next.and_then(|n| piece.get(n)) else {
+                continue;
+            };
+            let (Some(a_on), Some(b_on)) = (on(a), on(b)) else {
+                return Err(MeasureError::OutOfRange);
+            };
+            if a != b && a_on && b_on {
+                out.push(Run {
+                    ends: [a, b],
+                    piece,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// How long the segment from `a` to `b` is: exact along an axis, else the nearest whole step.
+fn segment_length([a, b]: [[i64; 2]; 2]) -> Result<Length, MeasureError> {
+    let dx = u128::from(b[0].abs_diff(a[0]));
+    let dy = u128::from(b[1].abs_diff(a[1]));
+    let steps = if dx == 0 || dy == 0 {
+        dx.max(dy)
+    } else {
+        nearest_root(dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)))
+    };
+    i64::try_from(steps)
+        .map(Length::from_steps)
+        .map_err(|_| MeasureError::OutOfRange)
+}
+
+/// A joined wall's face area as the other program reads it (its Area, read in its 2027, 12 Dec
+/// 2026, piece A259): the larger of its two outer faces as built, each the face's stretches on its
+/// solids' outer layers (a wall running through at a corner reads to the other's far face, one
+/// stopping at another's face reads to that face, a T's through wall whole) times the wall's
+/// height, or each stretch's rise along it where its top or base is attached.
+fn built_face(
+    wall: &Layered,
+    solids: &crate::wall_plan::Joints,
+    attached: Option<&Attachments>,
+    height: Length,
+) -> Result<Area, MeasureError> {
+    let thick: Vec<usize> = (0..wall.layers.len())
+        .filter(|&at| wall.layers.get(at).is_some_and(|l| l.thickness() != 0))
+        .collect();
+    let (Some(&first), Some(&last)) = (thick.first(), thick.last()) else {
+        return Err(MeasureError::Degenerate);
+    };
+    let sides = [
+        (first, wall.layers.get(first).map(|l| l.exterior)),
+        (last, wall.layers.get(last).map(|l| l.interior)),
+    ];
+    let mut larger: Option<Area> = None;
+    for (at, offset) in sides {
+        let (Some(pieces), Some(offset)) = (solids.layers.get(at), offset) else {
+            return Err(MeasureError::Degenerate);
+        };
+        let mut side = Area::ZERO;
+        for run in runs(wall, pieces, offset)? {
+            let length = segment_length(run.ends)?;
+            let stretch = match attached {
+                Some(attached) => attached::along(wall, attached, run.piece, run.ends, length)?,
+                None => product(length, height)?,
+            };
+            side = side.checked_add(stretch).ok_or(MeasureError::OutOfRange)?;
+        }
+        larger = Some(larger.map_or(side, |most| most.max(side)));
+    }
+    larger.ok_or(MeasureError::Degenerate)
+}
+
+/// The wall's length and its one-face area, openings taken out: its length is its drawn line's,
+/// its face its larger outer face as built where it is joined ([`built_face`]).
 ///
 /// # Errors
 /// [`MeasureError::OutOfRange`], or [`MeasureError::OpeningNotAlongAxis`] for an opening in a wall
@@ -315,9 +428,10 @@ pub fn face(wall: &Layered, inserts: &[Insert]) -> Result<(Length, Area), Measur
     if let (None, Some(first)) = (wall.plan.axis(), inserts.first()) {
         return Err(MeasureError::OpeningNotAlongAxis(first.who.clone()));
     }
-    let mut area = match &wall.attached {
-        Some(attached) => attached::face(wall, attached, length)?,
-        None => product(length, height)?,
+    let mut area = match (&wall.joined, &wall.attached) {
+        (Some(joints), attached) => built_face(wall, joints.solids(), attached.as_ref(), height)?,
+        (None, Some(attached)) => attached::face(wall, attached, length)?,
+        (None, None) => product(length, height)?,
     };
     for insert in inserts {
         let width = Length::from_steps(

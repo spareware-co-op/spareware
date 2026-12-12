@@ -1921,7 +1921,8 @@ fn parts_six_volumes(b: &Built) -> Vec<i128> {
 /// Two layered walls at an L and at a T, each built with its joints: each piece of each layer is
 /// a closed solid, and the pieces' volumes add up exactly to the joined shape's, so the two walls
 /// neither overlap nor leave a gap; the body asks the engine for each piece; the L's walls run to
-/// the outer corner (70, -70); the T's through wall is cut back for the stud in two pieces; the
+/// the outer corner (70, -70); the T's through wall is whole in its solids, as the other program
+/// builds a T (piece A259), and its plan's lining is cut back for the stud in two pieces; the
 /// display's outline is the joined outline.
 pub fn walls_joined_at_an_l_and_a_t_fill_the_joined_shape<E: Engine + Send + 'static>(
     make: impl Fn() -> E,
@@ -1930,7 +1931,7 @@ pub fn walls_joined_at_an_l_and_a_t_fill_the_joined_shape<E: Engine + Send + 'st
     let height = 2700_i128;
     for (case, walls, area, pieces) in [
         ("L", joined_l(), 3070 * 140 + 140 * 2930, [3, 3]),
-        ("T", joined_t(), 6000 * 140 + 140 * 2930, [4, 3]),
+        ("T", joined_t(), 6000 * 140 + 140 * 2930, [3, 3]),
     ] {
         let built: Vec<Built> = walls.iter().map(|w| built(&k, w)).collect();
         let mut six = 0;
@@ -1962,7 +1963,12 @@ pub fn walls_joined_at_an_l_and_a_t_fill_the_joined_shape<E: Engine + Send + 'st
     );
     let tee = joined_t();
     let through = built(&k, &tee[0]);
-    let lining: Vec<_> = through.displays[0].parts[..2]
+    assert_eq!(
+        through.displays[0].parts[0].outline,
+        vec![[-3000, -70], [3000, -70], [3000, -50], [-3000, -50]],
+        "its solids' lining runs through whole"
+    );
+    let lining: Vec<_> = through.displays[0].plan[..2]
         .iter()
         .map(|p| p.outline.clone())
         .collect();
@@ -4849,11 +4855,18 @@ pub fn joined_walls_at_any_angle_cut_their_pieces_in_cells<E: Engine + Send + 's
         assert_eq!(wall.args["joins"]["with"], json!(["B", "C"]), "{name}");
         let plan = Layered::of(wall).unwrap();
         let joints = plan.joined.clone().expect("the wall is joined");
-        let pieces: Vec<&Vec<[i64; 2]>> = joints.layers.iter().flatten().collect();
         assert_eq!(
             joints.layers.iter().map(Vec::len).collect::<Vec<_>>(),
             [1, 1, 2],
-            "{name}: the interior finish is cut back for the abutting structure"
+            "{name}: its plan's interior finish is cut back for the abutting structure"
+        );
+        // Its solids are the other program's: the through wall of a T whole (piece A259).
+        let solids = joints.solids();
+        let pieces: Vec<&Vec<[i64; 2]>> = solids.layers.iter().flatten().collect();
+        assert_eq!(
+            solids.layers.iter().map(Vec::len).collect::<Vec<_>>(),
+            [1, 1, 1],
+            "{name}: its solids are whole through the T"
         );
         let d = end.map(|c| c * mm);
         let seated: Vec<_> = elements
@@ -4892,11 +4905,10 @@ pub fn joined_walls_at_any_angle_cut_their_pieces_in_cells<E: Engine + Send + 's
             "{name}: nothing is subtracted"
         );
         let asked = body["layers"].as_array().unwrap();
-        assert_eq!(asked.len(), 4, "{name}: one asked layer per joined piece");
+        assert_eq!(asked.len(), 3, "{name}: one asked layer per joined piece");
         let mut exterior_corners = Vec::new();
         let mut joint_crossings = Vec::new();
-        for (at, ((layer, piece), count)) in asked.iter().zip(&pieces).zip([8, 8, 3, 5]).enumerate()
-        {
+        for (at, ((layer, piece), count)) in asked.iter().zip(&pieces).zip([8, 8, 8]).enumerate() {
             let outline: Vec<[i64; 3]> = serde_json::from_value(layer["extrude"].clone()).unwrap();
             assert_eq!(
                 outline.iter().map(|p| [p[0], p[1]]).collect::<Vec<_>>(),
@@ -4992,11 +5004,12 @@ pub fn joined_walls_at_any_angle_cut_their_pieces_in_cells<E: Engine + Send + 's
         }
         assert_eq!(
             joint_crossings,
-            [0, 1, 0, 0],
-            "{name}: the end jamb of the door by the L crosses the structure's mitre"
+            [0, 0, 0],
+            "{name}: no jamb crosses a joint's side: the wall runs square through the L, as the \
+             other program builds it, past the door's end jamb"
         );
-        assert_eq!(built.displays[0].parts.len(), 4, "{name}");
-        for at in 0..4 {
+        assert_eq!(built.displays[0].parts.len(), 3, "{name}");
+        for at in 0..3 {
             let six = pieces_six_volume(&part_mesh(&built.displays[0], at));
             assert!(six > 0, "{name}: piece {at} holds a volume");
         }

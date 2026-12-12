@@ -65,8 +65,26 @@ pub(super) fn face(
         .plan
         .strip(exterior, interior)
         .map_err(|_| MeasureError::Degenerate)?;
-    let parts = parts_of(wall, attached, &corners)?;
-    let (start, end) = (wall.plan.start(), wall.plan.end());
+    along(
+        wall,
+        attached,
+        &corners,
+        [wall.plan.start(), wall.plan.end()],
+        length,
+    )
+}
+
+/// The face over the segment `[start, end]` (`length` long) of a wall whose top or base is
+/// attached, its parts made of the plan polygon `corners`: [`face`]'s sum along any segment, so
+/// a joined wall's outer face is measured along each of its edges as built (piece A259).
+pub(super) fn along(
+    wall: &Layered,
+    attached: &Attachments,
+    corners: &[[i64; 2]],
+    [start, end]: [[i64; 2]; 2],
+    length: Length,
+) -> Result<Area, MeasureError> {
+    let parts = parts_of(wall, attached, corners)?;
     let d = [
         end[0]
             .checked_sub(start[0])
