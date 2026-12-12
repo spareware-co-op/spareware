@@ -1,7 +1,7 @@
 // Tool: the ceiling tool, a ceiling in the plan and the properties palette, its grid pattern and its outline by a click in a room or in sketch mode.
 
 import { late } from '../../core/late.js';
-import { register } from '../../core/registry.js';
+import { entries, register } from '../../core/registry.js';
 import { C, api, levelOf, modelUrl, ofOpen, openKey, readInBackground, say } from '../../core/state.js';
 import { around, nearestMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
@@ -377,6 +377,9 @@ function ceilingProperties(piece) {
   const view = paramsFor(piece);
   const claim = heldClaim(e.id);
   let html = typeSel('layers', 'Ceiling', `<b>${esc(e.name)}</b>`);
+  // Edit Type, under the type as in the other program's palette (floor-type.js, piece A301).
+  const editor = view?.type ? entries('typeEditors').find((entry) => entry.edits(view)) : null;
+  if (editor) html += `<div class="pad"><button class="btn sm" data-act="stackedittype" data-e="${esc(editor.id)}" data-a="${esc(view.type.id)}">Edit Type</button></div>`;
   html += '<table class="props" data-ceiling-element>';
   if (view) html += prow('Category', esc(view.category?.name || 'None')) + prow('Type', typeCell(view));
   if (!shape) html += prow('Shape', esc(failed?.message || 'Not built yet'));
@@ -429,4 +432,4 @@ register.palettes({ id: 'ceiling', order: 12, palette: (piece) => ceilingPalette
 register.elements({ id: 'ceiling', order: 22, owns: isCeiling, inPlan: (piece, data, scale) => ceilingInPlan(piece, data, scale) });
 register.drawOrders({ id: 'ceiling', order: 32, drawOrder: (el) => (el.kind === 'ceiling' ? 0.5 : undefined) });
 
-export { isCeiling };
+export { ceilingTypes, isCeiling };

@@ -1,8 +1,10 @@
 // Tool: a floor type's Type Properties box and its layers editor, Edit Assembly, as the other
-// program has them (read from its 2027, 12 Dec 2026; construct-standard 04, Floor, E). "Edit Type"
-// under a selected floor's type opens Type Properties; its Structure row's "Edit..." opens Edit
-// Assembly. Nothing is written until Type Properties' OK or Apply, which send the type's layers and
-// core as one `floor.type.layers` step (one undo).
+// program has them (read from its 2027, 12 Dec 2026; construct-standard 04, Floor, E), and a
+// ceiling type's the same way (piece A301: its family "Compound Ceiling", with no structural deck
+// and no variable layer). "Edit Type" under a selected floor's or ceiling's type opens Type
+// Properties; its Structure row's "Edit..." opens Edit Assembly. Nothing is written until Type
+// Properties' OK or Apply, which send the type's layers and core as one `floor.type.layers` or
+// `ceiling.type.layers` step (one undo).
 //
 // Edit Assembly works on rows as the other program shows them: the layers from the top face down,
 // with the two core boundary rows among them ("Core Boundary", "Layers Above Wrap" and "Layers
@@ -27,6 +29,13 @@ import { register } from '../../core/registry.js';
 import { manage, problem } from '../../core/problems.js';
 import { C, api, modelUrl, openKey } from '../../core/state.js';
 import { floorTypes } from './floor.js';
+import { ceilingTypes } from './ceiling.js';
+
+/** What differs between a floor type's box and a ceiling type's. */
+const KINDS = {
+  floor: { family: 'Floor', listing: 'floor-types', command: 'floor.type.layers', deck: true, variable: true, types: floorTypes },
+  ceiling: { family: 'Compound Ceiling', listing: 'ceiling-types', command: 'ceiling.type.layers', deck: false, variable: false, types: ceilingTypes },
+};
 
 /** The seven functions, in the other program's order and words, with their stored names and priorities. */
 const FUNCTIONS = [
@@ -115,15 +124,15 @@ function refusal(rows) {
   return null;
 }
 
-/** Opens Type Properties on the floor type `typeId`, as the server has it now (not a view kept from before an edit). */
-async function openTypeProperties(typeId) {
+/** Opens Type Properties on the floor or ceiling type `typeId` (`kind`, a KINDS entry), as the server has it now (not a view kept from before an edit). */
+async function openTypeProperties(kind, typeId) {
   if (!C.model) return;
   const open = openKey();
-  const view = await api(`${modelUrl(C.model.id)}/floor-types`);
+  const view = await api(`${modelUrl(C.model.id)}/${kind.listing}`);
   if (openKey() !== open) return; // the model was left while they came
   const type = view?.types.find((one) => one.id === typeId);
   if (!type) return;
-  box = { view, type, rows: rowsOf(type), changed: false, editing: null };
+  box = { kind, view, type, rows: rowsOf(type), changed: false, editing: null };
   render();
 }
 
@@ -136,7 +145,7 @@ function typePropertiesHtml() {
   const { type, rows } = box;
   const row = (name, value, faint = false) => `<tr${faint ? ' class="faint"' : ''}><th>${esc(name)}</th><td>${value}</td></tr>`;
   return `<div class="wall-tp">
-<table class="props"><tr><th>Family:</th><td>System Family: Floor</td></tr><tr><th>Type:</th><td>${esc(type.name)}</td></tr></table>
+<table class="props"><tr><th>Family:</th><td>System Family: ${esc(box.kind.family)}</td></tr><tr><th>Type:</th><td>${esc(type.name)}</td></tr></table>
 <p class="small"><b>Type Parameters</b></p>
 <table class="props wall-tp-params"><tr><th>Parameter</th><th>Value</th></tr>
 <tr class="grp"><th colspan="2">Construction</th></tr>
@@ -158,6 +167,7 @@ function editAssemblyHtml() {
   const { type } = box;
   const { rows, chosen, error } = box.editing;
   const materials = box.view.materials.map((m) => [m.id, m.name ?? m.id]);
+  const functions = FUNCTIONS.filter(([key]) => box.kind.deck || key !== 'structural_deck').map(([key, words]) => [key, words]);
   const body = rows.map((row, at) => {
     const pick = ` data-act="stackfloorearow" data-a="${at}"`;
     const head = `<td class="num"${pick}>${at + 1}</td>`;
@@ -168,13 +178,13 @@ function editAssemblyHtml() {
     const core = inCore(rows, at);
     const tick = (key, checked, off, label) =>
       `<input type="checkbox" data-chg="flooreaflag" data-key="${key}" data-a="${at}" aria-label="${label}"${checked ? ' checked' : ''}${off ? ' disabled' : ''}>`;
-    return `<tr${on}>${head}<td>${selectHtml('flooreafunction', FUNCTIONS.map(([key, words]) => [key, words]), row.function, ` data-a="${at}" aria-label="Function"`)}</td>`
+    return `<tr${on}>${head}<td>${selectHtml('flooreafunction', functions, row.function, ` data-a="${at}" aria-label="Function"`)}</td>`
       + `<td class="faint">${priorityOf(row.function) ?? ''}</td>`
       + `<td>${selectHtml('flooreamaterial', materials, row.material, ` data-a="${at}" aria-label="Material"`)}</td>`
       + `<td><input class="inp" data-chg="flooreathickness" data-a="${at}" aria-label="Thickness" value="${shown(row.thickness)}"></td>`
       + `<td>${tick('wraps', row.wraps, core, 'Wraps')}</td>`
       + `<td>${tick('structural', row.structural, !core, 'Structural Material')}</td>`
-      + `<td><input type="checkbox" data-chg="flooreavariable" data-a="${at}" aria-label="Variable"${row.variable ? ' checked' : ''}></td></tr>`;
+      + `<td><input type="checkbox" data-chg="flooreavariable" data-a="${at}" aria-label="Variable"${row.variable ? ' checked' : ''}${box.kind.variable ? '' : ' disabled'}></td></tr>`;
   }).join('');
   const chosenRow = rows[chosen];
   const swap = (step) => {
@@ -184,7 +194,7 @@ function editAssemblyHtml() {
   const dis = (off) => (off ? ' disabled' : '');
   return `<div class="wall-ea" data-floor-assembly>
 ${error ? `<div class="wall-ea-error" role="alertdialog" aria-label="Revit"><p>${esc(error)}</p><button class="btn sm" data-act="stackflooreaclose">Close</button></div>` : ''}
-<table class="props"><tr><th>Family:</th><td>Floor</td></tr><tr><th>Type:</th><td>${esc(type.name)}</td></tr>
+<table class="props"><tr><th>Family:</th><td>${esc(box.kind.family)}</td></tr><tr><th>Type:</th><td>${esc(type.name)}</td></tr>
 <tr><th>Total thickness:</th><td data-key="floorea-total">${shown(thicknessOf(rows))} (Default)</td></tr></table>
 <fieldset><legend>Layers</legend>
 <table class="props wall-ea-layers"><tr><th></th><th>Function</th><th>Priority</th><th>Material</th><th>Thickness</th><th>Wraps</th><th>Structural Material</th><th>Variable</th></tr>${body}</table>
@@ -204,7 +214,7 @@ function render() {
 /** Sends what Type Properties holds as one step. */
 function apply() {
   if (!box?.changed) return;
-  manage('floor.type.layers', { type: box.type.id, ...layersOf(box.rows) }, WHERE);
+  manage(box.kind.command, { type: box.type.id, ...layersOf(box.rows) }, WHERE);
   box.changed = false;
 }
 
@@ -299,12 +309,14 @@ ACT.stackflooreaok = () => {
   render();
 };
 
-register.typeEditors({
-  id: 'floor-type',
-  // A floor type: one the floor types' view lists (its id); asking reads them in the background,
-  // and the side panel is drawn again when they come.
-  edits: (view) => Boolean(floorTypes()?.types.some((type) => type.id === view.type?.id)),
-  open: (typeId) => { openTypeProperties(typeId); },
-});
+// A floor type or a ceiling type: one its types' view lists (its id); asking reads them in the
+// background, and the side panel is drawn again when they come.
+for (const [id, kind] of [['floor-type', KINDS.floor], ['ceiling-type', KINDS.ceiling]]) {
+  register.typeEditors({
+    id,
+    edits: (view) => Boolean(kind.types()?.types.some((type) => type.id === view.type?.id)),
+    open: (typeId) => { openTypeProperties(kind, typeId); },
+  });
+}
 
 export { layersOf, refusal, rowsOf };

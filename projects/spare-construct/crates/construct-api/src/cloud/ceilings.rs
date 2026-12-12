@@ -10,8 +10,8 @@
 //!
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
-//! | `ceiling.type.create` | `type`, `name`, `layers` | A ceiling type: of the ceilings category, its layers in its `@system.ceiling` block |
-//! | `ceiling.type.layers` | `type`, `layers` | The ceiling type: its layers |
+//! | `ceiling.type.create` | `type`, `name`, `layers`, `core` (optional) | A ceiling type: of the ceilings category, its layers in its `@system.ceiling` block |
+//! | `ceiling.type.layers` | `type`, `layers`, `core` (optional) | The ceiling type: its layers and core (piece A301: as a floor type's, its two Core Boundary rows; each layer's Wraps and Structural Material ticks; no variable layer and no structural deck) |
 //! | `ceiling.type.rename` | `type`, `name` | The ceiling type, as `type.rename` |
 //! | `ceiling.type.duplicate` | `type`, `new`, `name` | A copy of the ceiling type, as `type.duplicate` |
 //! | `ceiling.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a ceiling is of it |
@@ -72,7 +72,8 @@ mod shape;
 
 use crate::cloud::elements::ElementTool;
 use crate::cloud::floors::{
-    Answer, BoundaryArgs, LayerArgs, Run, layers, layers_args, length, need, plain_boundary, why,
+    Answer, BoundaryArgs, CoreArgs, LayerArgs, Run, core_args, layers_args, layers_with_core, length,
+    need, plain_boundary, why,
 };
 use crate::cloud::params::ParamTool;
 use crate::cloud::sketch_lines::{self, LineArgs};
@@ -192,6 +193,8 @@ struct Args {
     #[serde(default, rename = "type", with = "kit_ops::id::option")]
     type_id: Option<Id>,
     layers: Option<Vec<LayerArgs>>,
+    /// A type's core: its two Core Boundary rows (piece A301), as a floor type's.
+    core: Option<CoreArgs>,
     /// The level: its ID ([`levels::tie_of_new`]).
     level: Option<Json>,
     offset: Option<String>,
@@ -316,7 +319,7 @@ async fn create_type<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args
     let sent = (|| {
         let id = need(args.type_id, "a ceiling type")?;
         let name = need(args.name, "a name")?;
-        let layers = layers(need(args.layers, "the layers")?)?;
+        let layers = layers_with_core(need(args.layers, "the layers")?, args.core)?;
         Ok::<_, String>((id, name, layers))
     })();
     let (id, name, layers) = match sent {
@@ -346,7 +349,7 @@ async fn create_type<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args
 async fn set_layers<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {
     let sent = (|| {
         let id = need(args.type_id, "a ceiling type")?;
-        let layers = layers(need(args.layers, "the layers")?)?;
+        let layers = layers_with_core(need(args.layers, "the layers")?, args.core)?;
         Ok::<_, String>((id, layers))
     })();
     let (id, layers) = match sent {
@@ -766,6 +769,9 @@ pub struct CeilingTypeView {
     pub thickness: String,
     /// Its layers from the upper face down, as [`layers_args`] gives them.
     pub layers: Json,
+    /// Its core, as `ceiling.type.layers` takes it: `{"top","bottom"}`, the count of layers above
+    /// each boundary (piece A301).
+    pub core: Json,
 }
 
 /// A document's ceiling types as they are now, and the materials: construct-materials' default
@@ -804,6 +810,7 @@ pub async fn read_ceiling_types<R: Reader>(
                 name: ty.name().to_owned(),
                 thickness: layers.total().to_string(),
                 layers: layers_args(&layers),
+                core: core_args(&layers),
             })
         })
         .collect();

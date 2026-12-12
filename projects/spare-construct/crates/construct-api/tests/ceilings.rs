@@ -2089,3 +2089,64 @@ async fn a_ceiling_type_has_no_structural_deck() {
         "layer 1 is a structural deck, which only a floor type has"
     );
 }
+
+/// A ceiling type's Edit Type (piece A301): `ceiling.type.layers` takes its core as a floor type's
+/// two Core Boundary rows and each layer's Wraps and Structural Material ticks, in one undo step,
+/// and the ceiling types' listing gives the core and the flags back. Unless moved, the core runs
+/// from the first structure layer to the last, so a tile below it is outside it.
+#[tokio::test]
+async fn a_ceiling_types_core_and_layer_flags() {
+    let stack = Stack::new().await;
+    let listed = |stack: &Stack, id: &'static str| {
+        let store = stack.store.clone();
+        async move {
+            let mut snapshot = store.snapshot().await.unwrap();
+            let ty = construct_api::cloud::ceilings::read_ceiling_types(&mut snapshot, &i("p"), &i(DOCUMENT))
+                .await
+                .unwrap()
+                .unwrap()
+                .types
+                .into_iter()
+                .find(|ty| ty.id == id)
+                .unwrap();
+            (ty.core, ty.layers)
+        }
+    };
+    let layers = json!([
+        { "function": "structure", "thickness": "36 mm", "material": "steel" },
+        { "function": "finish_2", "thickness": "16 mm", "material": "plaster-gypsum" }
+    ]);
+    stack
+        .edit("ceiling.type.create", json!({ "type": "ct-grid", "name": "Grid 52", "layers": layers }))
+        .await
+        .unwrap();
+    let (core, listed_layers) = listed(&stack, "ct-grid").await;
+    assert_eq!(core, json!({ "top": 0, "bottom": 1 }));
+    assert_eq!(listed_layers[0]["structural"], json!(true));
+    // The tile below the core wraps; the core moved down over it.
+    let flagged = json!({ "type": "ct-grid", "layers": [
+        { "function": "structure", "thickness": "36 mm", "material": "steel", "structural": true },
+        { "function": "finish_2", "thickness": "16 mm", "material": "plaster-gypsum", "wraps": true, "structural": false }
+    ] });
+    undone_and_redone(&stack, "ceiling.type.layers", flagged).await;
+    let (core, listed_layers) = listed(&stack, "ct-grid").await;
+    assert_eq!(core, json!({ "top": 0, "bottom": 1 }));
+    assert_eq!(listed_layers[1]["wraps"], json!(true));
+    let moved = json!({ "type": "ct-grid", "core": { "top": 0, "bottom": 2 }, "layers": [
+        { "function": "structure", "thickness": "36 mm", "material": "steel", "structural": true },
+        { "function": "finish_2", "thickness": "16 mm", "material": "plaster-gypsum", "structural": false }
+    ] });
+    undone_and_redone(&stack, "ceiling.type.layers", moved).await;
+    assert_eq!(listed(&stack, "ct-grid").await.0, json!({ "top": 0, "bottom": 2 }));
+    // A core layer cannot wrap, and a core with no layer is refused, as a floor type's.
+    let refused = json!({ "type": "ct-grid", "core": { "top": 0, "bottom": 2 }, "layers": [
+        { "function": "structure", "thickness": "36 mm", "material": "steel" },
+        { "function": "finish_2", "thickness": "16 mm", "material": "plaster-gypsum", "wraps": true }
+    ] });
+    assert_eq!(
+        stack.edit("ceiling.type.layers", refused).await.unwrap_err(),
+        "layer 1 is in the core and so cannot wrap"
+    );
+    let empty = json!({ "type": "ct-grid", "core": { "top": 1, "bottom": 1 }, "layers": layers });
+    assert!(stack.edit("ceiling.type.layers", empty).await.is_err());
+}
