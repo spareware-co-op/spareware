@@ -192,8 +192,15 @@ await anna.waitForFunction(angDoorDrawn, angDoor);
 const angAlong = (page, id) => page.evaluate((i) => window.spare.elements.get(i).el.props['@host.along'], id);
 const angAlongBefore = await angAlong(ben, angDoor);
 check(/^length:q0:/.test(angAlongBefore), "Anna's door is in Ben's browser, hosted on a named face of the angled wall at an offset along it");
+// A page draws the door it placed at once, and seats it in the angled wall when its seat comes: give
+// each page up to 10 s to draw it seated before reading its corners.
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
-  check(await angInside(page, angDoor, true), `the door stands in its wall, every corner of it, in ${name}'s plan`);
+  let inside = false;
+  for (let tries = 0; tries < 50 && !inside; tries += 1) {
+    inside = await angInside(page, angDoor, true);
+    if (!inside) await page.waitForTimeout(200);
+  }
+  check(inside, `the door stands in its wall, every corner of it, in ${name}'s plan`);
 }
 
 // The family tool: a window of the library, clicked toward the wall's far end.
