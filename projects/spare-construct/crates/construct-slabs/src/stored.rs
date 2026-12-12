@@ -29,6 +29,13 @@ pub const VARIABLE_VERSION: u32 = 2;
 /// with a variable layer or none. Older text has the structural core.
 pub const CORE_VERSION: u32 = 3;
 
+/// The version of the text this crate writes for a type whose layer flags are not the ones it
+/// has unless it says otherwise (piece A300): a layer that wraps, or a structural material layer
+/// that is not the core's first structure layer, or none. Every layer then says its flags
+/// (`"wraps":true`, `"structural":true` where on), with an own core or not, a variable layer or
+/// none. Older text has no layer that wraps and the structural layer the core gives.
+pub const FLAGS_VERSION: u32 = 4;
+
 /// The text, field for field, in the order it is written.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +66,12 @@ struct StoredLayer {
     /// Written only on the variable layer, as `true`.
     #[serde(default, skip_serializing_if = "off")]
     variable: bool,
+    /// Written only in [`FLAGS_VERSION`], on a layer that wraps, as `true`.
+    #[serde(default, skip_serializing_if = "off")]
+    wraps: bool,
+    /// Written only in [`FLAGS_VERSION`], on the layer giving the structural material, as `true`.
+    #[serde(default, skip_serializing_if = "off")]
+    structural: bool,
 }
 
 /// A length in construct-params' stored spelling.
@@ -82,8 +95,11 @@ impl Layers {
     /// [`SlabError::Malformed`] only if the JSON writer fails, which it does not for this data.
     pub fn to_text(&self) -> Result<String, SlabError> {
         let own_core = !self.core_is_structural();
+        let flags = !self.structural_is_default() || self.layers().iter().any(|layer| layer.wraps);
         let stored = Stored {
-            version: if own_core {
+            version: if flags {
+                FLAGS_VERSION
+            } else if own_core {
                 CORE_VERSION
             } else if self.variable().is_some() {
                 VARIABLE_VERSION
@@ -100,6 +116,8 @@ impl Layers {
                     thickness: write_length(layer.thickness),
                     material: layer.material.clone(),
                     variable: self.variable() == Some(at),
+                    wraps: layer.wraps,
+                    structural: flags && self.structural() == Some(at),
                 })
                 .collect(),
         };
@@ -119,7 +137,7 @@ impl Layers {
     pub fn from_text(text: &str) -> Result<Self, SlabError> {
         let stored: Stored =
             serde_json::from_str(text).map_err(|error| SlabError::Malformed(error.to_string()))?;
-        if ![FORMAT_VERSION, VARIABLE_VERSION, CORE_VERSION].contains(&stored.version) {
+        if ![FORMAT_VERSION, VARIABLE_VERSION, CORE_VERSION, FLAGS_VERSION].contains(&stored.version) {
             return Err(SlabError::Malformed(format!(
                 "version {} is not one this crate reads",
                 stored.version
@@ -133,12 +151,12 @@ impl Layers {
             .map(|(at, _)| at)
             .collect();
         let variable = match (stored.version, flagged.as_slice()) {
-            (FORMAT_VERSION | CORE_VERSION, []) => None,
-            (VARIABLE_VERSION | CORE_VERSION, [one]) => Some(*one),
+            (FORMAT_VERSION | CORE_VERSION | FLAGS_VERSION, []) => None,
+            (VARIABLE_VERSION | CORE_VERSION | FLAGS_VERSION, [one]) => Some(*one),
             _ => {
                 return Err(SlabError::Malformed(format!(
                     "version {} has {} variable layers: version {FORMAT_VERSION} has none, \
-                     version {VARIABLE_VERSION} one and version {CORE_VERSION} at most one",
+                     version {VARIABLE_VERSION} one and versions {CORE_VERSION} and {FLAGS_VERSION} at most one",
                     stored.version,
                     flagged.len()
                 )));
@@ -146,16 +164,34 @@ impl Layers {
         };
         let core = match (stored.version, stored.core) {
             (CORE_VERSION, Some(core)) => Some(core),
+            (FLAGS_VERSION, core) => core,
             (FORMAT_VERSION | VARIABLE_VERSION, None) => None,
             _ => {
                 return Err(SlabError::Malformed(format!(
-                    "version {} {} a core: only version {CORE_VERSION} has one",
+                    "version {} {} a core: only versions {CORE_VERSION} and {FLAGS_VERSION} have one",
                     stored.version,
                     if stored.core.is_some() {
                         "has"
                     } else {
                         "lacks"
                     }
+                )));
+            }
+        };
+        let structural: Vec<usize> = stored
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(_, layer)| layer.structural)
+            .map(|(at, _)| at)
+            .collect();
+        let structural = match structural.as_slice() {
+            [] => None,
+            [one] => Some(*one),
+            _ => {
+                return Err(SlabError::Malformed(format!(
+                    "{} layers give the structural material; one at most may",
+                    structural.len()
                 )));
             }
         };
@@ -167,11 +203,16 @@ impl Layers {
                     layer.thickness
                 ))
             })?;
-            layers.push(FloorLayer::new(layer.function, thickness, layer.material));
+            layers.push(FloorLayer::new(layer.function, thickness, layer.material).with_wraps(layer.wraps));
         }
         let mut read = Self::new(layers)?.with_variable(variable)?;
         if let Some([top, bottom]) = core {
             read = read.with_core(top, bottom)?;
+        }
+        // Version 4 names its structural layer, or none; older text has the one the core gives
+        // (a flag there is refused below, as not in its one spelling).
+        if stored.version == FLAGS_VERSION {
+            read = read.with_structural(structural)?;
         }
         if read.to_text()? != text {
             return Err(SlabError::Malformed(

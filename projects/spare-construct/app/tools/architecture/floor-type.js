@@ -11,17 +11,24 @@
 // a boundary row too, so the core is moved as the type's two boundaries. OK checks the rows; a
 // refusal is shown in the box and nothing changes; the server checks the same again.
 //
-// Not yet (construct-standard 04): a floor layer's own priority, wraps and structural material are
-// not stored, so those columns show what they read on a new layer (its function's priority; not
-// wrapping; the first core structure layer giving the structural material) and cannot be changed;
-// the type's Function, Graphics, analytical and identity values are not kept.
+// A layer's own Wraps and Structural Material ticks (piece A300): a layer above or below the core may
+// wrap and a core layer may not, so Wraps is greyed on a core row; one core layer at most gives the
+// type's structural material, so Structural Material is greyed outside the core and ticking one
+// clears the others. A layer moved into the core stops wrapping, one moved out of it stops giving
+// the structural material. Type Properties shows the material that layer is made of. A layer may be
+// a Structural Deck, which may be 0 thick (the other program's default deck floor type has its deck
+// at 0 in its core).
+//
+// Not yet (construct-standard 04): a floor layer's own priority is not stored, so that column shows
+// its function's and cannot be changed; what a floor layer's Wraps changes in the floor is not
+// built (to read); the type's Function, Graphics, analytical and identity values are not kept.
 
 import { register } from '../../core/registry.js';
 import { manage, problem } from '../../core/problems.js';
 import { C, api, modelUrl, openKey } from '../../core/state.js';
 import { floorTypes } from './floor.js';
 
-/** The six functions, in the other program's order and words, with their stored names and priorities. */
+/** The seven functions, in the other program's order and words, with their stored names and priorities. */
 const FUNCTIONS = [
   ['structure', 'Structure', 1],
   ['substrate', 'Substrate', 2],
@@ -29,6 +36,7 @@ const FUNCTIONS = [
   ['finish', 'Finish 1', 4],
   ['finish_2', 'Finish 2', 5],
   ['membrane', 'Membrane Layer', null],
+  ['structural_deck', 'Structural Deck', 1],
 ];
 const priorityOf = (fn) => FUNCTIONS.find(([key]) => key === fn)?.[2] ?? null;
 const WHERE = 'floor-type-properties';
@@ -48,7 +56,14 @@ function rowsOf(type) {
   type.layers.forEach((layer, at) => {
     if (at === top) rows.push({ core: 'top' });
     if (at === bottom) rows.push({ core: 'bottom' });
-    rows.push({ function: layer.function, thickness: mmOf(layer.thickness), material: layer.material, variable: Boolean(layer.variable) });
+    rows.push({
+      function: layer.function,
+      thickness: mmOf(layer.thickness),
+      material: layer.material,
+      variable: Boolean(layer.variable),
+      wraps: Boolean(layer.wraps),
+      structural: Boolean(layer.structural),
+    });
   });
   if (bottom === type.layers.length) rows.push({ core: 'bottom' });
   return rows;
@@ -61,8 +76,10 @@ function layersOf(rows) {
   for (const row of rows) {
     if (row.core) core[row.core] = layers.length;
     else {
-      const layer = { function: row.function, thickness: `${row.thickness} mm`, material: row.material };
+      // Structural Material is sent on every layer, so none ticked means none gives it.
+      const layer = { function: row.function, thickness: `${row.thickness} mm`, material: row.material, structural: Boolean(row.structural) };
       if (row.variable) layer.variable = true;
+      if (row.wraps) layer.wraps = true;
       layers.push(layer);
     }
   }
@@ -79,13 +96,18 @@ function refusal(rows) {
   for (const [at, row] of rows.entries()) {
     if (row.core) continue;
     if (!(row.thickness >= 0)) return `Error: Row ${number(at)}: the thickness must be a number of millimetres, 0 or more`;
-    if (row.thickness === 0 && row.function !== 'membrane') {
+    if (row.thickness === 0 && row.function !== 'membrane' && row.function !== 'structural_deck') {
       return `Error: Row ${number(at)}: Zero Thickness Layer must have 'Membrane Layer' Function or be deleted`;
     }
     if (row.thickness > 0 && row.function === 'membrane') {
       return `Error: Row ${number(at)}: 'Membrane Layer' Function requires zero Thickness`;
     }
     if (row.variable && row.function === 'membrane') return `Error: Row ${number(at)}: a membrane keeps its thickness, so it cannot vary`;
+  }
+  for (const [at, row] of rows.entries()) {
+    if (row.core) continue;
+    if (row.wraps && inCore(rows, at)) return `Error: Row ${number(at)}: a layer in the core cannot wrap`;
+    if (row.structural && !inCore(rows, at)) return `Error: Row ${number(at)}: only a layer in the core can give the structural material`;
   }
   if (!rows.some((row) => !row.core)) return 'Error: the type needs at least one layer';
   if (boundary(rows, 'top') > boundary(rows, 'bottom')) return 'Error: the core boundary above the core must come before the one below it';
@@ -120,19 +142,22 @@ function typePropertiesHtml() {
 <tr class="grp"><th colspan="2">Construction</th></tr>
 ${row('Structure', '<button class="btn sm" data-act="stackfloortpstructure">Edit...</button>')}
 ${row('Default Thickness', `<span data-key="floortp-thickness">${shown(thicknessOf(rows))}</span>`, true)}
+<tr class="grp"><th colspan="2">Materials and Finishes</th></tr>
+${row('Structural Material', `<span data-key="floortp-structural">${esc(structuralName(rows))}</span>`, true)}
 </table>${problem(WHERE)}</div>`;
 }
 
-/** The core layer that gives the type its structural material: its first structure layer, as a new type's. */
-function structuralAt(rows) {
-  return rows.findIndex((row, at) => !row.core && row.function === 'structure' && inCore(rows, at));
+/** The name of the material the type's structural layer is made of, or '' when no layer gives it. */
+function structuralName(rows) {
+  const row = rows.find((one) => !one.core && one.structural);
+  if (!row) return '';
+  return box.view.materials.find((m) => m.id === row.material)?.name ?? row.material;
 }
 
 function editAssemblyHtml() {
   const { type } = box;
   const { rows, chosen, error } = box.editing;
   const materials = box.view.materials.map((m) => [m.id, m.name ?? m.id]);
-  const structural = structuralAt(rows);
   const body = rows.map((row, at) => {
     const pick = ` data-act="stackfloorearow" data-a="${at}"`;
     const head = `<td class="num"${pick}>${at + 1}</td>`;
@@ -140,13 +165,15 @@ function editAssemblyHtml() {
     if (row.core) {
       return `<tr${on} data-core="${row.core}">${head}<td${pick}><b>Core Boundary</b></td><td></td><td${pick}><b>${row.core === 'top' ? 'Layers Above Wrap' : 'Layers Below Wrap'}</b></td><td><b>0.0</b></td><td></td><td></td><td></td></tr>`;
     }
-    const tick = (checked, label) => `<input type="checkbox" aria-label="${label}"${checked ? ' checked' : ''} disabled>`;
+    const core = inCore(rows, at);
+    const tick = (key, checked, off, label) =>
+      `<input type="checkbox" data-chg="flooreaflag" data-key="${key}" data-a="${at}" aria-label="${label}"${checked ? ' checked' : ''}${off ? ' disabled' : ''}>`;
     return `<tr${on}>${head}<td>${selectHtml('flooreafunction', FUNCTIONS.map(([key, words]) => [key, words]), row.function, ` data-a="${at}" aria-label="Function"`)}</td>`
       + `<td class="faint">${priorityOf(row.function) ?? ''}</td>`
       + `<td>${selectHtml('flooreamaterial', materials, row.material, ` data-a="${at}" aria-label="Material"`)}</td>`
       + `<td><input class="inp" data-chg="flooreathickness" data-a="${at}" aria-label="Thickness" value="${shown(row.thickness)}"></td>`
-      + `<td>${tick(false, 'Wraps')}</td>`
-      + `<td>${tick(at === structural, 'Structural Material')}</td>`
+      + `<td>${tick('wraps', row.wraps, core, 'Wraps')}</td>`
+      + `<td>${tick('structural', row.structural, !core, 'Structural Material')}</td>`
       + `<td><input type="checkbox" data-chg="flooreavariable" data-a="${at}" aria-label="Variable"${row.variable ? ' checked' : ''}></td></tr>`;
   }).join('');
   const chosenRow = rows[chosen];
@@ -205,6 +232,13 @@ CHG.flooreathickness = (input) => {
   editing().rows[Number(input.dataset.a)].thickness = typed;
   redraw();
 };
+CHG.flooreaflag = (input) => {
+  const { rows } = editing();
+  // One layer at most gives the structural material: ticking one clears the others.
+  if (input.checked && input.dataset.key === 'structural') for (const row of rows) if (!row.core) row.structural = false;
+  rows[Number(input.dataset.a)][input.dataset.key] = input.checked;
+  redraw();
+};
 CHG.flooreavariable = (input) => {
   const { rows } = editing();
   // One layer at most varies: ticking one clears the others.
@@ -217,12 +251,12 @@ ACT.stackflooreainsert = () => {
   const at = ea.chosen;
   const beside = ea.rows[at]?.core ? ea.rows.find((row) => !row.core) : ea.rows[at];
   // As read: Structure, <the material beside it>, 0.0, nothing ticked, above the chosen row, chosen.
-  ea.rows.splice(at, 0, { function: 'structure', thickness: 0, material: beside?.material ?? box.view.materials[0]?.id, variable: false });
+  ea.rows.splice(at, 0, { function: 'structure', thickness: 0, material: beside?.material ?? box.view.materials[0]?.id, variable: false, wraps: false, structural: false });
   redraw();
 };
 ACT.stackflooreaduplicate = () => {
   const ea = editing();
-  ea.rows.splice(ea.chosen, 0, { ...ea.rows[ea.chosen], variable: false });
+  ea.rows.splice(ea.chosen, 0, { ...ea.rows[ea.chosen], variable: false, structural: false });
   redraw();
 };
 ACT.stackflooreadelete = () => {
@@ -237,6 +271,14 @@ const move = (step) => {
   const to = from + step;
   [ea.rows[from], ea.rows[to]] = [ea.rows[to], ea.rows[from]];
   ea.chosen = to;
+  // A layer that changed zone keeps its flags true to it: into the core it stops wrapping, out of
+  // it it stops giving the structural material (a boundary row moved changes the zone of the layer
+  // it passed).
+  ea.rows.forEach((row, at) => {
+    if (row.core) return;
+    if (inCore(ea.rows, at)) row.wraps = false;
+    else row.structural = false;
+  });
   redraw();
 };
 ACT.stackflooreaup = () => move(-1);

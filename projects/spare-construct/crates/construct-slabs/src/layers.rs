@@ -45,24 +45,31 @@ pub enum Function {
     Finish2,
     /// A sheet that keeps water, air or vapour out: a damp-proof membrane. It is always 0 thick.
     Membrane,
+    /// A profiled metal deck a concrete slab is cast on (piece A300): a floor's only, not a wall's.
+    /// It may be 0 thick, as the other program's default deck floor type has it (its "160
+    /// Concrete With 50 Metal Deck": the concrete 210 and the deck at 0 its core, read from its
+    /// 2027 on 12 Dec 2026), the deck's own depth then lying within the concrete.
+    StructuralDeck,
 }
 
 impl Function {
-    /// Every function, strongest first.
-    pub const ALL: [Self; 6] = [
+    /// Every function, in the order the other program lists them (strongest first, the deck last).
+    pub const ALL: [Self; 7] = [
         Self::Structure,
         Self::Substrate,
         Self::Thermal,
         Self::Finish,
         Self::Finish2,
         Self::Membrane,
+        Self::StructuralDeck,
     ];
 
-    /// Its join priority: 1 is the strongest; a membrane has none. A wall layer's, the same.
+    /// Its join priority: 1 is the strongest; a membrane has none. A wall layer's, the same; a
+    /// deck's is a structure layer's (the other program's public help lists it at 1).
     #[must_use]
     pub const fn priority(self) -> Option<u8> {
         match self {
-            Self::Structure => Some(1),
+            Self::Structure | Self::StructuralDeck => Some(1),
             Self::Substrate => Some(2),
             Self::Thermal => Some(3),
             Self::Finish => Some(4),
@@ -71,32 +78,71 @@ impl Function {
         }
     }
 
-    /// Whether a layer of this function may be 0 thick: only a membrane, which always is.
+    /// Whether a layer of this function may be 0 thick: a membrane, which always is, and a deck.
     #[must_use]
     pub const fn may_be_zero(self) -> bool {
+        matches!(self, Self::Membrane | Self::StructuralDeck)
+    }
+
+    /// Whether a layer of this function must be 0 thick: only a membrane.
+    #[must_use]
+    pub const fn must_be_zero(self) -> bool {
         matches!(self, Self::Membrane)
     }
 }
 
-/// One layer: what it does, how thick it is and what it is made of.
+/// One layer: what it does, how thick it is, what it is made of and whether it wraps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FloorLayer {
     /// What it does.
     pub function: Function,
-    /// Its thickness: above 0, and 0 for a membrane, which is always 0 thick.
+    /// Its thickness: above 0, and 0 for a membrane, which is always 0 thick, and may be 0 for a
+    /// deck.
     pub thickness: Length,
     /// What it is made of: a material in the project's materials (construct-materials).
     pub material: MaterialId,
+    /// Its own Wraps tick in the layers editor (piece A300): a layer above or below the core may
+    /// wrap, a core layer may not ([`Layers::new`] checks it). Kept, and not yet built from: what
+    /// it changes in the floor is still to be read from the other program.
+    pub wraps: bool,
 }
 
 impl FloorLayer {
-    /// A layer.
+    /// A layer that does not wrap.
     #[must_use]
     pub fn new(function: Function, thickness: Length, material: MaterialId) -> Self {
         Self {
             function,
             thickness,
             material,
+            wraps: false,
+        }
+    }
+
+    /// The same layer, wrapping or not.
+    #[must_use]
+    pub fn with_wraps(self, wraps: bool) -> Self {
+        Self { wraps, ..self }
+    }
+}
+
+/// Which layer gives a floor type's structural material: the one its core gives (the core's first
+/// structure layer), or one the type chose, or none, when that is not the one the core gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Structural {
+    /// The core's first structure layer, wherever the core is.
+    FromCore,
+    /// The layer chosen by its index from the top, or none.
+    Chosen(Option<usize>),
+}
+
+impl Structural {
+    /// `chosen`, kept as a choice only when it is not `from_core`, the one the core gives anyway.
+    fn of(chosen: Option<usize>, from_core: Option<usize>) -> Self {
+        if chosen == from_core {
+            Self::FromCore
+        } else {
+            Self::Chosen(chosen)
         }
     }
 }
@@ -114,6 +160,13 @@ fn structural_core(layers: &[FloorLayer]) -> [usize; 2] {
         (Some(first), Some(last)) => [first, last.saturating_add(1)],
         _ => [0, layers.len()],
     }
+}
+
+/// The layer whose material is the type's structural material unless the type says otherwise:
+/// the first structure layer of the core, as the other program's floor types show it ticked
+/// (read 12 Dec 2026); none when the core has no structure layer.
+fn default_structural(layers: &[FloorLayer], [top, bottom]: [usize; 2]) -> Option<usize> {
+    (top..bottom).find(|at| layers.get(*at).is_some_and(|layer| layer.function == Function::Structure))
 }
 
 /// A floor type's layers from the top face down, which of them, if any, is variable, and its
@@ -141,6 +194,8 @@ pub struct Layers {
     /// The core: the index of its first layer from the top and the index after its last
     /// ([`Layers::core`]).
     core: [usize; 2],
+    /// Which layer gives the type's structural material ([`Layers::structural`]).
+    structural: Structural,
 }
 
 impl Layers {
@@ -166,7 +221,7 @@ impl Layers {
             if layer.thickness == ZERO && !layer.function.may_be_zero() {
                 return Err(SlabError::ZeroThickness { layer: at });
             }
-            if layer.thickness > ZERO && layer.function.may_be_zero() {
+            if layer.thickness > ZERO && layer.function.must_be_zero() {
                 return Err(SlabError::MembraneThick { layer: at });
             }
             depth = depth
@@ -179,12 +234,62 @@ impl Layers {
             return Err(SlabError::NoThickness);
         }
         let core = structural_core(&layers);
-        Ok(Self {
+        Self {
             layers,
             depths,
             variable: None,
             core,
-        })
+            structural: Structural::FromCore,
+        }
+        .checked_flags()
+    }
+
+    /// Itself, when its flags keep the rules: no core layer wraps, and a structural layer the type
+    /// chose lies in the core.
+    ///
+    /// # Errors
+    /// [`SlabError::CoreLayerWraps`] for the first core layer that wraps;
+    /// [`SlabError::StructuralOutsideCore`] for a chosen structural layer outside the core.
+    fn checked_flags(self) -> Result<Self, SlabError> {
+        let [top, bottom] = self.core;
+        if let Some(at) = (top..bottom).find(|at| self.layers.get(*at).is_some_and(|layer| layer.wraps)) {
+            return Err(SlabError::CoreLayerWraps { layer: at });
+        }
+        if let Structural::Chosen(Some(at)) = self.structural
+            && !(top..bottom).contains(&at)
+        {
+            return Err(SlabError::StructuralOutsideCore { layer: at });
+        }
+        Ok(self)
+    }
+
+    /// The same layers with layer `structural` (its index from the top) giving the type's
+    /// structural material, or none with `None`, as its Structural Material ticks say. A choice
+    /// that is the one the layers have anyway is not kept as a choice, so the type is the same as
+    /// one that says nothing.
+    ///
+    /// # Errors
+    /// [`SlabError::StructuralOutsideCore`] for a layer outside the core, or past the last.
+    pub fn with_structural(mut self, structural: Option<usize>) -> Result<Self, SlabError> {
+        self.structural = Structural::of(structural, default_structural(&self.layers, self.core));
+        self.checked_flags()
+    }
+
+    /// The layer whose material is the type's structural material, by its index from the top:
+    /// the one the type chose, or the core's first structure layer; none when it chose none or
+    /// the core has no structure layer.
+    #[must_use]
+    pub fn structural(&self) -> Option<usize> {
+        match self.structural {
+            Structural::FromCore => default_structural(&self.layers, self.core),
+            Structural::Chosen(chosen) => chosen,
+        }
+    }
+
+    /// Whether the structural layer is the one the layers have unless the type says otherwise.
+    #[must_use]
+    pub fn structural_is_default(&self) -> bool {
+        self.structural == Structural::FromCore
     }
 
     /// The same layers with the core from layer `top` (its index from the top) to the layer
@@ -217,7 +322,11 @@ impl Layers {
             });
         }
         self.core = [top, bottom];
-        Ok(self)
+        // A choice that the new core makes its own is no longer a choice.
+        if let Structural::Chosen(chosen) = self.structural {
+            self.structural = Structural::of(chosen, default_structural(&self.layers, self.core));
+        }
+        self.checked_flags()
     }
 
     /// The core: the index of its first layer from the top and the index after its last, so the

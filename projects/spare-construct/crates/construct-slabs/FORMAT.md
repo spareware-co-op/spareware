@@ -15,8 +15,8 @@ Compact JSON, no spaces, the fields in exactly this order:
 
 | Layer field | Value |
 | --- | --- |
-| `function` | `structure`, `substrate`, `thermal` (insulation or an air space), `finish` or `membrane`: a wall layer's five, with the same join priorities |
-| `thickness` | A length in construct-params' stored spelling, `length:q0:<steps>` (steps of the length grid, 6,400 to the millimetre; `length:q0:320000` is 50 mm): never below 0, and 0 only for a membrane |
+| `function` | `structure`, `substrate`, `thermal` (insulation or an air space), `finish`, `finish_2` or `membrane`: a wall layer's, with the same join priorities; or `structural_deck` (a floor type's own, piece A300: priority 1, and it may be 0 thick) |
+| `thickness` | A length in construct-params' stored spelling, `length:q0:<steps>` (steps of the length grid, 6,400 to the millimetre; `length:q0:320000` is 50 mm): never below 0, always 0 for a membrane, and 0 otherwise only for a structural deck |
 | `material` | The material's permanent ID ([construct-materials](../construct-materials/src/material.rs)) |
 
 ```json
@@ -35,6 +35,12 @@ A text that breaks a rule is refused, never repaired: it is the JSON above with 
 
 ```json
 {"version":3,"core":[0,2],"layers":[{"function":"finish","thickness":"length:q0:320000","material":"screed-cement"},{"function":"structure","thickness":"length:q0:960000","material":"concrete-regular"}]}
+```
+
+**Layer flags** (piece A300, as the other program's Edit Assembly has a Wraps and a Structural Material tick on each layer): unless a type says otherwise, no layer wraps and the core's first structure layer gives the type's structural material (none when the core has no structure layer). A type whose flags are not those is version `4`: every layer says its flags after its `material` (and after `"variable":true` on its variable layer), `"wraps":true` on a layer that wraps and `"structural":true` on the one layer giving the structural material, none when no layer gives it; `"core"` after the `version` as in version 3 when the core is not the structural one; a variable layer or none. A core layer never wraps, the structural layer is a core layer, and at most one layer gives it. A version 1, 2 or 3 text with a flag, or a version 4 text whose flags are the ones a type has unless it says otherwise, is refused (it is not in its one spelling). The flags are kept for the type; what a floor layer's Wraps changes in the floor is not built yet.
+
+```json
+{"version":4,"layers":[{"function":"finish","thickness":"length:q0:320000","material":"screed-cement","wraps":true},{"function":"structure","thickness":"length:q0:960000","material":"concrete-regular","structural":true}]}
 ```
 
 ## A floor

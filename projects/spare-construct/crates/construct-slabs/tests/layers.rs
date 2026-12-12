@@ -109,7 +109,7 @@ fn every_refusal_names_its_layer() {
         (SlabError::NoLayers, "a floor type needs at least one layer"),
         (
             SlabError::ZeroThickness { layer: 2 },
-            "layer 2 is 0 thick; only a membrane may be 0",
+            "layer 2 is 0 thick; only a membrane or a structural deck may be 0",
         ),
         (
             SlabError::MembraneThick { layer: 1 },
@@ -133,12 +133,15 @@ fn missing_materials_by_layer() {
 }
 
 /// A floor layer's functions are a wall layer's: the same five, the same stored names and the
-/// same join priorities, so a floor meeting a wall settles each pair of layers by one rule. The
-/// two lists live in two crates until they share one (the decision note); this keeps them equal.
+/// same join priorities, so a floor meeting a wall settles each pair of layers by one rule; a
+/// floor's structural deck (piece A300) is its own, as the other program has it on floors only.
+/// The two lists live in two crates until they share one (the decision note); this keeps them
+/// equal.
 #[test]
 fn the_functions_are_a_walls() {
     let ours: Vec<(String, Option<u8>, bool)> = Function::ALL
         .iter()
+        .filter(|f| **f != Function::StructuralDeck)
         .map(|f| {
             (
                 serde_json::to_string(f).unwrap(),
