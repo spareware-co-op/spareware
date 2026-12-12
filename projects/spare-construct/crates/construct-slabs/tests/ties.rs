@@ -99,3 +99,46 @@ fn a_tie_goes_with_its_edge() {
     assert_eq!(kept.len(), 1);
     assert!(kept.contains_key(&id("e1")));
 }
+
+/// A ceiling's and a floor's ties are set on their records (a tie of an edge the slab has not is
+/// dropped), taken off again by an empty set (the argument gone, not left empty), and refused on a
+/// record of the other kind.
+#[test]
+fn a_ceilings_and_a_floors_ties_are_set_and_cleared_on_their_records() {
+    let level = construct_levels::Tie {
+        level: id("level-1"),
+        offset: common::mm(0),
+    };
+    let ceiling = construct_slabs::ceiling_record(
+        &id("c1"),
+        &id("doc"),
+        "Hall ceiling",
+        &id("ct-1"),
+        &level,
+        &rect(),
+        None,
+    );
+    let floor =
+        construct_slabs::floor_record(&id("f1"), &id("doc"), "Slab", &id("ft-1"), &level, &rect());
+    let mut ties = Ties::new();
+    ties.insert(id("e1"), tie("w-east"));
+    let kept = ties.clone();
+    ties.insert(id("gone"), tie("w-other"));
+    for (record, set) in [
+        (
+            ceiling.clone(),
+            construct_slabs::with_ceiling_ties as fn(_, &Ties) -> _,
+        ),
+        (floor.clone(), construct_slabs::with_floor_ties),
+    ] {
+        let tied = set(record, &ties).unwrap();
+        assert_eq!(ties_of(&tied.recipe.args).unwrap(), kept);
+        let cleared = set(tied, &Ties::new()).unwrap();
+        assert!(!cleared.recipe.args.contains_key(construct_slabs::TIES_ARG));
+    }
+    assert!(matches!(
+        construct_slabs::with_ceiling_ties(floor, &ties),
+        Err(SlabError::NotACeiling(_))
+    ));
+    assert!(construct_slabs::with_floor_ties(ceiling, &ties).is_err());
+}
