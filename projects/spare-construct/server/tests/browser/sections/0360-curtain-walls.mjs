@@ -90,6 +90,12 @@ const cwClickZoomed = async ([x, y]) => {
   await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
   const mark = await cwMark();
   await anna.mouse.click(at.x, at.y);
+  cwSaid.push(
+    await anna.evaluate(
+      ([m]) => `snap ${m}; after the click tool ${S.tool}, first point ${JSON.stringify(S.pend)}, notice "${document.getElementById('toast-m')?.textContent ?? ''}"`,
+      [mark],
+    ),
+  );
   for (let i = 0; i < notches; i += 1) {
     const was = await cwPixel();
     await anna.mouse.wheel(0, 100);
@@ -98,10 +104,11 @@ const cwClickZoomed = async ([x, y]) => {
   await cwMiddleDrag(middle, from);
   return mark;
 };
+const cwSaid = [];
 const cwMarkFrom = await cwClickZoomed([0, 10000]);
 const cwMarkTo = await cwClickZoomed([6000, 10000]);
 const cwOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'curtain' && !known.includes(p.el.id))?.el.id;
-await ben.waitForFunction(cwOf, cwKnown);
+await ben.waitForFunction(cwOf, cwKnown).catch(async () => check(false, `the curtain wall Anna draws is in Ben's browser (${cwSaid.join(' | ')})`));
 const cwId = await ben.evaluate(cwOf, cwKnown);
 await anna.keyboard.press('Escape');
 await anna.evaluate((grids) => {
