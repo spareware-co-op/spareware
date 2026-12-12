@@ -81,6 +81,8 @@ const CHORD_MM: f64 = 1.0;
 /// The angle each chord of a round end of a band `width` millimetres wide may turn through, so it
 /// strays from its circle by at most [`CHORD_MM`]: `2 acos(1 - CHORD_MM / width)`, and at least a
 /// hundredth of a radian, so a band of hundreds of metres is drawn by some hundreds of chords.
+/// The buffer draws a round no coarser than its own finest step, so a band a few metres wide is
+/// drawn finer than asked: asking finer still changes nothing.
 fn chord_angle(width: f64) -> f64 {
     let ratio = (1.0 - CHORD_MM / width).clamp(-1.0, 1.0);
     (2.0 * ratio.acos()).max(0.01)
@@ -96,10 +98,11 @@ fn side_points(from: Point, side: Side) -> Vec<Coord<f64>> {
     points
 }
 
-/// A ring's corners as grid points, not repeating the first.
+/// A ring's corners as grid points, not repeating the first (a polygon's ring is closed: its last
+/// point is its first).
 fn ring(line: &LineString<f64>) -> Option<Vec<Point>> {
     let mut out: Vec<Point> = line.coords().map(|c| step(*c)).collect::<Option<_>>()?;
-    if out.len() > 1 && out.first() == out.last() {
+    if out.first() == out.last() {
         out.pop();
     }
     Some(out)
@@ -120,7 +123,8 @@ impl PropertyLine {
         let mut bands = MultiPolygon::<f64>::new(Vec::new());
         let mut from = self.start();
         for (side, setback) in self.sides().iter().zip(setbacks) {
-            if setback.steps() > 0 {
+            // A side set back by zero has no band (setbacks are never below zero).
+            if setback.steps() != 0 {
                 let along = LineString::new(side_points(from, *side));
                 let width = setback.steps().to_f64().unwrap_or(0.0) / STEPS_PER_MM;
                 let angle = chord_angle(width);
@@ -143,12 +147,10 @@ impl PropertyLine {
             })
             .collect();
         match (pieces, area.round().to_i128()) {
-            (Some(pieces), Some(halves)) if halves > 0 && !pieces.is_empty() => {
-                Buildable::Outline {
-                    pieces,
-                    area: Area::from_half_square_steps(halves),
-                }
-            }
+            (Some(pieces), Some(halves)) if !pieces.is_empty() => Buildable::Outline {
+                pieces,
+                area: Area::from_half_square_steps(halves),
+            },
             _ => Buildable::Nothing,
         }
     }

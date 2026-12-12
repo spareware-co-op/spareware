@@ -95,6 +95,11 @@ fn an_l_shape_keeps_a_quarter_circle_clear_of_its_reflex_corner() {
     );
     let (pieces, area) = outline(l.buildable());
     assert_eq!(pieces.len(), 1);
+    // Its round is asked for in chords of at most 2 acos(1 - 1/2000) = 0.0632 rad, a millimetre
+    // from a 2 m circle; the buffer draws it finer still, 105 corners in all (measured), so a
+    // coarser or finer ask than a millimetre's changes the count.
+    let corners = pieces[0][0].len();
+    assert!((100..=110).contains(&corners), "{corners} corners");
     let expected = 160.0 - std::f64::consts::PI;
     // The quarter circle (3.14 m long) is drawn by chords within a millimetre of it: the area is
     // within a millimetre times its length, 0.0031 m².
