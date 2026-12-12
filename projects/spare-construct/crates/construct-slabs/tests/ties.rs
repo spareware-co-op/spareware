@@ -131,9 +131,9 @@ fn a_ceilings_and_a_floors_ties_are_set_and_cleared_on_their_records() {
         ),
         (floor.clone(), construct_slabs::with_floor_ties),
     ] {
-        let tied = set(record, &ties).unwrap();
-        assert_eq!(ties_of(&tied.recipe.args).unwrap(), kept);
-        let cleared = set(tied, &Ties::new()).unwrap();
+        let held = set(record, &ties).unwrap();
+        assert_eq!(ties_of(&held.recipe.args).unwrap(), kept);
+        let cleared = set(held, &Ties::new()).unwrap();
         assert!(!cleared.recipe.args.contains_key(construct_slabs::TIES_ARG));
     }
     assert!(matches!(
