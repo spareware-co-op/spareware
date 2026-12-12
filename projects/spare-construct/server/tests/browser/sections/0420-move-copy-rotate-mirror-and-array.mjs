@@ -41,6 +41,46 @@ await cwHome(ben);
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
 await anna.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
 await ben.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+// The section works on the ground right of the building, about x 11 to 16 m and y 0 to 9.5 m. Fitted,
+// the plan also shows what earlier sections drew tens of metres off, so a pixel is long and the
+// snaps' ten pixels reach over a metre: a click takes whatever point is there. Each page pans that
+// ground to the plan's middle (a middle drag) and zooms in with the wheel as far as it still fits.
+const mdGround = [[11000, -500], [16000, 9500]];
+const mdZoomTo = async (page) => {
+  await page.evaluate(() => document.activeElement?.blur());
+  const pane = await page.locator('#pv-canvas').boundingBox();
+  const middle = { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 };
+  const centre = [(mdGround[0][0] + mdGround[1][0]) / 2, (mdGround[0][1] + mdGround[1][1]) / 2];
+  for (let drags = 0; drags < 20; drags += 1) {
+    const at = await onPlan(page, ...centre);
+    const [dx, dy] = [at.x - middle.x, at.y - middle.y];
+    if (Math.abs(dx) < 20 && Math.abs(dy) < 20) break;
+    const step = Math.min(1, (0.4 * Math.min(pane.width, pane.height)) / Math.hypot(dx, dy));
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(middle.x - dx * step, middle.y - dy * step, { steps: 6 });
+    await page.mouse.up({ button: 'middle' });
+  }
+  const fits = async () => {
+    const [a, b] = [await onPlan(page, ...mdGround[0]), await onPlan(page, ...mdGround[1])];
+    const inside = (p) => p.x > pane.x + 30 && p.x < pane.x + pane.width - 30 && p.y > pane.y + 30 && p.y < pane.y + pane.height - 30;
+    return inside(a) && inside(b);
+  };
+  const scale = () => page.evaluate(() => Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a));
+  const there = await onPlan(page, ...centre);
+  await page.mouse.move(there.x, there.y);
+  for (let notches = 0; notches < 40 && (await fits()); notches += 1) {
+    const was = await scale();
+    await page.mouse.wheel(0, -100);
+    await page.waitForFunction((before) => Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) > before, was);
+  }
+  if (!(await fits())) {
+    const was = await scale();
+    await page.mouse.wheel(0, 100);
+    await page.waitForFunction((before) => Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) < before, was);
+  }
+};
+for (const page of [anna, ben]) await mdZoomTo(page);
 const mdCanvas = await boxOf(anna.locator('#pv-canvas svg'), 'the plan');
 const mdEdge = await onPlan(anna, 14000, 2000);
 check(mdEdge.x < mdCanvas.x + mdCanvas.width - 20 && mdEdge.x > mdCanvas.x, "the ground the section draws on is on Anna's plan");
@@ -61,13 +101,13 @@ await anna.evaluate((grids) => {
 }, mdGrids);
 for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), mdGrids);
 await anna.waitForFunction(() => window.spare.pending.length === 0);
-// Zoomed in about each end (the curtain walls section's helper): fitted, the plan shows things far
-// off (earlier sections draw tens of metres away), so the snaps' ten pixels reach over a metre and a
-// click takes whatever point is there. Zoomed in, only the grid line's middle under it is in reach.
-for (const end of [[12600, 2000], [14400, 2000]]) await cwClickZoomed(end);
+for (const [x, y] of [[12600, 2000], [14400, 2000]]) {
+  const at = await onPlan(anna, x, y);
+  await anna.mouse.move(at.x, at.y, { steps: 3 });
+  await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+  await anna.mouse.click(at.x, at.y);
+}
 await anna.keyboard.press('Escape');
-await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
-await anna.waitForTimeout(300);
 await anna.waitForFunction(() => window.spare.pending.length === 0);
 await anna.evaluate((grids) => {
   for (const [grid] of grids) window.spare.edit('grid.delete', { grid });
