@@ -20,13 +20,17 @@
 // chosen and Insert, Duplicate, Delete, Up and Down are greyed) lets a layer's top or bottom edge be
 // picked: a padlock shows there, closed, and a click opens it, so the layer runs past its wall's top
 // or base by the wall's Top or Base Extension Distance (its `extends`, job 28.35), or closes it again.
-// A membrane has no edge to pick. Its other five buttons (regions, sweeps and reveals) are not built
-// yet, so they stay greyed. The Sample Height draws the preview only: it is not kept with the type.
+// A membrane has no edge to pick. Split Region, Merge Regions and Assign Layers cut the section into
+// regions so a layer changes up the wall's height (job 28.35, ./wall-type-regions.js); with regions,
+// Modify picks a region's top or bottom edge. Sweeps and Reveals are not built yet, so they stay
+// greyed. The Sample Height is kept with the type, as the other program keeps it (read 12 Dec
+// 2026), and with it the cut-off height its boundaries are sorted by.
 
 import { register } from '../../core/registry.js';
 import { manage, problem } from '../../core/problems.js';
 import { C, api, modelUrl, openKey } from '../../core/state.js';
 import { wallTypes } from './wall.js';
+import { assign, fromSent, merge, nearestEdge, plainRegions, regionAt, split, svgOf, toSent, withSample } from './wall-type-regions.js';
 
 /** The six functions, in the other program's order and words, with their stored names. */
 const FUNCTIONS = [
@@ -42,8 +46,8 @@ const AT_INSERTS = [['none', 'Do not wrap'], ['exterior', 'Exterior'], ['interio
 const AT_ENDS = [['none', 'None'], ['exterior', 'Exterior'], ['interior', 'Interior']];
 const WHERE = 'wall-type-properties';
 const VIEWS = [['plan', 'Floor Plan: Modify type attributes'], ['section', 'Section: Modify type attributes']];
-/** The preview's size on the page, in pixels, and the other program's Sample Height for a new type. */
-const [PREVIEW_W, PREVIEW_H, SAMPLE] = [300, 420, 6000];
+/** The preview's size on the page, in pixels. */
+const [PREVIEW_W, PREVIEW_H] = [300, 420];
 /** Whether the preview is open, and which view it shows: kept from one opening of the box to the next. */
 const PREVIEW = { open: false, view: 'plan' };
 /** A layer's `extends` as the edges it runs past, and back. */
@@ -173,7 +177,7 @@ async function openTypeProperties(typeId) {
   const type = view?.types.find((one) => one.id === typeId);
   if (!type) return;
   const wrap = { ends: type.assembly.wrap?.ends ?? 'none', inserts: type.assembly.wrap?.inserts ?? 'none' };
-  box = { view, type, rows: rowsOf(type.assembly), wrap, changed: false, editing: null };
+  box = { view, type, rows: rowsOf(type.assembly), wrap, vertical: fromSent(type.assembly.vertical), changed: false, editing: null };
   render();
 }
 
@@ -215,13 +219,15 @@ function previewSvg(ea) {
   const layers = across(ea.rows);
   const total = layers.at(-1)?.to ?? 0;
   const section = PREVIEW.view === 'section';
-  const [w, h] = section ? [total, ea.sample] : [Math.max(2 * total, 1), total];
+  const [w, h] = section ? [total, ea.vertical.sample] : [Math.max(2 * total, 1), total];
   const pad = Math.max(w, h) * 0.05 || 1;
   const vb = ea.vb ?? { x: -pad, y: -pad, w: w + 2 * pad, h: h + 2 * pad };
   const per = Math.max(vb.w / PREVIEW_W, vb.h / PREVIEW_H);
   const cut = (material) => box.view.materials.find((m) => m.id === material)?.cut ?? '#000000';
   let g = '';
-  for (const { at, row, from, to } of layers) {
+  const regions = section ? ea.vertical.regions : null;
+  if (regions) g += svgOf(ea.vertical, (layer) => esc(cut(layers[layer]?.row.material)), layerOfRow(ea.rows, ea.chosen), per);
+  for (const { at, row, from, to } of regions ? [] : layers) {
     if (to === from) continue;
     const chosen = at === ea.chosen ? ' class="wall-ea-chosen"' : '';
     const [x, y, rw, rh] = section ? [from, 0, to - from, h] : [0, from, w, to - from];
@@ -235,7 +241,8 @@ function previewSvg(ea) {
       g += `<line x1="0" y1="${y}" x2="${w}" y2="${y}" stroke="#00b050" stroke-width="${per}"/>`;
     }
   }
-  if (section && ea.modify) {
+  if (section && ea.modify && regions) g += regionEdgesSvg(ea, per);
+  if (section && ea.modify && !regions) {
     for (const { at, from, to } of layers) {
       if (to === from) continue;
       for (const [edge, y] of [['top', 0], ['bottom', h]]) {
@@ -245,7 +252,35 @@ function previewSvg(ea) {
     }
     if (ea.edge && layers.some((layer) => layer.at === ea.edge.at && layer.to > layer.from)) g += padlockSvg(ea, layers, h, per);
   }
-  return `<svg viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" data-preview="${PREVIEW.view}" role="img" aria-label="Preview">${g}</svg>`;
+  return `<svg viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" data-preview="${PREVIEW.view}" data-tool="${ea.tool ?? ''}" role="img" aria-label="Preview">${g}</svg>`;
+}
+
+/** The index among the layers (from the exterior face) of the layer row `at`; null for a core
+ *  boundary row or none. */
+function layerOfRow(rows, at) {
+  if (at === null || at === undefined || !rows[at] || rows[at].core) return null;
+  return rows.slice(0, at).filter((row) => !row.core).length;
+}
+
+/** With regions, Modify's edges: each region's top or bottom where it touches the wall's, and the
+ *  padlock on the picked one (a region extends past the top or base, one at a time). */
+function regionEdgesSvg(ea, per) {
+  const { sample, regions } = ea.vertical;
+  let g = '';
+  regions.forEach((region, k) => {
+    const [x0, x1] = region.across;
+    for (const [edge, touches, y] of [['top', region.up[1].top === 0, 0], ['bottom', region.up[0].base === 0, sample]]) {
+      if (!touches) continue;
+      const on = ea.edge?.region === k && ea.edge.edge === edge;
+      g += `<line class="wall-ea-edge${on ? ' on' : ''}" data-act="stackwalleaedge" data-region="${k}" data-edge="${edge}" role="button" aria-label="The ${edge} edge of region ${k + 1}" x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="${on ? '#2a5bd7' : 'transparent'}" stroke-width="${(on ? 3 : 10) * per}"/>`;
+    }
+  });
+  if (ea.edge && Number.isInteger(ea.edge.region) && regions[ea.edge.region]) {
+    const region = regions[ea.edge.region];
+    const layers = [{ at: ea.edge.region, from: region.across[0], to: region.across[1] }];
+    g += padlockSvg({ edge: { at: ea.edge.region, edge: ea.edge.edge }, rows: { [ea.edge.region]: { extends: region.extends } } }, layers, sample, per);
+  }
+  return g;
 }
 
 /** The padlock on the picked edge: closed while the layer is locked there, open once it is not. */
@@ -298,16 +333,18 @@ function editAssemblyHtml() {
     return !chosenRow || !other || (chosenRow.core && other.core);
   };
   const dis = (off) => (off || ea.modify ? ' disabled' : '');
-  // Modify only while the preview shows the section; the other five are not built yet.
+  // Modify and the region tools only while the preview shows the section; Sweeps and Reveals are not
+  // built yet.
   const inSection = PREVIEW.open && PREVIEW.view === 'section';
   const modify = `<button class="btn sm${ea.modify ? ' on' : ''}" data-act="stackwalleamodify" aria-pressed="${ea.modify}"${inSection ? '' : ' disabled'}>Modify</button>`;
-  const greyed = ['Merge Regions', 'Sweeps', 'Assign Layers', 'Split Region', 'Reveals']
-    .map((words) => `<button class="btn sm" disabled>${words}</button>`).join(' ');
+  const tool = (key, words) =>
+    `<button class="btn sm${ea.tool === key ? ' on' : ''}" data-act="stackwalleatool" data-a="${key}" aria-pressed="${ea.tool === key}"${inSection ? '' : ' disabled'}>${words}</button>`;
+  const greyed = [tool('merge', 'Merge Regions'), '<button class="btn sm" disabled>Sweeps</button>', tool('assign', 'Assign Layers'), tool('split', 'Split Region'), '<button class="btn sm" disabled>Reveals</button>'].join(' ');
   const html = `<div class="wall-ea">
 ${error ? `<div class="wall-ea-error" role="alertdialog" aria-label="Revit"><p>${esc(error)}</p><button class="btn sm" data-act="stackwalleaclose">Close</button></div>` : ''}
 <table class="props"><tr><th>Family:</th><td>Basic Wall</td></tr><tr><th>Type:</th><td>${esc(type.name)}</td></tr>
 <tr><th>Total thickness:</th><td data-key="wallea-total">${shown(widthOf(rows))} (Default)</td></tr>
-<tr><th>Sample Height:</th><td><input class="inp num" data-chg="walleasample" aria-label="Sample Height" value="${shown(ea.sample)}"></td></tr></table>
+<tr><th>Sample Height:</th><td><input class="inp num" data-chg="walleasample" aria-label="Sample Height" value="${shown(ea.vertical.sample)}"></td></tr></table>
 <fieldset><legend>Layers</legend><p class="small center">EXTERIOR SIDE</p>
 <table class="props wall-ea-layers"><tr><th></th><th>Function</th><th>Priority</th><th>Material</th><th>Thickness</th><th>Wraps</th><th>Structural Material</th><th>Variable</th></tr>${body}</table>
 <p class="small center">INTERIOR SIDE</p>
@@ -337,12 +374,12 @@ function render() {
 /** Sends what Type Properties holds as one step. */
 function apply() {
   if (!box?.changed) return;
-  manage('wall.type.layers', { type: box.type.id, assembly: assemblyOf(box.rows, box.wrap) }, WHERE);
+  manage('wall.type.layers', { type: box.type.id, assembly: { ...assemblyOf(box.rows, box.wrap), vertical: toSent(box.vertical) } }, WHERE);
   box.changed = false;
 }
 
 ACT.stackwalltpstructure = () => {
-  box.editing = { rows: structuredClone(box.rows), wrap: { ...box.wrap }, chosen: null, error: null, modify: false, edge: null, sample: SAMPLE, vb: null };
+  box.editing = { rows: structuredClone(box.rows), wrap: { ...box.wrap }, vertical: structuredClone(box.vertical), chosen: null, error: null, modify: false, tool: null, edge: null, vb: null };
   render();
 };
 CHG.walltpinserts = (select) => { box.wrap.inserts = select.value; box.changed = true; render(); };
@@ -354,7 +391,7 @@ ACT.stackwalltpcancel = () => { box = null; closeDlg(); };
 const editing = () => box?.editing;
 const redraw = () => render();
 ACT.stackwallearow = (cell) => {
-  if (editing().modify) return; // no row is chosen while Modify is on
+  if (editing().modify || (editing().tool && editing().tool !== 'assign')) return; // no row is chosen while Modify, Split or Merge is on
   editing().chosen = Number(cell.dataset.a);
   redraw();
 };
@@ -438,21 +475,43 @@ CHG.walleaview = (select) => {
   redraw();
 };
 CHG.walleasample = (input) => {
-  const typed = Number(input.value);
-  if (Number.isFinite(typed) && typed > 0) Object.assign(editing(), { sample: typed, vb: null });
+  const ea = editing();
+  const changed = withSample(ea.vertical, Number(input.value));
+  if (changed.error) ea.error = `Error: ${changed.error}`;
+  else Object.assign(ea, { vertical: changed.vertical, vb: null });
   redraw();
 };
 ACT.stackwalleamodify = () => {
   const ea = editing();
-  Object.assign(ea, { modify: !ea.modify, edge: null, chosen: null });
+  Object.assign(ea, { modify: !ea.modify, tool: null, edge: null, chosen: null });
+  redraw();
+};
+// Split Region, Merge Regions and Assign Layers: one at a time, and not with Modify; a second press
+// ends it. Assign Layers gives regions the chosen row's layer, so a row may be chosen while it is on.
+ACT.stackwalleatool = (button) => {
+  const ea = editing();
+  const key = button.dataset.a;
+  Object.assign(ea, { tool: ea.tool === key ? null : key, modify: false, edge: null });
+  if (key !== 'assign') ea.chosen = null;
   redraw();
 };
 ACT.stackwalleaedge = (line) => {
-  editing().edge = { at: Number(line.dataset.a), edge: line.dataset.edge };
+  editing().edge = line.dataset.region === undefined
+    ? { at: Number(line.dataset.a), edge: line.dataset.edge }
+    : { region: Number(line.dataset.region), edge: line.dataset.edge };
   redrawPreview();
 };
 ACT.stackwalleapadlock = () => {
   const ea = editing();
+  if (Number.isInteger(ea.edge.region)) {
+    const region = ea.vertical.regions[ea.edge.region];
+    const edges = new Set(EDGES[region.extends ?? 'none']);
+    if (edges.has(ea.edge.edge)) edges.delete(ea.edge.edge);
+    else edges.add(ea.edge.edge);
+    region.extends = extendsOf(edges.has('top'), edges.has('bottom'));
+    redrawPreview();
+    return;
+  }
   const row = ea.rows[ea.edge.at];
   const edges = new Set(EDGES[row.extends ?? 'none']);
   if (edges.has(ea.edge.edge)) edges.delete(ea.edge.edge);
@@ -479,6 +538,40 @@ document.addEventListener(
   },
   { passive: false },
 );
+// A press in the section with Split Region, Merge Regions or Assign Layers on: the region under the
+// pointer, worked out from the picture's view box as the wheel works it out.
+document.addEventListener('click', (event) => {
+  const svg = event.target.closest?.('#dlg-b .wall-ea-preview svg[data-preview="section"]');
+  const ea = box?.editing;
+  if (!svg || !ea?.tool) return;
+  const [x, y, w, h] = svg.getAttribute('viewBox').split(' ').map(Number);
+  const rect = svg.getBoundingClientRect();
+  const per = Math.max(w / rect.width, h / rect.height);
+  const mx = x - (rect.width * per - w) / 2 + (event.clientX - rect.left) * per;
+  const my = y - (rect.height * per - h) / 2 + (event.clientY - rect.top) * per;
+  const { sample } = ea.vertical;
+  const up = sample - my;
+  // The plain type's regions are its layers, each from base to top; once there are regions, the
+  // layers' own extension is its region's.
+  if (!ea.vertical.regions) {
+    const layers = across(ea.rows).map(({ row, from, to }) => ({ from, to, extends: row.extends }));
+    ea.vertical.regions = plainRegions(layers);
+    for (const row of ea.rows) if (!row.core) row.extends = 'none';
+  }
+  const { regions } = ea.vertical;
+  const k = regionAt(regions, sample, mx, up);
+  if (k < 0) return;
+  const near = nearestEdge(regions[k], sample, mx, up, per, per);
+  let changed = null;
+  if (ea.tool === 'split') changed = split(ea.vertical, k, near.way, mx, up);
+  else if (ea.tool === 'merge') changed = merge(regions, sample, k, near.edge);
+  else if (ea.tool === 'assign') {
+    const layer = layerOfRow(ea.rows, ea.chosen);
+    if (layer !== null) changed = assign(regions, k, layer);
+  }
+  if (changed) ea.vertical.regions = changed;
+  redrawPreview();
+});
 ACT.stackwalleacancel = () => { box.editing = null; render(); };
 ACT.stackwalleaok = () => {
   const ea = editing();
@@ -490,6 +583,7 @@ ACT.stackwalleaok = () => {
   }
   box.rows = ea.rows;
   box.wrap = ea.wrap;
+  box.vertical = ea.vertical;
   box.changed = true;
   box.editing = null;
   render();
