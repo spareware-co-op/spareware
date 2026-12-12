@@ -6,7 +6,7 @@
 //!
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
-//! | `hosted.place` | `element`, `kind` (default `door`), `name`, `host`, `face` (the persistent name of one of the host's sides), `along`, `up` (typed lengths; `up` defaults to 0), `recipe` | A new element on the host's level, hosted on that face at those offsets |
+//! | `hosted.place` | `element`, `kind` (default `door`), `name`, `host`, `face` (the persistent name of one of the host's sides) or `side` (its role, `exterior` or `interior`), `along`, `up` (typed lengths; `up` defaults to 0), `recipe` | A new element on the host's level, hosted on that face at those offsets |
 //! | `hosted.move` | `element`, `along`, and `up` (kept when left out) | The element's offsets: it moves along its host (a curtain system, which covers its host's whole face, is refused) |
 //!
 //! Each is refused, as its result and in words, when the host is missing (`"There is no element
@@ -111,6 +111,9 @@ struct Args {
     #[serde(default, with = "kit_ops::id::option")]
     host: Option<Id>,
     face: Option<String>,
+    /// A side's role, `exterior` or `interior`, in place of `face`: what a caller that does not
+    /// hold the host's built faces names (the seed's example doors, job 11.1c).
+    side: Option<String>,
     along: Option<String>,
     up: Option<String>,
     recipe: Option<Recipe>,
@@ -394,13 +397,29 @@ pub async fn apply<T: Txn>(
 /// `hosted.place`: a new element on a face of its host.
 async fn place<T: Txn>(txn: &mut T, project: &Id, edit: &Edit, args: Args) -> Answer {
     let document = &edit.target;
-    let (Some(id), Some(host_id), Some(face), Some(along), Some(recipe)) =
-        (args.element, args.host, args.face, args.along, args.recipe)
+    let (Some(id), Some(host_id), Some(along), Some(recipe)) =
+        (args.element, args.host, args.along, args.recipe)
     else {
         return Ok(Err(
             "A hosted element needs an id, a host, a face of it, an offset along it and a recipe."
                 .to_owned(),
         ));
+    };
+    // A face by its persistent name, or a side by its role (`side`), never both and never neither.
+    let which = match (args.face.as_deref(), args.side.as_deref()) {
+        (Some(face), None) => Which::Name(face),
+        (None, Some(side)) => Which::Role(side),
+        (Some(_), Some(_)) => {
+            return Ok(Err(
+                "A hosted element names its face or its side, not both.".to_owned(),
+            ));
+        }
+        (None, None) => {
+            return Ok(Err(
+                "A hosted element needs an id, a host, a face of it, an offset along it and a recipe."
+                    .to_owned(),
+            ));
+        }
     };
     if records::read_element(txn, project, document, &id)
         .await?
@@ -436,7 +455,7 @@ async fn place<T: Txn>(txn: &mut T, project: &Id, edit: &Edit, args: Args) -> An
         project,
         document,
         &host_id,
-        Which::Name(&face),
+        which,
         "a door",
     )
     .await?

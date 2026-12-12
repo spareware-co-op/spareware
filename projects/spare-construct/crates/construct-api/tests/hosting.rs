@@ -353,6 +353,49 @@ async fn a_door_is_placed_on_a_face_and_its_wall_is_built_with_it() {
 /// A door moves with its wall: moving the wall or lengthening it writes no door, and each door
 /// is where its offsets put it on the wall's new place. A door moved along its wall, resized, or
 /// deleted builds its wall again with it where it now is, or without it.
+/// A door placed by its side's role (`side`, job 11.1c: what the seed's example doors name) sits
+/// on the very face a door placed by that face's name does, with the same reference, offsets and
+/// placement; naming both a face and a side, or neither, is refused in words.
+#[tokio::test]
+async fn a_door_placed_by_its_side_sits_on_that_face_as_one_placed_by_name() {
+    let stack = Stack::new(Arc::new(Cutter)).await;
+    stack.edit("element.create", wall("W-1")).await.unwrap();
+    stack
+        .edit("hosted.place", place("D-1", "W-1", "exterior", "1200 mm"))
+        .await
+        .unwrap();
+    // On the interior by its role: the reference names the interior face as a door named by it.
+    stack
+        .edit(
+            "hosted.place",
+            json!({ "element": "D-2", "host": "W-1", "side": "interior", "along": "2.5 m",
+                    "recipe": door_recipe(900) }),
+        )
+        .await
+        .unwrap();
+    let (_, by_role) = stack.record("D-2").await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&by_role.references).unwrap(),
+        json!([{ "doc": null, "element": "W-1", "name": "box.interior", "kind": "face",
+                 "want": "carrier", "signature": "interior" }])
+    );
+    assert_eq!(by_role.props["@host.along"], "length:q0:16000000");
+    let both = json!({ "element": "D-3", "host": "W-1", "face": "box.exterior", "side": "exterior",
+                       "along": "3200 mm", "recipe": door_recipe(900) });
+    assert_eq!(
+        stack.edit("hosted.place", both).await.unwrap_err(),
+        "A hosted element names its face or its side, not both."
+    );
+    let neither = json!({ "element": "D-3", "host": "W-1", "along": "3200 mm", "recipe": door_recipe(900) });
+    assert_eq!(
+        stack.edit("hosted.place", neither).await.unwrap_err(),
+        "A hosted element needs an id, a host, a face of it, an offset along it and a recipe."
+    );
+    let wrong = json!({ "element": "D-3", "host": "W-1", "side": "top", "along": "3200 mm",
+                        "recipe": door_recipe(900) });
+    assert!(stack.edit("hosted.place", wrong).await.unwrap_err().contains("top is not one of its sides"));
+}
+
 #[tokio::test]
 async fn a_door_moves_with_its_wall_and_its_wall_is_built_again_when_it_changes() {
     let stack = Stack::new(Arc::new(Cutter)).await;
