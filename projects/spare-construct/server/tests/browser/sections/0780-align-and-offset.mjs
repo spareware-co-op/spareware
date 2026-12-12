@@ -579,11 +579,34 @@ const aoChainIs = async (want, label, ids = aoChain) => {
     check(same(), `${label} (${page === anna ? 'Anna' : 'Ben'}: ${JSON.stringify(got)})`);
   }
 };
+// The page follows a chain through the joins its filled records hold (tools/modify/offset.js), and a
+// wall's record comes before the server's joins for it: until each wall's filled record names the
+// walls it meets end to end, a click with Tab offsets that wall alone. Wait for those joins, on both
+// pages, before the click.
+const aoJoinsHeld = async (ids, closed, label) => {
+  for (const page of [anna, ben]) {
+    const held = await page
+      .waitForFunction(
+        ([walls, ring]) =>
+          walls.every((id, k) => {
+            const args = window.spare.elements.get(id)?.fill?.recipe?.args;
+            const n = walls.length;
+            const meets = ring ? [walls[(k + n - 1) % n], walls[(k + 1) % n]] : [walls[k - 1], walls[k + 1]].filter(Boolean);
+            return Boolean(args?.start && args?.end) && meets.every((other) => (args.joins?.with ?? []).includes(other));
+          }),
+        [ids, closed],
+        { timeout: 30000 },
+      )
+      .then(() => true, () => false);
+    check(held, `${label} (${page === anna ? 'Anna' : 'Ben'})`);
+  }
+};
 await aoChainIs(
   [[[aoX + 2000, aoY + 1400], [aoX + 3200, aoY + 1400]], [[aoX + 3200, aoY + 1400], [aoX + 3200, aoY + 2700]]],
   'two walls stand joined in an L',
 );
 for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.element[data-id="${aoChain[1]}"] .body`);
+await aoJoinsHeld(aoChain, false, "each page holds the server's join at the L's corner");
 await aoTool(anna, 'offset');
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').fill('300 mm');
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').press('Enter');
@@ -630,6 +653,7 @@ for (const page of [anna, ben]) {
     aoPart,
   );
 }
+await aoJoinsHeld(aoRoom, true, "each page holds the server's joins at the room's four corners");
 await aoTool(anna, 'offset');
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').fill('50 mm');
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').press('Enter');
