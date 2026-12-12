@@ -33,7 +33,9 @@ function openManage(which, extra = {}) {
     filters: C.manage.template ? 'View template filters' : 'View filters',
     overrides: 'Element overrides',
   }[which] ?? registered('dialogs', which)?.title; // a tool's own dialog names itself (register.dialogs)
-  openDlg(title, `<div id="stack-manage" class="stack-manage" data-which="${which}"><p class="small faint">Loading.</p></div>`, '<button class="btn" data-act="dgclose">Close</button>');
+  // A tool's dialog may give its own footer (its buttons) in place of Close.
+  const foot = registered('dialogs', which)?.foot ?? '<button class="btn" data-act="dgclose">Close</button>';
+  openDlg(title, `<div id="stack-manage" class="stack-manage" data-which="${which}"><p class="small faint">Loading.</p></div>`, foot);
   loadManage();
 }
 ACT.stacktypes = () => openManage('types');

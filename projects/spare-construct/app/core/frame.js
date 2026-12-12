@@ -61,7 +61,7 @@ function takeOverTheFrame() {
     const waiting = C.pending.length ? `${C.pending.length} waiting · ` : '';
     const checks = C.checked ? `${C.checked} shapes checked · ` : '';
     const speed = last === undefined ? '' : `Last edit from someone else: ${last} ms · `;
-    $('#status-r').innerHTML = `${late.warningsCount()}<span id="st-log" class="mono">${esc(waiting + checks + speed)}Edit ${C.head}</span>`;
+    $('#status-r').innerHTML = `${late.warningsCount()}<span id="st-log" class="mono">${esc(waiting + checks + speed)}Edit ${C.head}</span>${entries('statusParts').map((part) => part.html()).join('')}`;
   };
   renderBrowser = drawBrowser;
 

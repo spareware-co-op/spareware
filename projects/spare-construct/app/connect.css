@@ -233,3 +233,17 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw.drawn .sel-many .layered { stroke: var(--app-strong) !important; stroke-width: 1.5px; }
 .dw .sel-box { fill: var(--app); fill-opacity: 0.08; stroke: var(--app-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .sel-box.crossing { stroke-dasharray: 6 4; }
+
+/* The right-click menu over a view (core/context-menu.js). */
+.ctx-menu, .ctx-sub { position: fixed; z-index: 1000; margin: 0; padding: 4px 0; list-style: none; min-width: 190px; background: #fff; border: 1px solid #bdbdbd; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); font-size: 12px; }
+.ctx-sub { position: absolute; left: 100%; top: -5px; }
+.ctx-menu li[role="menuitem"] { position: relative; padding: 4px 26px 4px 12px; cursor: default; white-space: nowrap; outline: none; }
+.ctx-menu li[role="menuitem"]:hover, .ctx-menu li[role="menuitem"]:focus { background: #e5f0fb; }
+.ctx-menu li[aria-disabled="true"] { color: #9a9a9a; }
+.ctx-menu li[aria-disabled="true"]:hover, .ctx-menu li[aria-disabled="true"]:focus { background: transparent; }
+.ctx-more { position: absolute; right: 9px; }
+.ctx-line { height: 1px; margin: 4px 0; background: #ddd; }
+/* The count of what is chosen, at the right of the status bar (core/selection.js). */
+.st-filter { margin-left: 10px; padding: 0 6px; border: 1px solid transparent; background: none; font: inherit; cursor: pointer; }
+.st-filter:hover:not(:disabled) { border-color: #bdbdbd; }
+.st-filter:disabled { cursor: default; opacity: 0.7; }

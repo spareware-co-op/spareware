@@ -112,7 +112,7 @@ const KINDS = {
   // A dialog of the Manage tab, by the name it is opened with.
   // `title` is the dialog's heading and `load(base, get)` (awaited) reads its data from the model's URL `base`
   // with `get` (the page's api call) into `m.data`: a tool that has both needs nothing in core/dialogs.js.
-  dialogs: { req: { id: 's', html: 'f' }, opt: { order: 'n', title: 's', load: 'f' } },
+  dialogs: { req: { id: 's', html: 'f' }, opt: { order: 'n', title: 's', load: 'f', foot: 's' } },
   // How a tool reads its panel's data again (`reread`, a promise once drawn), for the commands its
   // panel sends (by the `where` they are sent with): a control the person changed keeps their value
   // until the server answers and the tool has read its data again (core/problems.js, held values).
@@ -124,6 +124,14 @@ const KINDS = {
   // A part of Your account, under who is signed in (core/frame.js): `html()` is asked each time it
   // opens, in order, and gives the part's markup, or '' when it has nothing for this person.
   accountParts: { req: { id: 's', html: 'f' }, opt: { order: 'n' } },
+  // A group of the right-click menu over a view (core/context-menu.js): `items()` is asked, in order,
+  // each time the menu opens, and gives the group's entries, or undefined when it has none now. An
+  // entry is { label, act } (a command of ACT, by name) or { label, run }, with `disabled` true to grey
+  // it, or { label, items } for a submenu of such entries. A line parts each group from the next.
+  menus: { req: { id: 's', items: 'f' }, opt: { order: 'n' } },
+  // A part at the right of the status bar (core/frame.js): `html()` is asked, in order, each time the
+  // status bar is drawn, and gives the part's markup, or '' when it has nothing to show.
+  statusParts: { req: { id: 's', html: 'f' }, opt: { order: 'n' } },
 };
 
 const TYPE_OK = {

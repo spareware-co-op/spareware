@@ -317,9 +317,14 @@ function moveTo(view, place, run) {
   const tab = curView();
   const move = { tab, run, at: performance.now() };
   if (!goesOn(lastMove, move)) trails.set(tab, movedFrom(trails.get(tab) ?? [], now));
+  ahead.delete(tab); // a move of its own: Next pan or zoom has nowhere to go
   lastMove = move;
   show(view, place);
 }
+
+/** Per view tab, the places Previous pan or zoom went back from, the nearest last: Next pan or zoom
+ *  goes to them again, until a move of the view's own forgets them. */
+const ahead = new Map();
 
 /** ZP, ZC: the view goes back to where it was before its last move. */
 function goBack(view) {
@@ -329,9 +334,24 @@ function goBack(view) {
     toast(esc('This view has not been panned or zoomed since it was opened: there is no earlier place to go back to.'));
     return;
   }
+  ahead.set(tab, [...(ahead.get(tab) ?? []), placeNow()].slice(-MOST_BACK));
   trails.set(tab, back.slice(0, -1));
   lastMove = null;
   show(view, back.at(-1));
+}
+
+/** Next pan or zoom (the right-click menu): the view goes again to where Previous pan or zoom left. */
+function goForward(view) {
+  const tab = curView();
+  const next = ahead.get(tab) ?? [];
+  if (!next.length) {
+    toast(esc('This view has not gone back with Previous pan or zoom: there is no later place to go to.'));
+    return;
+  }
+  ahead.set(tab, next.slice(0, -1));
+  trails.set(tab, movedFrom(trails.get(tab) ?? [], placeNow()));
+  lastMove = null;
+  show(view, next.at(-1));
 }
 
 /** ZA: every open view zoomed to fit, the one shown and those in the other tabs, each a move of its own. */
@@ -340,6 +360,7 @@ function fitEveryView(view) {
   for (const [other, place] of kept) {
     if (other === tab || !OPEN.includes(other) || samePlace(place, FIT)) continue;
     trails.set(other, movedFrom(trails.get(other) ?? [], place));
+    ahead.delete(other);
     kept.set(other, FIT);
   }
   moveTo(view, FIT);
@@ -721,6 +742,23 @@ for (const shortcut of [
 ]) {
   register.shortcuts({ ...shortcut, when: in2d });
 }
+
+// The zoom entries of the right-click menu over a 2D view (01-the-page.md section 9.3).
+register.menus({
+  id: 'zoom',
+  order: 50,
+  items: () => {
+    if (!in2d()) return undefined;
+    const tab = curView();
+    return [
+      { label: 'Zoom In Region', run: onShown(beginRegion) },
+      { label: 'Zoom Out (2x)', run: onShown(zoomOutByTwo) },
+      { label: 'Zoom To Fit', run: onShown((view) => moveTo(view, FIT)) },
+      { label: 'Previous Pan/Zoom', run: onShown(goBack), disabled: !(trails.get(tab) ?? []).length },
+      { label: 'Next Pan/Zoom', run: onShown(goForward), disabled: !(ahead.get(tab) ?? []).length },
+    ];
+  },
+});
 
 export {
   DRAG_PER_100_PX, FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, NOTCH, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf,
