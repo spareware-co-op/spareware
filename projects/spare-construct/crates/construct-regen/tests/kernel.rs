@@ -528,6 +528,14 @@ fn a_walls_regions_stand_from_their_own_bottom_to_their_own_top() {
     kernel_suite::regions::a_walls_regions_stand_from_their_own_bottom_to_their_own_top(|| Prisms);
 }
 
+/// A corner of a wall with regions and a plain wall (piece A261), on prisms: joined band by band
+/// as the other program joins them, each band's pieces in the plan and as solids, the quantities
+/// by owner.
+#[test]
+fn a_corner_of_a_wall_with_regions_is_joined_band_by_band() {
+    kernel_suite::regions::a_corner_of_a_wall_with_regions_is_joined_band_by_band(|| Prisms);
+}
+
 #[test]
 fn a_wall_no_taller_than_its_types_least_height_is_refused() {
     kernel_suite::regions::a_wall_no_taller_than_its_types_least_height_is_refused(|| Prisms);

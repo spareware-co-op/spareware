@@ -16,7 +16,7 @@
 
 use construct_params::Length;
 use construct_walls::joins::join;
-use construct_walls::{Choice, Function, JoinKind, PlanLayer, PlanWall, sections};
+use construct_walls::{Choice, Function, JoinKind, PlanLayer, PlanWall, sections, solids};
 
 /// Angle units in a degree.
 const DEGREE: i64 = 9_000_000;
@@ -51,7 +51,8 @@ fn wall(id: &str, start: [i64; 2], end: [i64; 2], degrees: i64) -> PlanWall {
 /// `[least x, least y, most x, most y]`; and the walls it is joined with there.
 fn piece_at(walls: &[PlanWall], me: usize, height: i64) -> ([i64; 4], Vec<String>) {
     let cut = sections(walls, Length::from_steps(steps(height))).unwrap();
-    let joined = join(&cut, me);
+    // The other program's solids (read with their volumes): every layer of the first wall through.
+    let joined = join(&solids(&cut), me);
     assert_eq!(joined.layers.len(), 1, "{joined:?}");
     let pieces = &joined.layers[0];
     assert_eq!(pieces.len(), 1, "{pieces:?}");

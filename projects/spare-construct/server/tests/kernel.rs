@@ -351,6 +351,13 @@ fn a_walls_regions_stand_from_their_own_bottom_to_their_own_top() {
     kernel_suite::regions::a_walls_regions_stand_from_their_own_bottom_to_their_own_top(engine);
 }
 
+/// A corner of a wall with regions and a plain wall on solidcore (piece A261): joined band by band
+/// as the other program joins them.
+#[test]
+fn a_corner_of_a_wall_with_regions_is_joined_band_by_band() {
+    kernel_suite::regions::a_corner_of_a_wall_with_regions_is_joined_band_by_band(engine);
+}
+
 #[test]
 fn a_door_cuts_each_region_by_its_height_within_it() {
     kernel_suite::regions::a_door_cuts_each_region_by_its_height_within_it(engine);

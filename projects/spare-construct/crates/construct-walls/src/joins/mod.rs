@@ -11,6 +11,8 @@
 //!   choices ([`crate::Joining`]), all construct-params `Length`s.
 //! - [`join`]: a wall's [`Joined`] outlines among the walls given, and why each wall that meets it
 //!   is not joined with it, if it is not.
+//! - [`bands`]: a joint among walls whose type's layers change up their height, made band by band
+//!   (piece A261).
 //! - [`lines_meet`]: whether two location lines meet, the test the walls given to [`join`] are
 //!   found by (the walls a wall meets, and the walls they meet).
 //! - [`meeting`]: how two walls meet, from their lines alone: what a command checks a choice
@@ -31,6 +33,7 @@
 //! (each layer's join priority), [`crate::joining`] (the choices) and [`crate::wrap`] (wrapping),
 //! and num-bigint for the exact crossings. Nothing here is interim.
 
+pub mod bands;
 mod corner;
 pub mod exact;
 pub mod lines;
@@ -42,6 +45,7 @@ pub mod solids;
 use crate::joining::{Choice, JoinKind, Joining, WallEnd, keeper};
 use crate::layer::Function;
 use crate::wrap::{AtEnds, WrapAt, WrapLayer, turned};
+pub use bands::{PlanRegion, band_edges};
 use construct_params::Length;
 use corner::Tie;
 pub use lines::{LayerLines, Stroke, plan_lines};
@@ -106,6 +110,18 @@ pub struct PlanWall {
     pub slant: i64,
     /// The height a slanted wall turns about: its level's, in the model.
     pub about: Length,
+    /// Where its type's layers change up its height (job 28.35), its regions: none where each
+    /// layer runs its whole height. The rule reads [`PlanWall::layers`]; a joint among walls with
+    /// regions is made band by band ([`bands`]), each wall read in each band as
+    /// [`PlanWall::at_height`] gives it.
+    pub regions: Vec<PlanRegion>,
+    /// Whether it is joined as its solid is ([`solids()`]): a butt's first wall then runs
+    /// through whole, every layer of it, as the other program's solids do. Otherwise (its plan),
+    /// a butt and a corner with no choice of its own pair the two walls' layers as a mitre does,
+    /// but each crossing of a pair of the same priority and different materials goes whole to the
+    /// first wall, as the other program's plan cleans an Abut (read in its 2027, 13 Dec 2026,
+    /// construct-standard 02-walls "Default corner in PLAN"; piece A263).
+    pub solid: bool,
 }
 
 impl PlanWall {
@@ -132,6 +148,8 @@ impl PlanWall {
             joining: Joining::default(),
             slant: 0,
             about: base,
+            regions: Vec::new(),
+            solid: false,
         }
     }
 }
@@ -217,6 +235,8 @@ struct Wall<'a> {
     wrap_off: [bool; 2],
     /// Its own choices.
     joining: &'a Joining,
+    /// The wall as given: its layers' materials, its ends' arrivals, how it is joined.
+    source: &'a PlanWall,
     /// The farthest any face is from its line.
     reach: i64,
     z: [i64; 2],
@@ -295,6 +315,7 @@ impl<'a> Wall<'a> {
             wrap_ends: w.wrap_ends,
             wrap_off: w.wrap_off,
             joining: &w.joining,
+            source: w,
             reach: i64::try_from(reach).ok()?,
             z: [within(w.base)?, within(w.top)?],
         })
@@ -506,17 +527,40 @@ impl<'a> Model<'a> {
         }
     }
 
-    /// How two layers of the same priority meet at the corner of walls `a` and `b`, seen from `a`.
+    /// The wall of `i` and `j` whose end came to their corner first ([`Joining::arrived`]), as the
+    /// other program's wall already at a joint runs through; else as [`Model::first_of`] says.
+    fn arrived_first(&self, i: usize, j: usize) -> usize {
+        let arrived = match (self.wall(i), self.wall(j)) {
+            (Some(a), Some(b)) => solids::arrivals(a.source, b.source),
+            _ => None,
+        };
+        match arrived {
+            Some((at_i, at_j)) if at_i < at_j => i,
+            Some((at_i, at_j)) if at_j < at_i => j,
+            _ => self.first_of(i, j),
+        }
+    }
+
+    /// How two layers of the same priority meet at the corner of walls `a` and `b`, seen from `a`:
+    /// on a mitre's diagonal; for a butt, a square-off and a corner with no choice of its own (the
+    /// other program's Abut, its first wall the one there first), as solids ([`PlanWall::solid`])
+    /// the first wall's run through as if stronger, and in plan pair by pair (a square-off at a
+    /// right angle is a butt in both, read 13 Dec 2026; its squared end at other angles is
+    /// [`square_off`]'s).
     fn tie(&self, a: usize, b: usize) -> Tie {
-        match self.choice(a, b).map(|c| c.kind) {
-            None | Some(JoinKind::Mitre) => Tie::Mitre,
-            Some(JoinKind::Butt | JoinKind::SquareOff) => {
-                if self.first_of(a, b) == a {
-                    Tie::A
-                } else {
-                    Tie::B
-                }
-            }
+        let kind = self.choice(a, b).map(|c| c.kind);
+        let a_first = match kind {
+            None => self.arrived_first(a, b) == a,
+            Some(_) => self.first_of(a, b) == a,
+        };
+        let whole = self.wall(a).is_some_and(|w| w.source.solid)
+            && self.wall(b).is_some_and(|w| w.source.solid);
+        match (kind, whole, a_first) {
+            (Some(JoinKind::Mitre), _, _) => Tie::Mitre,
+            (_, true, true) => Tie::A,
+            (_, true, false) => Tie::B,
+            (_, false, true) => Tie::PairsA,
+            (_, false, false) => Tie::PairsB,
         }
     }
 
@@ -765,16 +809,24 @@ fn corner_edges(m: &Model<'_>, a: usize, ea: End, b: usize, eb: End) -> Option<V
     let (sa, sb) = (side(out_b, right(wa.d)?), side(out_a, right(wb.d)?));
     let natural_a = signed(*wa.faces.first()?, sa)? >= signed(*wa.faces.last()?, sa)?;
     let natural_b = signed(*wb.faces.first()?, sb)? >= signed(*wb.faces.last()?, sb)?;
-    let outward = |v: &[u8], natural: bool| {
+    fn outward<T: Clone>(v: &[T], natural: bool) -> Vec<T> {
         let mut v = v.to_vec();
         if !natural {
             v.reverse();
         }
         v
-    };
+    }
     let (ra, rb) = (outward(&wa.ranks, natural_a), outward(&wb.ranks, natural_b));
+    let materials = |w: &Wall<'_>| -> Vec<String> {
+        w.source.layers.iter().map(|l| l.material.clone()).collect()
+    };
+    let (ma, mb) = (
+        outward(&materials(wa), natural_a),
+        outward(&materials(wb), natural_b),
+    );
     let tie = m.tie(a, b);
-    let steps = corner::path(&ra, &rb, tie)?;
+    let same = |i: usize, j: usize| ma.get(i).is_some() && ma.get(i) == mb.get(j);
+    let steps = corner::path_by(&ra, &rb, tie, &same)?;
     let ends = corner::ends_of_a(&steps, ra.len())?;
     let last_b = wb.last();
     let b_face = |j: usize| {
@@ -808,7 +860,9 @@ fn corner_edges(m: &Model<'_>, a: usize, ea: End, b: usize, eb: End) -> Option<V
             (p_inner, p_outer)
         });
     }
-    if m.choice(a, b).map(|c| c.kind) == Some(JoinKind::SquareOff) && tie == Tie::A {
+    if m.choice(a, b).map(|c| c.kind) == Some(JoinKind::SquareOff)
+        && matches!(tie, Tie::A | Tie::PairsA)
+    {
         square_off(wa, out_a, &mut edges, &through)?;
     }
     Some(edges)

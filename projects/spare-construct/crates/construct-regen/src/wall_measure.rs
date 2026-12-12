@@ -587,7 +587,10 @@ fn column_share(
     let height = Length::from_steps(high.checked_sub(low).ok_or(MeasureError::OutOfRange)?);
     // Its solids' pieces (piece A259): the other program's quantities are its solids', plain
     // butts at a joint.
-    let pieces: Vec<Vec<[i64; 2]>> = if let Some(joined) = &wall.joined {
+    let pieces: Vec<Vec<[i64; 2]>> = if let Some((joints, k)) = column.band {
+        // A band's layer (piece A261): the band's solids' pieces.
+        joints.solids().layers.get(k).cloned().unwrap_or_default()
+    } else if let Some(joined) = &wall.joined {
         joined.solids().layers.get(at).cloned().unwrap_or_default()
     } else {
         let (corners, _) = wall

@@ -699,6 +699,7 @@ impl ArcWall {
             top: None,
             solid: None,
             lines: None,
+            bands: Vec::new(),
         })
     }
 

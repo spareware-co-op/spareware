@@ -55,8 +55,8 @@ use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{Length, Value};
 use construct_walls::joins::join;
 use construct_walls::{
-    AtEnds, Function, JOINING, Joined, Joining, LayerLines, Meeting, PlanLayer, PlanWall, Stroke,
-    plan_lines, sections, solids, through,
+    AtEnds, Function, JOINING, Joined, Joining, LayerLines, Meeting, PlanLayer, PlanRegion,
+    PlanWall, Stroke, band_edges, plan_lines, sections, solids, through,
 };
 
 /// The key a curved wall's end line is listed under in a level's [`Grid`]: its ID and the end.
@@ -154,6 +154,28 @@ fn plan_wall_at(
     plan.about = elevation.unwrap_or(Length::from_mm(0));
     // A wall whose own choices do not read is joined as if it had none.
     plan.joining = Joining::from_json(recipe.args.get(JOINING)).unwrap_or_default();
+    // Its regions where its type's layers change up its height (job 28.35), each at its own bottom
+    // and top in the model, so its joints are made band by band (piece A261, `with_bands`).
+    let height = Length::from_steps(wall.height);
+    for (slot, region) in wall.regions.iter().enumerate() {
+        let strip = &region.strip;
+        let function: Function =
+            serde_json::from_value(Json::String(strip.function.clone())).ok()?;
+        let [low, high] = region.up.map(|rise| rise.at(height));
+        plan.regions.push(PlanRegion {
+            layer: PlanLayer {
+                function,
+                priority: strip.priority.or(function.priority()),
+                material: strip.material.clone(),
+                exterior: Length::from_steps(strip.exterior),
+                interior: Length::from_steps(strip.interior),
+                wraps: false,
+            },
+            slot,
+            low: base.checked_add(low?)?,
+            high: base.checked_add(high?)?,
+        });
+    }
     Some(plan)
 }
 
@@ -365,6 +387,66 @@ fn with_solid(
     Some(())
 }
 
+/// `arg` (a [`joins_arg`] with joints) given wall `at` of `list`'s joints band by band under
+/// [`wall_plan::BANDS`], where a wall of `list` has regions (job 28.35, piece A261; construct-walls'
+/// [`construct_walls::joins::bands`]): between each two of its [`band_edges`], every wall read as
+/// it stands there and joined by the rule, as the whole wall is (its plan's joints, its solids'
+/// under `solid`, its plan's lines under `lines`), with the band's bottom and top above its base
+/// (`from`, `to`) and what each of its layers there is (`slots`: a region's index, or a layer's
+/// for a wall without regions): `[{"from":<length>,"to":<length>,"slots":[k...],"layers":...,
+/// "outline":...,"solid":...,"lines":...}...]`. `None` only past the grid.
+fn with_bands(
+    arg: &mut Option<Json>,
+    list: &[PlanWall],
+    at: usize,
+    origin: [i64; 2],
+) -> Option<()> {
+    let Some(Json::Object(out)) = arg else {
+        return Some(());
+    };
+    if !out.contains_key("layers") || list.iter().all(|w| w.regions.is_empty()) {
+        return Some(());
+    }
+    let me = list.get(at)?;
+    let edges = band_edges(list, me);
+    let mut bands = Vec::with_capacity(edges.len());
+    for pair in edges.windows(2) {
+        let &[low, high] = pair else {
+            return None;
+        };
+        // A height inside the band: what stands there stands over the whole band.
+        let half = high.steps().checked_sub(low.steps())?.checked_div(2)?;
+        let mid = Length::from_steps(low.steps().checked_add(half)?);
+        let (walls, slots): (Vec<PlanWall>, Vec<Vec<usize>>) =
+            list.iter().map(|w| w.at_height(mid)).unzip();
+        let plans: Vec<Joined> = (0..walls.len()).map(|k| join(&walls, k)).collect();
+        let mut band = joins_arg(plans.get(at)?, origin);
+        with_solid(&mut band, &join(&solids(&walls), at), None, origin)?;
+        with_lines(&mut band, plan_lines(&walls, &plans, at), origin)?;
+        let Some(Json::Object(mut band)) = band else {
+            return None;
+        };
+        band.remove("with");
+        band.remove("unjoined");
+        band.insert(
+            "from".to_owned(),
+            stored(Length::from_steps(
+                low.steps().checked_sub(me.base.steps())?,
+            )),
+        );
+        band.insert(
+            "to".to_owned(),
+            stored(Length::from_steps(
+                high.steps().checked_sub(me.base.steps())?,
+            )),
+        );
+        band.insert("slots".to_owned(), json!(slots.get(at)?));
+        bands.push(Json::Object(band));
+    }
+    out.insert(wall_plan::BANDS.to_owned(), Json::Array(bands));
+    Some(())
+}
+
 /// The `joins` argument for what the rule gave, in the element's frame; `None` when nothing
 /// meets the wall.
 fn joins_arg(joined: &Joined, at: [i64; 2]) -> Option<Json> {
@@ -498,6 +580,12 @@ fn joins_of(walls: &[Of], me: &Of, origin: [i64; 2]) -> Option<Json> {
                 with_solid(&mut arg, &solid(&list), None, origin)?;
                 with_through(&mut arg, runs);
                 with_lines(&mut arg, plan_lines(&list, &plans, at), origin)?;
+                // Band by band where a wall of the joint has regions (piece A261); not with a
+                // curved wall, whose joints are its stubs' at every height: a wall with regions
+                // joined so is refused by name (construct-regen's `wall_regions::holds`).
+                if walls.iter().all(|w| matches!(w, Of::Straight(_))) {
+                    with_bands(&mut arg, &list, at, origin)?;
+                }
                 return arg;
             }
             // Among slanted walls (job 28.32, piece A254): its joints where the walls' faces stand

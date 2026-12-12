@@ -250,6 +250,7 @@ fn an_opening_that_reaches_into_a_joint_is_refused_not_guessed() {
         top: None,
         solid: None,
         lines: None,
+        bands: Vec::new(),
     });
     let strip = Strip {
         function: "structure".to_owned(),

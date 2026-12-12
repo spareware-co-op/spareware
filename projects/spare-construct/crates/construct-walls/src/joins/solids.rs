@@ -26,6 +26,7 @@ const ONE: u8 = 1;
 pub fn solids(walls: &[PlanWall]) -> Vec<PlanWall> {
     let mut out = walls.to_vec();
     for wall in &mut out {
+        wall.solid = true;
         for layer in &mut wall.layers {
             if layer.priority.is_some() {
                 layer.priority = Some(ONE);
@@ -64,7 +65,7 @@ pub fn solids(walls: &[PlanWall]) -> Vec<PlanWall> {
 
 /// When the ends of `a` and `b` that meet at their corner came there ([`Joining::arrived`]): each
 /// wall's end nearest the other's nearest; `None` for a wall with a point beyond the grid.
-fn arrivals(a: &PlanWall, b: &PlanWall) -> Option<(u64, u64)> {
+pub(super) fn arrivals(a: &PlanWall, b: &PlanWall) -> Option<(u64, u64)> {
     let gap = |p: [Length; 2], q: [Length; 2]| -> Option<i128> {
         let dx = i128::from(p[0].steps()).checked_sub(i128::from(q[0].steps()))?;
         let dy = i128::from(p[1].steps()).checked_sub(i128::from(q[1].steps()))?;

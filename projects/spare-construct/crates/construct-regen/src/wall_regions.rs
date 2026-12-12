@@ -17,9 +17,12 @@
 //! refused in the other program's words ("Wall is shorter than minimum height allowed by its type.
 //! It is 2000 and must be at least 2096."), as construct-walls' `Assembly::pieces` is.
 //!
-//! Built here: a straight, upright wall that meets no other, has nothing attached, wraps nothing
-//! and is not a part of a stacked wall ([`holds`]). The rest is refused by name until it is read in
-//! the other program and built (construct-plan job 28.35).
+//! Built here: a straight, upright wall that has nothing attached, wraps nothing and is not a part
+//! of a stacked wall, alone or joined with the straight walls it meets (piece A261): where a wall
+//! at a joint has regions, every wall of the joint is joined band by band up its height
+//! (construct-walls' `joins::bands`, read from the other program's 2027 on 12 Dec 2026), and each
+//! of its columns is a band's layer, of the band's pieces ([`columns`]). The rest is refused by
+//! name until it is read in the other program and built ([`holds`], construct-plan job 28.35).
 //!
 //! Depends on construct-walls (the regions and their words), construct-params (the stored length)
 //! and construct-model (recipes). Nothing here is interim.
@@ -29,7 +32,7 @@ use construct_params::{Length, Value};
 use construct_walls::{Assembly, Edge, Extends, Offsets, Rise, WallError};
 use serde_json::{Map, Value as Json, json};
 
-use crate::wall_plan::{Layered, Strip, stored_length};
+use crate::wall_plan::{Extension, Joints, Layered, Strip, stored_length};
 
 /// The recipe argument a wall's regions are filled into (the module header).
 pub const REGIONS: &str = "regions";
@@ -47,8 +50,8 @@ pub struct Region {
     pub up: [Rise; 2],
 }
 
-/// One solid of a layered wall as it is built: a layer from the wall's base to its top, or a region
-/// between its own bottom and top.
+/// One solid of a layered wall as it is built: a layer from the wall's base to its top, a region
+/// between its own bottom and top, or where its joints are made band by band a band's layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Column<'a> {
     /// The layer it is, or the layer that owns it.
@@ -58,6 +61,9 @@ pub struct Column<'a> {
     /// Its bottom and its top above the wall's base, in steps, where they are not the wall's own;
     /// `None` from the base to the top.
     pub up: Option<[i64; 2]>,
+    /// Where its wall's joints are made band by band (piece A261): the band's joints and its place
+    /// among their layers, whose pieces it is built of; `None` builds it of its wall's own joints.
+    pub band: Option<(&'a Joints, usize)>,
 }
 
 fn fault(code: &str, message: impl Into<String>) -> GeometryError {
@@ -201,31 +207,40 @@ fn rise_of(value: &Json, k: usize) -> Result<Rise, GeometryError> {
     })
 }
 
-/// Whether `wall`'s regions can be built: refused by name for a wall that meets another, has
-/// something attached, wraps or is slanted (the module header). A wall with none holds.
+/// Whether `wall`'s regions, or its joints band by band, can be built: refused by name for a wall
+/// with regions that is slanted, has something attached, wraps or is joined with a curved wall
+/// (its joints then are not made band by band), and for a wall joined band by band that is
+/// attached or has layers run past its top or base (the module header). A wall with neither holds.
 ///
 /// # Errors
 /// `RegionsNotYet`, naming what is not built yet.
 pub fn holds(wall: &Layered) -> Result<(), GeometryError> {
-    if wall.regions.is_empty() {
+    let banded = wall.joined.as_ref().is_some_and(|j| !j.bands.is_empty());
+    let mine = !wall.regions.is_empty();
+    if !mine && !banded {
         return Ok(());
     }
-    let what = if wall.joined.is_some() {
-        "joined with another wall"
+    let what = if wall.slant != 0 {
+        "slanted"
     } else if wall.attached.is_some() {
         "attached at its top or base"
-    } else if wall.wrap.is_some() {
+    } else if mine && wall.wrap.is_some() {
         "wrapping its layers"
-    } else if wall.slant != 0 {
-        "slanted"
+    } else if mine && wall.joined.is_some() && !banded {
+        "joined with a curved wall"
+    } else if banded && wall.extension != Extension::default() {
+        "with its layers run past its top or base"
     } else {
         return Ok(());
     };
+    let whose = if mine {
+        "a wall whose type's layers change up its height"
+    } else {
+        "a wall joined to a wall whose type's layers change up its height"
+    };
     Err(fault(
         "RegionsNotYet",
-        format!(
-            "a wall whose type's layers change up its height, {what}, is not built yet (job 28.35)"
-        ),
+        format!("{whose}, {what}, is not built yet (job 28.35)"),
     ))
 }
 
@@ -260,8 +275,10 @@ pub fn columns(wall: &Layered) -> Result<Vec<Column<'_>>, GeometryError> {
                 at,
                 strip,
                 up: None,
+                band: None,
             })
-            .collect());
+            .collect::<Vec<_>>())
+        .and_then(|own| banded(wall, own));
     }
     let too_big = || fault("TooBig", "a region's height is beyond the grid");
     let least = least(&wall.regions).ok_or_else(too_big)?;
@@ -289,7 +306,43 @@ pub fn columns(wall: &Layered) -> Result<Vec<Column<'_>>, GeometryError> {
             at: region.layer,
             strip: &region.strip,
             up: ([low, high] != [0, wall.height]).then_some([low, high]),
+            band: None,
         });
+    }
+    banded(wall, out)
+}
+
+/// `own`, a wall's columns, or where its joints are made band by band (piece A261), each band's
+/// layers in their place: each from the band's bottom to its top, of the band's pieces, as a region
+/// of the wall or as a layer of a wall without regions.
+///
+/// # Errors
+/// `BadJoins` for a band that names a slot the wall has not.
+fn banded<'a>(wall: &'a Layered, own: Vec<Column<'a>>) -> Result<Vec<Column<'a>>, GeometryError> {
+    let Some(joints) = wall.joined.as_ref().filter(|j| !j.bands.is_empty()) else {
+        return Ok(own);
+    };
+    let mut out = Vec::new();
+    for band in &joints.bands {
+        for (k, &slot) in band.slots.iter().enumerate() {
+            let named = if wall.regions.is_empty() {
+                wall.layers.get(slot).map(|strip| (slot, strip))
+            } else {
+                wall.regions.get(slot).map(|r| (r.layer, &r.strip))
+            };
+            let (at, strip) = named.ok_or_else(|| {
+                fault(
+                    "BadJoins",
+                    format!("a band names slot {slot}, which the wall has not"),
+                )
+            })?;
+            out.push(Column {
+                at,
+                strip,
+                up: ([band.from, band.to] != [0, wall.height]).then_some([band.from, band.to]),
+                band: Some((&band.joints, k)),
+            });
+        }
     }
     Ok(out)
 }
@@ -535,6 +588,7 @@ mod tests {
                 top: None,
                 solid: None,
                 lines: None,
+                bands: Vec::new(),
             }),
             ..wall.clone()
         };
@@ -560,7 +614,7 @@ mod tests {
             ..wall.clone()
         };
         for (wall, what) in [
-            (&joined, "joined with another wall"),
+            (&joined, "joined with a curved wall"),
             (&attached, "attached at its top or base"),
             (&wrapping, "wrapping its layers"),
             (&slanted, "slanted"),
