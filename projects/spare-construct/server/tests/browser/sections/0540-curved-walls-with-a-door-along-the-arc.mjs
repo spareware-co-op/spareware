@@ -23,9 +23,9 @@ const arcKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
-await anna.waitForSelector('#pv-side select[data-key="wall-shape"]');
-await anna.locator('#pv-side select[data-key="wall-shape"]').selectOption('three');
-await anna.waitForSelector('#hint:has-text("Curved wall")');
+// The start-end-radius arc, from the Draw panel of the wall tool's own tab.
+await anna.click('#ribbon [data-rb-body="tool"] [data-act="stackwallway"][data-a="three"]');
+await anna.waitForSelector('#hint:has-text("start-end-radius arc")');
 await anna.locator('#pv-side select[data-key="wall-type"]').selectOption({ label: 'Concrete 200' });
 for (const [x, y] of [[-1500, 1500], [-1500, 5500], [-1900, 3500]]) {
   const at = await onPlan(anna, x, y);
