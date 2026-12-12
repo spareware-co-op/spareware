@@ -20,8 +20,10 @@ await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
 await anna.click('#ribbon [data-rb-body="view"] [data-act="dtool"][data-a="architecture:section"]');
 await anna.waitForSelector('#pv-side select[data-key="section-new-look"]');
-const shapeA = await onPlan(anna, 1000, 8000);
-const shapeB = await onPlan(anna, 6000, 8000);
+// At y 8800, between the house's north wall (its line at 7900, its veneer past 8000) and the wall:
+// a section in the house's wall would cut it along its length and see nothing beyond it.
+const shapeA = await onPlan(anna, 1000, 8800);
+const shapeB = await onPlan(anna, 6000, 8800);
 const sectionsBefore = await anna.locator('g.secmark[data-kind="section"]').evaluateAll((marks) => marks.map((m) => m.dataset.section));
 await anna.mouse.click(shapeA.x, shapeA.y);
 await anna.mouse.click(shapeB.x, shapeB.y);

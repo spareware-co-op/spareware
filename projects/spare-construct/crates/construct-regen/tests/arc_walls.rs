@@ -273,8 +273,12 @@ fn its_quantities_are_along_its_arc_with_the_door_taken_out() {
 /// start at a right angle: the arc leaves (5000, 0) going +y, its exterior outward (+x); W-s
 /// arrives going +x, its exterior on its right (-y). So the corner's outside is toward +x, -y.
 fn corner(arc_extra: &Json) -> (Recipe, Recipe) {
+    corner_with(arc_extra, &json!({}))
+}
+
+fn corner_with(arc_extra: &Json, wall_extra: &Json) -> (Recipe, Recipe) {
     let arc = arc_wall(arc_extra);
-    let wall = straight([2_000, 0], [5_000, 0], &json!({}));
+    let wall = straight([2_000, 0], [5_000, 0], wall_extra);
     let filled = joins::among(&[("W-a", &arc), ("W-s", &wall)]);
     (filled[0].clone(), filled[1].clone())
 }
@@ -310,13 +314,13 @@ fn an_arc_and_a_straight_wall_mitre_at_a_corner_and_share_its_corners() {
 
 #[test]
 fn a_butt_runs_the_first_wall_through_either_way() {
-    let choice = |first: &str| {
+    let choice = |kind: JoinKind, first: Option<&str>| {
         let mut with = BTreeMap::new();
         with.insert(
             "W-s".to_owned(),
             Choice {
-                kind: JoinKind::Butt,
-                first: Some(first.to_owned()),
+                kind,
+                first: first.map(str::to_owned),
             },
         );
         let joining = Joining {
@@ -327,23 +331,47 @@ fn a_butt_runs_the_first_wall_through_either_way() {
         // W-a's ID is the lower: it keeps the choice.
         json!({ "joining": joining.to_json().unwrap() })
     };
-    let min_y = |ring: &[[i64; 2]]| ring.iter().map(|p| p[1]).min().unwrap() as f64 / MM as f64;
-    let max_x = |ring: &[[i64; 2]]| ring.iter().map(|p| p[0]).max().unwrap() as f64 / MM as f64;
-    // W-s first: its structure, and its exterior finish with it, runs through to the arc's
-    // exterior face (its chord, 1.6 mm out at y = -125 mm, as for the mitre); the arc's structure
-    // and exterior finish stop on W-s's structure, y = 115 mm; the two interior finishes butt,
-    // W-s's through.
-    let (arc, wall) = corner(&choice("W-s"));
-    let (low, high) = (min_y(&outline(&arc)), max_x(&outline(&wall)));
-    assert!((low - 115.0).abs() < 0.01, "{low}");
-    assert!((high - 5_126.6).abs() < 0.2, "{high}");
-    // The arc first: its structure and exterior finish run through to W-s's exterior face,
-    // y = -125 mm, and W-s's structure and exterior finish stop on the arc's structure, the chord
-    // of its 4885 mm face, 125 x 0.0129 = 1.6 mm out at y = -125 mm: x = 4886.6 mm.
-    let (arc, wall) = corner(&choice("W-a"));
-    let (low, high) = (min_y(&outline(&arc)), max_x(&outline(&wall)));
-    assert!((low + 125.0).abs() < 0.01, "{low}");
-    assert!((high - 4_886.6).abs() < 0.2, "{high}");
+    // The other program's plan of a butt (read in its 2027, 13 Dec 2026, construct-standard
+    // 02-walls "Default corner in PLAN"): the layers pair as a mitre pairs them, so with one
+    // material everywhere the butt draws the mitre, whichever wall is first.
+    let (mitre_arc, mitre_wall) = corner(&choice(JoinKind::Mitre, None));
+    for first in ["W-s", "W-a"] {
+        let (arc, wall) = corner(&choice(JoinKind::Butt, Some(first)));
+        assert_eq!(outline(&arc), outline(&mitre_arc), "{first} first");
+        assert_eq!(outline(&wall), outline(&mitre_wall), "{first} first");
+    }
+    // A pair of one priority and different materials gives its crossing whole to the wall there
+    // first: with W-s's structure of another material, the first wall's structure runs through
+    // the other's to its far face, and the other's stops on it, while the finishes still mitre.
+    let other = json!({ "layers": [
+        layer("finish", 125, 115),
+        { "function": "structure", "material": "n", "exterior": q0(115 * MM), "interior": q0(-115 * MM) },
+        layer("finish", -115, -125)
+    ] });
+    let arc_structure_low = |first: &str| {
+        let (arc, _) = corner_with(&choice(JoinKind::Butt, Some(first)), &other);
+        let filled = ArcWall::of(&arc).unwrap();
+        let pieces = filled.joined.as_ref().unwrap();
+        let low = |k: usize| {
+            pieces.layers[k]
+                .iter()
+                .flatten()
+                .map(|p| p[1])
+                .min()
+                .unwrap() as f64
+                / MM as f64
+        };
+        (low(0), low(1))
+    };
+    // W-s first: the arc's structure stops on W-s's, at y = 115 mm; its exterior finish mitres
+    // to the corner of the exterior faces, y = -125 mm.
+    let (finish, structure) = arc_structure_low("W-s");
+    assert!((structure - 115.0).abs() < 0.01, "{structure}");
+    assert!((finish + 125.0).abs() < 0.01, "{finish}");
+    // The arc first: its structure runs through W-s's to W-s's far structure face, y = -115 mm.
+    let (finish, structure) = arc_structure_low("W-a");
+    assert!((structure + 115.0).abs() < 0.01, "{structure}");
+    assert!((finish + 125.0).abs() < 0.01, "{finish}");
 }
 
 #[test]
