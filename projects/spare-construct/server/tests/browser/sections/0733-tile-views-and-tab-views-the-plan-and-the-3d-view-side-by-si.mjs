@@ -168,8 +168,26 @@ await anna.keyboard.press('Escape');
 await anna.evaluate(() => ACT.seltool());
 await anna.waitForFunction(() => S.tool === 'select');
 await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'wall.draw');
+// What the server says to Anna's page from her undo click, kept to say why if her wall stays.
+const wvUndoing = await anna.evaluate(() => {
+  window.wvHeard = [];
+  return window.spare.steps.undo;
+});
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
-await anna.waitForFunction((id) => !window.spare.elements.has(id), wvWall);
+await anna.waitForFunction((id) => !window.spare.elements.has(id), wvWall, { timeout: 30000 }).catch(async (error) => {
+  const said = await anna.evaluate(() => ({
+    connected: window.spare.connected,
+    head: window.spare.head,
+    steps: window.spare.steps,
+    pending: window.spare.pending.map(({ counter, base, cmd, args }) => ({ counter, base, cmd, args })),
+    problems: [...window.spare.problems],
+    claims: [...window.spare.claims].slice(0, 20),
+    heard: window.wvHeard,
+  }));
+  throw new Error(
+    `FAILED: Anna's undo takes her wall ${wvWall} away (${error.message.split('\n')[0]}; the undo shown when she clicked ${JSON.stringify(wvUndoing)}; her page then holds and heard ${JSON.stringify(said).slice(0, 6000)})`,
+  );
+});
 await ben.waitForFunction(() => window.spare.steps.undo?.cmd === 'wall.draw');
 await ben.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 await anna.waitForFunction(() => !window.spare.elements.has('WV-ben'));
