@@ -765,6 +765,5 @@ register.menus({
 
 export {
   DRAG_PER_100_PX, FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, NOTCH, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf,
-  movedFrom, panBy, placeForBox, placeOnArrival, pointIn, pressedLast, refit, regionDouble, regionHolds, samePlace, showBox, takeOverNavigation, wheelIntent, zoomAbout,
-  zoomWords,
+  movedFrom, panBy, placeForBox, placeOnArrival, pointIn, pressedLast, refit, regionDouble, regionHolds, samePlace, showBox, takeOverNavigation, wheelIntent, zoomAbout, zoomWords,
 };
