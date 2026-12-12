@@ -153,6 +153,35 @@ pub(crate) fn planned(document: &BTreeMap<Id, Element>, walls: Moves) -> Result<
     })
 }
 
+/// `wall`'s end `end` (0 its start, 1 its end) aligned onto `reference` on its own (plan job 25.6,
+/// piece A212): moved along the wall's line until its end face lies on the reference
+/// ([`crate::align::end_onto`]), then as [`moved_ends`] moves it, with the walls joined there.
+///
+/// # Errors
+///
+/// [`ModifyError::Missing`]; [`ModifyError::Refused`] for a record that is not a straight wall;
+/// [`crate::align::end_onto`]'s refusals; [`moved_ends`]'.
+pub fn end_aligned(
+    document: &BTreeMap<Id, Element>,
+    wall: &Id,
+    end: usize,
+    reference: [Steps; 2],
+) -> Result<Plan, ModifyError> {
+    let record = document
+        .get(wall)
+        .ok_or_else(|| ModifyError::Missing(wall.clone()))?;
+    let Some((true, ends)) = wall_ends(record)? else {
+        return Err(ModifyError::Refused {
+            element: record.name.clone(),
+            why: "only a straight wall's end is aligned on its own".to_owned(),
+        });
+    };
+    let to = crate::align::end_onto(reference, ends, end)?;
+    let mut given = [None, None];
+    *given.get_mut(end).ok_or(ModifyError::NoDirection)? = Some(to);
+    moved_ends(document, wall, given)
+}
+
 /// Each wall rewritten when `record`'s ends go from `was` to `now`, by ID, each with its ends
 /// before and after: `record` itself, and every other wall with an end where a moved end was, that
 /// end moved with it (an end that stays, stays).
