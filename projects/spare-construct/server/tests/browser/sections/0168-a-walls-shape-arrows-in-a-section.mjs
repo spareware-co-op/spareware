@@ -1,5 +1,5 @@
 console.log("\n   A wall's shape arrows in a section");
-// Covers: app/tools/architecture/wall-shape.js app/tools/architecture/wall-constraints.js
+// Covers: app/tools/architecture/wall-shape.js app/tools/architecture/wall-constraints.js app/connect.css
 //   app/tools/views/sectionview.js app/tools/modify/wall-grips.js app/core/plan.js
 //   crates/construct-api/src/cloud/walls/reach.rs crates/construct-modify/ crates/construct-drawing/
 // Anna draws a section across the plan below the Concrete 200 wall, looking at it, and opens it.
