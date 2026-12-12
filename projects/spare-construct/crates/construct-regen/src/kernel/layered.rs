@@ -2157,6 +2157,7 @@ fn add_layers<E: Engine>(
         at,
         strip: layer,
         up,
+        band,
     } in wall_regions::columns(wall)?
     {
         if layer.thickness() == 0 {
@@ -2192,7 +2193,16 @@ fn add_layers<E: Engine>(
                 .map(|(&first, made)| made.as_ref().unwrap_or(first))
                 .collect()
         };
-        let pieces = pieces_of(wall, at, layer)?;
+        // A band's layer (piece A261) is built of the band's solids' pieces.
+        let pieces = match band {
+            Some((joints, k)) => joints.solids().layers.get(k).cloned().ok_or_else(|| {
+                fault(
+                    "BadJoins",
+                    format!("a band's layer {k} has no joined pieces"),
+                )
+            })?,
+            None => pieces_of(wall, at, layer)?,
+        };
         let tops = slanted::tops(wall, at, &pieces)?;
         let tol = units.from_q0(construct_walls::TOLERANCE.steps())?;
         for (k, corners) in pieces.iter().enumerate() {
@@ -2307,6 +2317,9 @@ pub(super) fn spans(
 /// joints clean them by layer priority, with each piece's outline at its top among slanted walls,
 /// when its solids are joined apart from them; none where the plan draws its parts.
 fn plan_parts(wall: &Layered, units: Units) -> Result<Vec<PlanPart>, GeometryError> {
+    if wall.joined.as_ref().is_some_and(|j| !j.bands.is_empty()) {
+        return band_plan(wall, units);
+    }
     if !wall.regions.is_empty() {
         return region_plan(wall, units);
     }
@@ -2337,6 +2350,48 @@ fn plan_parts(wall: &Layered, units: Units) -> Result<Vec<PlanPart>, GeometryErr
                 top,
                 lines,
                 up: None,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// The plan pieces of a wall joined band by band (piece A261): each band's layers' pieces as the
+/// band's joints clean them, with the plan's lines, the band's bottom and top where they are not
+/// the wall's (to the nearest millimetre, as its mesh), so a plan draws the band its cut plane
+/// crosses.
+fn band_plan(wall: &Layered, units: Units) -> Result<Vec<PlanPart>, GeometryError> {
+    let mut out = Vec::new();
+    for column in wall_regions::columns(wall)? {
+        let Some((joints, k)) = column.band else {
+            continue;
+        };
+        let pieces = joints.layers.get(k).ok_or_else(|| {
+            fault(
+                "BadJoins",
+                format!("a band's layer {k} has no joined pieces"),
+            )
+        })?;
+        let drawn = joints.lines.as_ref().and_then(|l| l.layers.get(k));
+        let up = match column.up {
+            Some([low, high]) => Some([
+                units.nearest_mm(units.from_q0(low)?).0,
+                units.nearest_mm(units.from_q0(high)?).0,
+            ]),
+            None => None,
+        };
+        for (n, piece) in pieces.iter().enumerate() {
+            let lines = match drawn.and_then(|d| d.get(n)) {
+                Some(listed) => Some(strokes(listed, units)?),
+                None => None,
+            };
+            out.push(PlanPart {
+                material: column.strip.material.clone(),
+                function: column.strip.function.clone(),
+                outline: outline(piece, units)?,
+                top: Vec::new(),
+                lines,
+                up,
             });
         }
     }

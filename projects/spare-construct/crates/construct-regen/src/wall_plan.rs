@@ -669,6 +669,25 @@ pub struct Joints {
     /// The lines its plan strokes (piece A259, construct-walls' `plan_lines`): `None` where every
     /// edge is drawn (a slanted wall's, piece A259d; a curved wall's).
     pub lines: Option<Lines>,
+    /// Where a wall of its joints has regions (job 28.35, piece A261), its joints band by band up
+    /// its height ([`Band`], [`BANDS`]), the bands from its base to its top; none otherwise.
+    pub bands: Vec<Band>,
+}
+
+/// One band of a wall's joints among walls whose type's layers change up their height (piece
+/// A261): between two heights where no region of the walls at its joints begins or ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Band {
+    /// Its bottom above the wall's base, in steps.
+    pub from: i64,
+    /// Its top above the wall's base, in steps; above its bottom.
+    pub to: i64,
+    /// What each of the wall's layers in the band is, from its exterior face: a region's index
+    /// among the wall's regions, or for a wall without regions a layer's index.
+    pub slots: Vec<usize>,
+    /// Its joints in the band, one list of pieces for each of its slots, with its solids' and its
+    /// plan's lines.
+    pub joints: Joints,
 }
 
 /// One line the plan strokes, from one point to the other, in grid steps of the wall's frame.
@@ -706,6 +725,13 @@ pub const SOLID_JOINS: &str = "solid";
 /// Under [`JOINS`], a wall's joints at its top among slanted walls ([`Joints::top`]): `{"layers":
 /// [[<piece>...]...],"outline":<polygon>}`. Derived, never stored.
 pub const TOP_JOINS: &str = "top";
+
+/// Under [`JOINS`], a wall's joints band by band where a wall of its joints has regions
+/// ([`Joints::bands`], piece A261): `[{"from":<length>,"to":<length>,"slots":[k...],"layers":
+/// [[<piece>...]...],"outline":<polygon>,"solid":...,"lines":...}...]`, each band's bottom and
+/// top above the wall's base, the first from 0 and each from the one before's top to the wall's
+/// height. Derived, never stored.
+pub const BANDS: &str = "bands";
 
 /// The argument a regenerator fills with a layered wall's wrapping, when it wraps anything:
 /// `{"core":[e,i],"ends":<choice>,"inserts":<choice>,"layers":[<wraps>...],"off":[<end>...]}`,
@@ -895,7 +921,78 @@ fn joints(value: Option<&Json>, layers: &[Strip]) -> Result<Option<Joints>, Geom
         top,
         solid,
         lines,
+        bands: Vec::new(),
     }))
+}
+
+/// The [`Band`]s a filled `bands` argument gives (none where it is left out), checked: each band's
+/// slots name a region of `regions`, or a layer of `layers` for a wall without regions, each once;
+/// its joints are of those, as [`joints`] checks them; the bands run from 0 to `height`, each from
+/// the one before's top.
+fn bands(
+    value: Option<&Json>,
+    layers: &[Strip],
+    regions: &[crate::wall_regions::Region],
+    height: i64,
+) -> Result<Vec<Band>, GeometryError> {
+    let Some(listed) = value else {
+        return Ok(Vec::new());
+    };
+    let bad = |why: String| fault("BadJoins", format!("its joints band by band: {why}"));
+    let listed = listed
+        .as_array()
+        .ok_or_else(|| bad("they must be a list".to_owned()))?;
+    let mut out: Vec<Band> = Vec::with_capacity(listed.len());
+    for (at, band) in listed.iter().enumerate() {
+        let from = stored_length(band.get("from"), "a band's bottom")?;
+        let to = stored_length(band.get("to"), "a band's top")?;
+        let follows = out.last().map_or(0, |before| before.to);
+        if from != follows || to <= from || to > height {
+            return Err(bad(format!(
+                "band {at} does not run on from the one before, up the wall"
+            )));
+        }
+        let slots = band
+            .get("slots")
+            .and_then(Json::as_array)
+            .ok_or_else(|| bad(format!("band {at} has no slots")))?
+            .iter()
+            .map(|k| {
+                k.as_u64()
+                    .and_then(|k| usize::try_from(k).ok())
+                    .ok_or_else(|| bad(format!("band {at}'s slots must be indices")))
+            })
+            .collect::<Result<Vec<usize>, _>>()?;
+        let strips = slots
+            .iter()
+            .map(|&k| {
+                if regions.is_empty() {
+                    layers.get(k).cloned()
+                } else {
+                    regions.get(k).map(|r| r.strip.clone())
+                }
+                .ok_or_else(|| bad(format!("band {at} names slot {k}, which the wall has not")))
+            })
+            .collect::<Result<Vec<Strip>, _>>()?;
+        let mut seen = slots.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        if seen.len() != slots.len() {
+            return Err(bad(format!("band {at} names a slot twice")));
+        }
+        let joints =
+            joints(Some(band), &strips)?.ok_or_else(|| bad(format!("band {at} has no layers")))?;
+        out.push(Band {
+            from,
+            to,
+            slots,
+            joints,
+        });
+    }
+    if out.last().is_some_and(|last| last.to != height) {
+        return Err(bad("they do not reach the wall's top".to_owned()));
+    }
+    Ok(out)
 }
 
 /// The [`Lines`] a filled `lines` argument gives, checked against the joints' `pieces`: one list
@@ -1026,6 +1123,15 @@ impl Layered {
             None => 0,
         };
         let regions = crate::wall_regions::read(args.get(crate::wall_regions::REGIONS), &layers)?;
+        let mut joined = joined;
+        if let Some(joints) = &mut joined {
+            joints.bands = bands(
+                args.get(JOINS).and_then(|j| j.get(BANDS)),
+                &layers,
+                &regions,
+                height,
+            )?;
+        }
         let wall = Layered {
             plan,
             height,
@@ -1338,6 +1444,7 @@ mod tests {
                     top: None,
                     solid: None,
                     lines: None,
+                    bands: Vec::new(),
                 }),
                 wrap: None,
                 attached: None,

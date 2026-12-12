@@ -11,6 +11,8 @@
 //!   choices ([`crate::Joining`]), all construct-params `Length`s.
 //! - [`join`]: a wall's [`Joined`] outlines among the walls given, and why each wall that meets it
 //!   is not joined with it, if it is not.
+//! - [`bands`]: a joint among walls whose type's layers change up their height, made band by band
+//!   (piece A261).
 //! - [`lines_meet`]: whether two location lines meet, the test the walls given to [`join`] are
 //!   found by (the walls a wall meets, and the walls they meet).
 //! - [`meeting`]: how two walls meet, from their lines alone: what a command checks a choice
@@ -31,6 +33,7 @@
 //! (each layer's join priority), [`crate::joining`] (the choices) and [`crate::wrap`] (wrapping),
 //! and num-bigint for the exact crossings. Nothing here is interim.
 
+pub mod bands;
 mod corner;
 pub mod exact;
 pub mod lines;
@@ -42,6 +45,7 @@ pub mod solids;
 use crate::joining::{Choice, JoinKind, Joining, WallEnd, keeper};
 use crate::layer::Function;
 use crate::wrap::{AtEnds, WrapAt, WrapLayer, turned};
+pub use bands::{PlanRegion, band_edges};
 use construct_params::Length;
 use corner::Tie;
 pub use lines::{LayerLines, Stroke, plan_lines};
@@ -106,6 +110,11 @@ pub struct PlanWall {
     pub slant: i64,
     /// The height a slanted wall turns about: its level's, in the model.
     pub about: Length,
+    /// Where its type's layers change up its height (job 28.35), its regions: none where each
+    /// layer runs its whole height. The rule reads [`PlanWall::layers`]; a joint among walls with
+    /// regions is made band by band ([`bands`]), each wall read in each band as
+    /// [`PlanWall::at_height`] gives it.
+    pub regions: Vec<PlanRegion>,
 }
 
 impl PlanWall {
@@ -132,6 +141,7 @@ impl PlanWall {
             joining: Joining::default(),
             slant: 0,
             about: base,
+            regions: Vec::new(),
         }
     }
 }

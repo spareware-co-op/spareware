@@ -234,3 +234,167 @@ pub fn a_wall_no_taller_than_its_types_least_height_is_refused<E: Engine + Send 
         ]
     );
 }
+
+/// A box seen from above: the least and the most x and y of an outline, in millimetres.
+fn plan_box(outline: &[[i64; 2]]) -> [[i64; 2]; 2] {
+    let xs = outline.iter().map(|p| p[0]);
+    let ys = outline.iter().map(|p| p[1]);
+    [
+        [xs.clone().min().unwrap(), ys.clone().min().unwrap()],
+        [xs.max().unwrap(), ys.max().unwrap()],
+    ]
+}
+
+/// A corner of two walls 3000 mm high joined band by band (job 28.35, piece A261), as the other
+/// program's 2027 joins them (read 12 Dec 2026, construct-standard 02-walls "Regions at a joint"):
+/// `S` from (6500, 0) to the corner at the origin, a 20 mm finish (its exterior, to the north) over
+/// 200 mm of structure, the structure's lower 1000 mm given to the finish; `W` from (0, 4000) to the
+/// corner, 200 mm of another structure, no regions; `S` there first (the lower ID, no arrivals).
+///
+/// - The plan, band by band, as plain walls of each band's regions joined: below 1000 mm the south
+///   wall is finish across its width, so the west wall's structure runs through to the south
+///   wall's outer face and the south wall's two finish regions stop at the west wall's face (x 100),
+///   as the other program draws it at 500 mm whichever wall was first; above it the finish still
+///   stops at x 100.
+/// - The solids, as the other program's: the wall there first runs through whole at every height
+///   (S 6600 mm long in each band, W from y 110), whatever its regions.
+/// - The quantities by owner: S's finish 20 x 6600 x 3000 plus 200 x 6600 x 1000 mm, its
+///   structure 200 x 6600 x 2000 (1.716 and 2.640 m3 there), W 200 x 3890 x 3000 (2.334 m3).
+pub fn a_corner_of_a_wall_with_regions_is_joined_band_by_band<E: Engine + Send + 'static>(
+    make: impl Fn() -> E,
+) {
+    let k = kernel(make());
+    let finish = ("finish", "plasterboard", 20 * MM);
+    let mut south = layered_wall(
+        [6500, 0],
+        [0, 0],
+        3000,
+        &[finish, ("structure", "concrete", 200 * MM)],
+    );
+    let region = |layer: usize, [exterior, interior]: [i64; 2], up: [Value; 2]| json!({ "layer": layer, "exterior": q0(exterior * MM), "interior": q0(interior * MM), "up": up });
+    south.args.insert(
+        "regions".to_owned(),
+        json!([
+            region(0, [110, 90], [rise("base", 0), rise("top", 0)]),
+            region(0, [90, -110], [rise("base", 0), rise("base", 1000)]),
+            region(1, [90, -110], [rise("base", 1000), rise("top", 0)]),
+        ]),
+    );
+    let masonry = [("structure", "masonry", 200 * MM)];
+    let west = layered_wall([0, 4000], [0, 0], 3000, &masonry);
+    let joined = construct_regen::joins::among(&[("S", &south), ("W", &west)]);
+    let (s, w) = (built(&k, &joined[0]), built(&k, &joined[1]));
+    let plan = |b: &construct_model::geometry::Built,
+                up: Option<[i64; 2]>|
+     -> Vec<(String, Vec<[i64; 2]>)> {
+        b.displays[0]
+            .plan
+            .iter()
+            .filter(|p| up.is_none() || p.up == up)
+            .map(|p| (p.material.clone(), p.outline.clone()))
+            .collect()
+    };
+    let boxes =
+        |b: &construct_model::geometry::Built, up: [i64; 2]| -> Vec<(String, [[i64; 2]; 2])> {
+            plan(b, Some(up))
+                .into_iter()
+                .map(|(m, outline)| (m, plan_box(&outline)))
+                .collect()
+        };
+    let named = |m: &str, b: [[i64; 2]; 2]| (m.to_owned(), b);
+    assert_eq!(
+        boxes(&s, [0, 1000]),
+        [
+            named("plasterboard", [[100, 90], [6500, 110]]),
+            named("plasterboard", [[100, -110], [6500, 90]]),
+        ]
+    );
+    assert_eq!(
+        boxes(&w, [0, 1000]),
+        [named("masonry", [[-100, -110], [100, 4000]])]
+    );
+    assert_eq!(
+        boxes(&s, [1000, 3000])[0],
+        named("plasterboard", [[100, 90], [6500, 110]])
+    );
+    // Each band is joined as plain walls of the regions across it there are.
+    for (up, layers) in [
+        ([0, 1000], [finish, ("finish", "plasterboard", 200 * MM)]),
+        ([1000, 3000], [finish, ("structure", "concrete", 200 * MM)]),
+    ] {
+        let alike = layered_wall([6500, 0], [0, 0], 3000, &layers);
+        let pair = construct_regen::joins::among(&[("S", &alike), ("W", &west)]);
+        assert_eq!(
+            plan(&s, Some(up)),
+            plan(&built(&k, &pair[0]), None),
+            "S {up:?}"
+        );
+        assert_eq!(
+            plan(&w, Some(up)),
+            plan(&built(&k, &pair[1]), None),
+            "W {up:?}"
+        );
+    }
+    band_solids_and_quantities(&s, &w, &joined);
+}
+
+/// [`a_corner_of_a_wall_with_regions_is_joined_band_by_band`]'s solids and quantities: each solid
+/// stands from its band's bottom to its top, its piece the other program's (S runs through to
+/// x -100 in both bands, W from y 110), and the quantities count each band's solids to the layers
+/// that own them.
+fn band_solids_and_quantities(
+    s: &construct_model::geometry::Built,
+    w: &construct_model::geometry::Built,
+    joined: &[Recipe],
+) {
+    let parts = |b: &construct_model::geometry::Built| -> Vec<(String, BTreeSet<i64>, i128)> {
+        let fine = &b.displays[0];
+        (0..fine.parts.len())
+            .map(|at| {
+                let mesh = part_mesh(fine, at);
+                (
+                    fine.parts[at].material.clone(),
+                    used(&mesh),
+                    closed_mesh_six_volume(&mesh) / 6,
+                )
+            })
+            .collect()
+    };
+    let piece = |m: &str, up: [i64; 2], area: i128| {
+        (
+            m.to_owned(),
+            BTreeSet::from(up),
+            area * i128::from(up[1] - up[0]),
+        )
+    };
+    assert_eq!(
+        parts(s),
+        [
+            piece("plasterboard", [0, 1000], 20 * 6600),
+            piece("plasterboard", [0, 1000], 200 * 6600),
+            piece("plasterboard", [1000, 3000], 20 * 6600),
+            piece("concrete", [1000, 3000], 200 * 6600),
+        ]
+    );
+    assert_eq!(
+        parts(w),
+        [
+            piece("masonry", [0, 1000], 200 * 3890),
+            piece("masonry", [1000, 3000], 200 * 3890),
+        ]
+    );
+    let volumes = |recipe| -> Vec<construct_params::Volume> {
+        let layered = construct_regen::wall_plan::Layered::of(recipe).unwrap();
+        let read = construct_regen::wall_measure::quantities(&layered, [0, 0], &[]).unwrap();
+        read.layers.iter().map(|l| l.volume).collect()
+    };
+    let mm3 = construct_params::Volume::from_mm3;
+    assert_eq!(
+        volumes(&joined[0]),
+        [
+            mm3(20 * 6600 * 3000 + 200 * 6600 * 1000),
+            mm3(200 * 6600 * 2000)
+        ]
+    );
+    assert_eq!(volumes(&joined[1]), [mm3(200 * 3890 * 3000)]);
+}
