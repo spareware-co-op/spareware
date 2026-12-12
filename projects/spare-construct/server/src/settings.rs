@@ -5,6 +5,7 @@
 
 use crate::geometry::Builder;
 use crate::local_accounts::SignIn;
+use crate::report::tracker::TrackerSettings;
 use clap::Args;
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -95,6 +96,10 @@ pub struct Settings {
         default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../app/pkg-kernel")
     )]
     pub shapes_kernel: PathBuf,
+    /// The co-op's private issue tracker, which every report received is opened in (piece A152,
+    /// `crate::report::tracker`): all three of its settings, or none.
+    #[command(flatten)]
+    pub tracker: TrackerSettings,
 }
 
 impl Settings {

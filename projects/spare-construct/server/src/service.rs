@@ -481,7 +481,9 @@ pub struct Service<K: Kv, F: FileStore> {
     /// What draws a view's plan; none on a server built without the geometry kernel.
     drawer: Option<Arc<dyn Drawer>>,
     /// Reports of problems and feedback, kept apart from every project (piece A100).
-    pub reports: crate::report::Reports<K>,
+    /// Boxed so the service stays small: tests hold a whole service in a future, and clippy turns
+    /// a future of 16384 bytes or more away.
+    pub reports: Box<crate::report::Reports<K>>,
     /// What measures text in a font, so that a view's notes can be laid out; none while the server
     /// has no font files, and then the notes are listed with no layout.
     metrics: Option<Arc<dyn FontMetrics + Send + Sync>>,
@@ -518,7 +520,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             warned: Mutex::new(HashMap::new()),
             warnings_worked_out: AtomicU64::new(0),
             drawer: None,
-            reports,
+            reports: Box::new(reports),
             metrics: None,
         }
     }

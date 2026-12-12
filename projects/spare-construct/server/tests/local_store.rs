@@ -219,3 +219,25 @@ fn url_of(folder: &Path) -> String {
     std::fs::create_dir_all(folder).unwrap();
     format!("file://{}", folder.to_str().unwrap())
 }
+
+/// A tracker named in part is refused before the server listens: the program stops with the
+/// words, rather than serving without the tracker it was told to have.
+#[test]
+fn a_tracker_named_in_part_stops_the_server_before_it_listens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store");
+    let backups = url_of(&dir.path().join("backups"));
+    let output = Command::new(env!("CARGO_BIN_EXE_spare-server"))
+        .args(["--local-store", path.to_str().unwrap()])
+        .args(["--pd", "no.such.host:1", "--backup-url", &backups])
+        .args(["--tracker-repository", "co-op/private", "serve"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{said}");
+    assert!(said.contains("The tracker needs all three"), "{said}");
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("listening on"),
+        "{said}"
+    );
+}

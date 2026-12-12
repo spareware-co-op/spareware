@@ -93,6 +93,7 @@ register.layers({ id: 'floor-sketch', order: 50, over: () => floorSketch() });
 | `holds` | `where` (the names its panel's commands are sent with), `reread()` | held values, below |
 | `views2d` | `shows()`, `host()`, `svg()`, `fit()`, `box()` | navigation (`nav2d.js`): which 2D view is on screen, the element its events are heard on, its drawing, the box zoom to fit shows and the viewBox its place draws; the plan pane registers in `plan.js` |
 | `shortcuts` | `label`, `keys` (its letters, one to three each), `run()`, `when()` | `shortcuts.js`: a command run when its letters are typed, while `when()` says it can run |
+| `topbar` | `label`, `act`, `icon`, `tip` | the bar at the top of every screen, left of the person's account (`core/top-bar.js`, piece A152) |
 | `accountParts` | `html()` | Your account, under who is signed in: every answer |
 
 A hook that has nothing to say returns `undefined`; for a question one tool answers, the core takes the first answer that is not `undefined`. Every registration names its `order`, unique in its kind: the place the core asked it in before the cut (the if-chain's position, by tens), so the order the files load in never decides anything. A new tool picks the number that puts it where it belongs.
