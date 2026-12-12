@@ -152,7 +152,12 @@ check(
 );
 check((await wtType()).thickness === '225 mm', 'the server still has the type at 225 mm');
 await anna.click('[data-act="stackwalltpok"]');
-await until(wtType, (type) => type?.thickness === '235 mm', "OK sends it: the server's type is 235 mm");
+// A refusal of the box's edit is held for the box, which OK has closed: it is printed, so a red here
+// says what the server said.
+await until(wtType, (type) => type?.thickness === '235 mm', "OK sends it: the server's type is 235 mm").catch(async (error) => {
+  console.log(`      the page holds: ${await anna.evaluate(() => JSON.stringify([...window.spare.problems.entries()]))}`);
+  throw error;
+});
 const wtSent = await wtType();
 check(
   wtSent.assembly.layers[1].function === 'substrate' &&
