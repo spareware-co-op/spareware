@@ -969,6 +969,59 @@ async fn an_offset_moves_or_copies_square_to_a_line() {
     );
 }
 
+/// With `chain`, an offset takes the walls named as one chain joined end to end (piece A214): W-1
+/// and a wall W-3 up from its end, 500 mm in, meet at their own corner; the door on W-1, whose
+/// start moved only square to it, is not written; one undo step takes both back. A line given with
+/// a chain is refused in words.
+#[tokio::test]
+async fn an_offset_of_a_chain_moves_its_walls_to_meet_at_their_corner() {
+    let stack = Stack::new().await;
+    a_house(&stack).await;
+    let partition = walls::default_type_args().unwrap().remove(0);
+    let draw = json!({ "element": "W-3", "type": partition["type"], "start": ["6 m", "0"],
+                       "end": ["6 m", "4 m"], "level": "L-g", "top": "L-1" });
+    stack.edit("wall.draw", draw).await.unwrap();
+    let door = stack.record("F-1").await.unwrap();
+    let pieces = stack.rows("piece").await;
+    let refused = stack
+        .edit(
+            "modify.offset",
+            json!({ "elements": ["W-1", "W-3"], "chain": true, "line": [["0", "0"], ["6 m", "0"]],
+                    "distance": "500 mm", "toward": ["3 m", "2 m"] }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "modify.offset of a chain offsets each wall from its own line: give no line."
+    );
+    stack
+        .edit(
+            "modify.offset",
+            json!({ "elements": ["W-1", "W-3"], "chain": true, "distance": "500 mm",
+                    "toward": ["3 m", "2 m"] }),
+        )
+        .await
+        .unwrap();
+    let w1 = stack.record("W-1").await.unwrap();
+    let w3 = stack.record("W-3").await.unwrap();
+    assert_eq!(
+        [point_of(&w1, "start"), point_of(&w1, "end")],
+        [[0, 500 * MM], [5500 * MM, 500 * MM]]
+    );
+    assert_eq!(
+        [point_of(&w3, "start"), point_of(&w3, "end")],
+        [[5500 * MM, 500 * MM], [5500 * MM, 4000 * MM]]
+    );
+    assert_eq!(stack.record("F-1").await.unwrap(), door);
+    assert_eq!(
+        stack.state("anna").await.undo.map(|step| step.cmd),
+        Some("modify.offset".to_owned())
+    );
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(stack.rows("piece").await, pieces);
+}
+
 /// Every refusal is in words and writes nothing.
 #[tokio::test]
 async fn a_modify_is_refused_in_words() {
@@ -991,6 +1044,11 @@ async fn a_modify_is_refused_in_words() {
             json!({ "elements": ["W-1"], "line": [["0", "0"], ["6 m", "0"]],
                     "distance": "500 mm", "toward": ["3 m", "1 m"], "end": "end" }),
             "modify.offset takes no end: only modify.align moves a wall's end on its own.",
+        ),
+        (
+            "modify.move",
+            json!({ "elements": ["W-1"], "by": ["1 m", "0"], "chain": true }),
+            "modify.move takes no chain: only modify.offset offsets a chain of walls.",
         ),
         (
             "modify.copy",
