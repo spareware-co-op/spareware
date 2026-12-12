@@ -289,6 +289,32 @@ test('a state saved before an edit to helpers.mjs is refused, with or without ca
   }
 });
 
+// 9b. A targeted run on a push (SECTION_STATES_TARGETED, SAVE_SECTIONS) runs its stretches one after
+// another on one folder of states. A stretch that starts on the seed must not throw away the states
+// the later stretches start on: main's run 47810105465 failed so, its first stretch (from "Before
+// signing in") emptying the folder before the second asked for the state after "Formulas, on the page".
+
+test('a targeted stretch from the seed keeps the states the later stretches start on', () => {
+  const t = madeUpTest();
+  try {
+    t.write('sections/0030-the-last-section.mjs', ["console.log('\\nThe last section');", 'const last = 3;', ''].join('\n'));
+    const whole = t.run({});
+    assert.equal(whole.status, 0, `${whole.stdout}${whole.stderr}`);
+    const targeted = { SECTION_STATES_TARGETED: '1' };
+    const first = t.run({ ...targeted, START_AT: 'Sign one person in', STOP_AT: 'Sign one person in' });
+    assert.equal(first.status, 0, `${first.stdout}${first.stderr}`);
+    assert.ok(fs.existsSync(path.join(t.states, stateName('A later section'), 'meta.json')), 'the state after the second section is still there');
+    const second = t.run({ ...targeted, START_AT: 'The last section', SECTIONS_RESTORED: '1' });
+    assert.equal(second.status, 0, `the later stretch starts on it: ${second.stdout}${second.stderr}`);
+    // A whole run from the seed (not targeted) still makes every state anew.
+    const fresh = t.run({ START_AT: 'Sign one person in', STOP_AT: 'Sign one person in' });
+    assert.equal(fresh.status, 0, `${fresh.stdout}${fresh.stderr}`);
+    assert.ok(!fs.existsSync(path.join(t.states, stateName('A later section'))), 'a run that is not targeted clears the old states');
+  } finally {
+    fs.rmSync(t.dir, { recursive: true, force: true });
+  }
+});
+
 // 10. The module a run writes beside the test is never left behind: a page error in signIn ends the
 // process with process.exit(1), which skips cleanup after the run.
 
