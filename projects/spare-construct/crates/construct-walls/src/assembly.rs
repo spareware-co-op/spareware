@@ -101,6 +101,8 @@ pub struct Assembly {
     regions: Vec<Region>,
     /// The height its Edit Assembly's section preview draws it at.
     sample: Length,
+    /// Its cut-off height in the section preview ([`Assembly::cutoff`]).
+    cutoff: Length,
 }
 
 impl Assembly {
@@ -206,6 +208,7 @@ impl Assembly {
             depths,
             regions: Vec::new(),
             sample: vertical::SAMPLE,
+            cutoff: vertical::CUTOFF,
         })
     }
 
@@ -244,10 +247,19 @@ impl Assembly {
                 rule: "a type whose layers change up its height extends its regions, not its layers",
             });
         }
-        Ok(Self {
+        let made = Self {
             regions: vertical::sorted(regions),
             ..self.clone()
-        })
+        };
+        let least = made.least_height();
+        if made.sample <= least {
+            return Err(WallError::SampleBelowType {
+                sample: made.sample,
+                least,
+            });
+        }
+        made.check_cutoff()?;
+        Ok(made)
     }
 
     /// Its section's regions (job 28.35): none for the plain type, whose layers each run from the
@@ -263,18 +275,81 @@ impl Assembly {
         self.sample
     }
 
-    /// The same type drawn at `sample` in its section preview.
+    /// The height in its section preview that sorts a boundary drawn across a region (the other
+    /// program's cut-off height, read 12 Dec 2026 by its programming interface): one below it is
+    /// kept at its distance from the wall's base, one at it or above at its distance from the top.
+    /// Half the Sample Height on a new type and after its layers are set anew; after the Sample
+    /// Height changes, the lowest boundary that moved with it ([`Assembly::with_sample`]).
+    #[must_use]
+    pub fn cutoff(&self) -> Length {
+        self.cutoff
+    }
+
+    /// The same type drawn at `sample` in its section preview. Its boundaries kept from the top
+    /// move with its top, and the cut-off height becomes the lowest boundary that moved: the
+    /// lowest kept from the top, or the top itself (read 12 Dec 2026: 6000 to 8000 moved a
+    /// boundary 1500 from the top to 6500 and the cut-off from 3000 to it; a type with none took
+    /// the new top). The same Sample Height again changes nothing. (The other program's
+    /// programming interface, given the same height again, made the cut-off 0, every boundary then
+    /// kept from the top: not followed, as nothing moved.)
     ///
     /// # Errors
-    /// [`WallError::BadSample`] for a height not above 0 or above [`crate::MOST_FIXED`].
+    /// [`WallError::BadSample`] for a height not above 0 or above [`crate::MOST_FIXED`];
+    /// [`WallError::SampleBelowType`] for one no taller than [`Assembly::least_height`] (the
+    /// other program refused 2000 and took 2001 for a boundary 2000 up; refused 1500 and took 1600
+    /// for one 1500 down).
     pub fn with_sample(&self, sample: Length) -> Result<Self, WallError> {
         if sample <= ZERO || sample > crate::MOST_FIXED {
             return Err(WallError::BadSample { sample });
         }
+        if sample == self.sample {
+            return Ok(self.clone());
+        }
+        let least = self.least_height();
+        if sample <= least {
+            return Err(WallError::SampleBelowType { sample, least });
+        }
+        let farthest = vertical::farthest_from_top(&self.regions);
+        let cutoff = sample
+            .checked_sub(farthest)
+            .ok_or(WallError::SampleBelowType { sample, least })?;
         Ok(Self {
             sample,
+            cutoff,
             ..self.clone()
         })
+    }
+
+    /// The same type with its cut-off height `cutoff`: what a stored type or a person's Edit
+    /// Assembly says it is.
+    ///
+    /// # Errors
+    /// [`WallError::BadCutoff`] for one below 0 or above the Sample Height, or one its regions'
+    /// boundaries do not keep.
+    pub fn with_cutoff(&self, cutoff: Length) -> Result<Self, WallError> {
+        let made = Self {
+            cutoff,
+            ..self.clone()
+        };
+        made.check_cutoff()?;
+        Ok(made)
+    }
+
+    /// [`WallError::BadCutoff`] unless the cut-off height lies from 0 to the Sample Height and
+    /// sorts the regions' boundaries as they are kept.
+    fn check_cutoff(&self) -> Result<(), WallError> {
+        let broken = WallError::BadCutoff {
+            cutoff: self.cutoff,
+            sample: self.sample,
+        };
+        if self.cutoff < ZERO || self.cutoff > self.sample {
+            return Err(broken);
+        }
+        if vertical::sorted_by(&self.regions, self.sample, self.cutoff) {
+            Ok(())
+        } else {
+            Err(broken)
+        }
     }
 
     /// How tall a wall of this type must be, more than this: its regions' farthest rise from the
@@ -365,8 +440,16 @@ impl Assembly {
         interior: usize,
     ) -> Result<Self, WallError> {
         let made = Self::new(layers, exterior, interior)?.with_wrapping(self.wrapping);
+        // Layers set anew on a plain type put the cut-off at half the Sample Height, as the other
+        // program's do (read 12 Dec 2026: a type at 6000 with its cut-off at 6000 took 3000);
+        // a type with regions keeps its own, which its regions are sorted by.
         let made = Self {
             sample: self.sample,
+            cutoff: if self.regions.is_empty() {
+                vertical::half(self.sample)
+            } else {
+                self.cutoff
+            },
             ..made
         };
         if self.regions.is_empty() {

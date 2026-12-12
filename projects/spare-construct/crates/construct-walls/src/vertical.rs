@@ -40,6 +40,41 @@ use std::cmp::Ordering;
 /// its Edit Assembly, 6000.0).
 pub const SAMPLE: Length = Length::from_mm(6000);
 
+/// The cut-off height of a new type: half its Sample Height ([`crate::Assembly::cutoff`]).
+pub const CUTOFF: Length = Length::from_mm(3000);
+
+/// Half a Sample Height, the cut-off height a type takes when its layers are set anew: down to the
+/// length grid's step (1/6400 mm) where the half falls between two. It only sorts boundaries, each
+/// on a step, so no boundary sorts otherwise than by the exact half.
+pub(crate) fn half(sample: Length) -> Length {
+    Length::from_steps(sample.steps().div_euclid(2))
+}
+
+/// The farthest a boundary of `regions` is kept from the wall's top: 0 for none.
+pub(crate) fn farthest_from_top(regions: &[Region]) -> Length {
+    regions
+        .iter()
+        .flat_map(|region| region.up)
+        .filter(|rise| rise.from == Edge::Top)
+        .map(|rise| rise.by)
+        .max()
+        .unwrap_or(ZERO)
+}
+
+/// Whether the cut-off height `cutoff` sorts every boundary of `regions` as it is kept, drawn at
+/// `sample`: each kept from the base below it, each kept from the top at it or above. The wall's
+/// own base and top are no boundary.
+pub(crate) fn sorted_by(regions: &[Region], sample: Length, cutoff: Length) -> bool {
+    regions
+        .iter()
+        .flat_map(|region| region.up)
+        .filter(|rise| rise.by > ZERO)
+        .all(|rise| match rise.from {
+            Edge::Base => rise.by < cutoff,
+            Edge::Top => sample.checked_sub(rise.by).is_some_and(|at| at >= cutoff),
+        })
+}
+
 /// Which edge of a wall a [`Rise`] is measured from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Edge {

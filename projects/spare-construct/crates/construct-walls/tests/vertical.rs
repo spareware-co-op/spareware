@@ -474,7 +474,7 @@ fn regions_are_stored_in_one_spelling() {
     let text = split.to_text().unwrap();
     let expected_tail = format!(
         concat!(
-            "\"vertical\":{{\"sample\":{},\"regions\":[",
+            "\"vertical\":{{\"sample\":{},\"cutoff\":{},\"regions\":[",
             "{{\"layer\":0,\"across\":[{},{}],\"up\":[{{\"base\":{}}},{{\"top\":{}}}]}},",
             "{{\"layer\":1,\"across\":[{},{}],\"up\":[{{\"base\":{}}},{{\"top\":{}}}]}},",
             "{{\"layer\":1,\"across\":[{},{}],\"up\":[{{\"base\":{}}},{{\"base\":{}}}]}},",
@@ -482,6 +482,7 @@ fn regions_are_stored_in_one_spelling() {
             "{{\"layer\":3,\"across\":[{},{}],\"up\":[{{\"base\":{}}},{{\"top\":{}}}]}}",
             "]}}}}"
         ),
+        l(5000),
         l(5000),
         l(0),
         l(20),
@@ -506,12 +507,35 @@ fn regions_are_stored_in_one_spelling() {
     );
     assert!(text.ends_with(&expected_tail), "{text}");
     assert_eq!(Assembly::from_text(&text).unwrap(), split);
-    // Only a Sample Height that is not 6000 mm is written; the plain type writes no regions.
+    // Only a Sample Height that is not 6000 mm is written, and a cut-off height that is not half
+    // of it (the plain type's moved to its new top, 4000); the plain type writes no regions.
     let sampled = four().with_sample(mm(4000)).unwrap().to_text().unwrap();
     assert!(
-        sampled.ends_with(&format!("\"vertical\":{{\"sample\":{}}}}}", l(4000))),
+        sampled.ends_with(&format!(
+            "\"vertical\":{{\"sample\":{},\"cutoff\":{}}}}}",
+            l(4000),
+            l(4000)
+        )),
         "{sampled}"
     );
+    let halved = four()
+        .with_sample(mm(4000))
+        .unwrap()
+        .with_cutoff(mm(2000))
+        .unwrap()
+        .to_text()
+        .unwrap();
+    assert!(
+        halved.ends_with(&format!("\"vertical\":{{\"sample\":{}}}}}", l(4000))),
+        "{halved}"
+    );
+    let cut = four().with_cutoff(mm(2500)).unwrap();
+    let cut_text = cut.to_text().unwrap();
+    assert!(
+        cut_text.ends_with(&format!("\"vertical\":{{\"cutoff\":{}}}}}", l(2500))),
+        "{cut_text}"
+    );
+    assert_eq!(Assembly::from_text(&cut_text).unwrap(), cut);
     assert!(!four().to_text().unwrap().contains("vertical"));
 }
 
@@ -530,6 +554,8 @@ fn stored_regions_are_refused_not_repaired() {
     };
     for bad in [
         with(&format!("{{\"sample\":{}}}", l(6000))),
+        with(&format!("{{\"cutoff\":{}}}", l(3000))),
+        with(&format!("{{\"cutoff\":{}}}", l(6001))),
         with("{}"),
         with(&format!(
             "{{\"regions\":[{{\"layer\":0,\"across\":[{},{}],\"up\":[{{\"base\":{}}},{{\"top\":{}}}]}},{{\"layer\":1,\"across\":[{},{}],\"up\":[{{\"base\":{}}},{{\"top\":{}}}]}},{{\"layer\":2,\"across\":[{},{}],\"up\":[{{\"base\":{}}},{{\"top\":{}}}]}},{{\"layer\":3,\"across\":[{},{}],\"up\":[{{\"base\":{}}},{{\"top\":{}}}]}}]}}",
@@ -574,4 +600,117 @@ fn stored_regions_are_refused_not_repaired() {
     };
     assert_ne!(reordered, text);
     assert!(Assembly::from_text(&reordered).is_err());
+}
+
+/// The cut-off height sorts the boundaries drawn across regions as the other program's does (read
+/// 12 Dec 2026 by its programming interface): half the Sample Height on a new type; below it a
+/// boundary is kept from the base, at it or above from the top; a new Sample Height moves it to
+/// the lowest boundary that moved, the top itself with none kept from the top.
+#[test]
+fn the_cutoff_sorts_the_boundaries() {
+    assert_eq!(four().cutoff(), construct_walls::CUTOFF);
+    assert_eq!(construct_walls::CUTOFF, mm(3000));
+    // 2000 up and 1500 down, drawn at 6000: below and above the cut-off at 3000.
+    let mut r = plain_but(&[2]);
+    r.push(region(2, [35, 235], [Rise::BASE, base(2000)]));
+    r.push(region(2, [35, 235], [base(2000), top(1500)]));
+    r.push(region(2, [35, 235], [top(1500), Rise::TOP]));
+    let split = four().with_regions(r.clone()).unwrap();
+    assert_eq!(split.least_height(), mm(3500));
+    // 6000 to 8000 moves the cut-off to 6500, the boundary 1500 down; then 5000 to 3500.
+    let taller = split.with_sample(mm(8000)).unwrap();
+    assert_eq!((taller.sample(), taller.cutoff()), (mm(8000), mm(6500)));
+    let shorter = taller.with_sample(mm(5000)).unwrap();
+    assert_eq!(shorter.cutoff(), mm(3500));
+    // The same Sample Height again changes nothing.
+    assert_eq!(shorter.with_sample(mm(5000)).unwrap(), shorter);
+    // No taller than the least a wall may be is refused, equal too.
+    for low in [3500, 3000] {
+        assert_eq!(
+            split.with_sample(mm(low)).unwrap_err(),
+            WallError::SampleBelowType {
+                sample: mm(low),
+                least: mm(3500)
+            }
+        );
+    }
+    assert_eq!(split.with_sample(mm(3501)).unwrap().cutoff(), mm(2001));
+    // The plain type takes its new top; one kept only from the base too; one kept only from the
+    // top takes that boundary (1600 drawn, 1500 down: 100).
+    assert_eq!(four().with_sample(mm(8000)).unwrap().cutoff(), mm(8000));
+    let mut up = plain_but(&[2]);
+    up.push(region(2, [35, 235], [Rise::BASE, base(2000)]));
+    up.push(region(2, [35, 235], [base(2000), Rise::TOP]));
+    let up = four().with_regions(up).unwrap();
+    assert_eq!(up.with_sample(mm(2001)).unwrap().cutoff(), mm(2001));
+    assert!(up.with_sample(mm(2000)).is_err());
+    let mut down = plain_but(&[2]);
+    down.push(region(2, [35, 235], [Rise::BASE, top(1500)]));
+    down.push(region(2, [35, 235], [top(1500), Rise::TOP]));
+    let down = four().with_regions(down).unwrap();
+    assert_eq!(down.with_sample(mm(1600)).unwrap().cutoff(), mm(100));
+    assert!(down.with_sample(mm(1500)).is_err());
+    // A cut-off is from 0 to the Sample Height, below every boundary kept from the base and at or
+    // below every one kept from the top (here 2000 up and 4500 drawn).
+    let bad = |cutoff: i64| WallError::BadCutoff {
+        cutoff: mm(cutoff),
+        sample: mm(6000),
+    };
+    for wrong in [-1, 6001, 2000, 1999, 4501] {
+        assert_eq!(split.with_cutoff(mm(wrong)).unwrap_err(), bad(wrong));
+    }
+    assert_eq!(split.with_cutoff(mm(2001)).unwrap().cutoff(), mm(2001));
+    assert_eq!(split.with_cutoff(mm(4500)).unwrap().cutoff(), mm(4500));
+    assert_eq!(down.with_cutoff(mm(0)).unwrap().cutoff(), mm(0));
+    assert_eq!(four().with_cutoff(mm(6000)).unwrap().cutoff(), mm(6000));
+    // Regions a cut-off does not sort are refused: 3500 up is not below 3000, 4000 down is 2000
+    // drawn, below it.
+    for wrong in [base(3500), top(4000)] {
+        let mut r = plain_but(&[2]);
+        r.push(region(2, [35, 235], [Rise::BASE, wrong]));
+        r.push(region(2, [35, 235], [wrong, Rise::TOP]));
+        assert_eq!(
+            four().with_regions(r).unwrap_err(),
+            WallError::BadCutoff {
+                cutoff: mm(3000),
+                sample: mm(6000)
+            }
+        );
+    }
+    // Regions that need a wall no shorter than the Sample Height are refused.
+    let mut deep = plain_but(&[2]);
+    deep.push(region(2, [35, 235], [Rise::BASE, base(2500)]));
+    deep.push(region(2, [35, 235], [base(2500), top(3500)]));
+    deep.push(region(2, [35, 235], [top(3500), Rise::TOP]));
+    assert_eq!(
+        four().with_regions(deep).unwrap_err(),
+        WallError::SampleBelowType {
+            sample: mm(6000),
+            least: mm(6000)
+        }
+    );
+    // Layers set anew on a plain type put the cut-off at half the Sample Height; a type with
+    // regions keeps its own through an edit of its layers.
+    let tall = four().with_sample(mm(8000)).unwrap();
+    let repainted = tall
+        .with_changed(3, layer(Function::Finish2, 30, "tile", false))
+        .unwrap();
+    assert_eq!(repainted.cutoff(), mm(4000));
+    let kept = taller
+        .with_changed(3, layer(Function::Finish2, 30, "tile", false))
+        .unwrap();
+    assert_eq!(kept.cutoff(), mm(6500));
+    // The words.
+    assert_eq!(
+        bad(2000).to_string(),
+        "a cut-off height of 2000 mm is not between 0 and the Sample Height 6000 mm, above every boundary kept from the wall's base and at or below every boundary kept from its top"
+    );
+    assert_eq!(
+        WallError::SampleBelowType {
+            sample: mm(3500),
+            least: mm(3500)
+        }
+        .to_string(),
+        "a Sample Height of 3500 mm is not above 3500 mm, the least a wall of this type may be"
+    );
 }

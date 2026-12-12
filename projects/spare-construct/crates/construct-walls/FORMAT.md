@@ -16,7 +16,7 @@ Compact JSON, no spaces, the fields in exactly this order:
 | `core` | `{"exterior":e,"interior":i}`: each a count of layers on that boundary's exterior side, `0 <= e < i <= n` |
 | `wrap` | Version 2 only: `{"ends":<ends>,"inserts":<inserts>}`, the type's wrapping at free ends (`none`, `exterior`, `interior`) and at inserts (`none`, `exterior`, `interior`, `both`), not both `none` |
 | `layers` | The layers in order from the exterior face (first) to the interior face (last), each as below |
-| `vertical` | Only where it says something (job 28.35): `{"sample":<length>,"regions":[...]}`, its Sample Height only where it is not 6000 mm and its regions only where its layers change up its height, as in "Vertical structure" below |
+| `vertical` | Only where it says something (job 28.35): `{"sample":<length>,"cutoff":<length>,"regions":[...]}`, its Sample Height only where it is not 6000 mm, its cut-off height only where it is not half its Sample Height, and its regions only where its layers change up its height, as in "Vertical structure" below |
 
 | Layer field | Value |
 | --- | --- |
@@ -55,10 +55,12 @@ A type whose layers change up the wall's height (job 28.35, piece A260, [`src/ve
 
 - `layer`: the owning layer's index from the exterior face.
 - `across`: its two depths from the exterior face, the nearer first.
-- `up`: its bottom and its top, each `{"base":<length>}` (up from the wall's base) or `{"top":<length>}` (down from the wall's top). A boundary drawn below half the Sample Height is kept from the base and one above it from the top, so a wall of any height takes the same bands; a wall no taller than the farthest rise from its base and the farthest from its top added is refused in the other program's words.
+- `up`: its bottom and its top, each `{"base":<length>}` (up from the wall's base) or `{"top":<length>}` (down from the wall's top). A boundary drawn below the cut-off height is kept from the base and one at it or above from the top, so a wall of any height takes the same bands; a wall no taller than the farthest rise from its base and the farthest from its top added is refused in the other program's words.
+
+The cut-off height (`cutoff`) is the other program's: half the Sample Height on a new type and after its layers are set anew (down to the length grid's step where the half falls between two); after the Sample Height changes, the lowest boundary that moved with the top (the lowest kept from the top, or the top itself). It lies from 0 to the Sample Height, above every boundary kept from the base and at or below every boundary kept from the top, drawn at the Sample Height; the Sample Height is above the least a wall of the type may be.
 - `extends`: only where it extends, `top`, `bottom` or `both`, at an edge of the wall it touches (a type with regions extends by its regions, its layers never).
 
-The regions are in one order (by layer, then up, then across) and a reader refuses, never repairs: regions that do not tile the section once and wholly; a region of a membrane or of a layer the type lacks; a region owned by a layer on its interior side; owners out of order from the exterior face to the interior at any height; a layer with no region; a layer never exactly its own thickness at any height; the plain type's regions written out (each layer its own thickness from base to top: that is the plain type, stored with no `vertical`); a Sample Height of 6000 mm written; an empty `vertical`.
+The regions are in one order (by layer, then up, then across) and a reader refuses, never repairs: regions that do not tile the section once and wholly; a region of a membrane or of a layer the type lacks; a region owned by a layer on its interior side; owners out of order from the exterior face to the interior at any height; a layer with no region; a layer never exactly its own thickness at any height; the plain type's regions written out (each layer its own thickness from base to top: that is the plain type, stored with no `vertical`); a Sample Height of 6000 mm written; a cut-off height of half the Sample Height written, or one that does not sort the boundaries; a Sample Height no taller than the least a wall of the type may be; an empty `vertical`.
 
 ## Stacked wall types
 

@@ -122,6 +122,23 @@ pub enum WallError {
         /// The height asked for.
         sample: Length,
     },
+    /// A Sample Height no taller than a wall of the type may be ([`crate::Assembly::least_height`]):
+    /// the other program refuses it, equal too (read 12 Dec 2026 by its programming interface).
+    SampleBelowType {
+        /// The height asked for.
+        sample: Length,
+        /// The height it must be more than.
+        least: Length,
+    },
+    /// A cut-off height ([`crate::Assembly::cutoff`]) below 0 or above the Sample Height, or one
+    /// its regions' boundaries do not keep: each kept from the base below it, each kept from the
+    /// top at or above it in the section preview.
+    BadCutoff {
+        /// The cut-off height.
+        cutoff: Length,
+        /// The Sample Height.
+        sample: Length,
+    },
     /// A wall no taller than its type's regions allow ([`crate::Assembly::least_height`]).
     ShorterThanType {
         /// The wall's height.
@@ -286,6 +303,14 @@ impl WallError {
                 "a Sample Height of {sample} is not above 0 and at most {}",
                 crate::MOST_FIXED
             ),
+            Self::SampleBelowType { sample, least } => write!(
+                f,
+                "a Sample Height of {sample} is not above {least}, the least a wall of this type may be"
+            ),
+            Self::BadCutoff { cutoff, sample } => write!(
+                f,
+                "a cut-off height of {cutoff} is not between 0 and the Sample Height {sample}, above every boundary kept from the wall's base and at or below every boundary kept from its top"
+            ),
             // The other program's words (read 12 Dec 2026), with its numbers in millimetres.
             Self::ShorterThanType { height, least } => write!(
                 f,
@@ -412,9 +437,11 @@ impl fmt::Display for WallError {
             Self::Malformed(why) => write!(f, "not a stored wall type: {why}"),
             Self::BadAttached(why) => write!(f, "not a wall's stored attachments: {why}"),
             // The other program's words (read 12 Dec 2026).
-            Self::BadRegions { .. } | Self::BadSample { .. } | Self::ShorterThanType { .. } => {
-                self.region_words(f)
-            }
+            Self::BadRegions { .. }
+            | Self::BadSample { .. }
+            | Self::SampleBelowType { .. }
+            | Self::BadCutoff { .. }
+            | Self::ShorterThanType { .. } => self.region_words(f),
             Self::AttachedThrough => f.write_str(
                 "Joining the highlighted wall to the highlighted element moves the wall's top below its bottom or its bottom above its top, or interferes with wall joins or holes in the wall.",
             ),

@@ -8,7 +8,7 @@ use crate::assembly::{Assembly, Side};
 use crate::error::WallError;
 use crate::layer::{Extends, Function, Layer};
 use crate::length;
-use crate::vertical::{Edge, Region, Rise, SAMPLE};
+use crate::vertical::{self, Edge, Region, Rise, SAMPLE};
 use crate::wrap::{AtEnds, AtInserts, Wrapping};
 use construct_materials::MaterialId;
 use construct_params::Length;
@@ -34,13 +34,16 @@ struct Stored {
     vertical: Option<StoredVertical>,
 }
 
-/// A type's vertical structure (job 28.35): its Sample Height where it is not 6000 mm, and its
-/// regions where its layers change up its height.
+/// A type's vertical structure (job 28.35): its Sample Height where it is not 6000 mm, its
+/// cut-off height where it is not half its Sample Height, and its regions where its layers change
+/// up its height.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredVertical {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sample: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cutoff: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     regions: Vec<StoredRegion>,
 }
@@ -167,20 +170,23 @@ impl Assembly {
                     extends: layer.extends,
                 })
                 .collect(),
-            vertical: (self.sample() != SAMPLE || !self.regions().is_empty()).then(|| {
-                StoredVertical {
-                    sample: (self.sample() != SAMPLE).then(|| length::write(self.sample())),
-                    regions: self
-                        .regions()
-                        .iter()
-                        .map(|region| StoredRegion {
-                            layer: region.layer,
-                            across: region.across.map(length::write),
-                            up: region.up.map(StoredRise::of),
-                            extends: region.extends,
-                        })
-                        .collect(),
-                }
+            vertical: (self.sample() != SAMPLE
+                || self.cutoff() != vertical::half(self.sample())
+                || !self.regions().is_empty())
+            .then(|| StoredVertical {
+                sample: (self.sample() != SAMPLE).then(|| length::write(self.sample())),
+                cutoff: (self.cutoff() != vertical::half(self.sample()))
+                    .then(|| length::write(self.cutoff())),
+                regions: self
+                    .regions()
+                    .iter()
+                    .map(|region| StoredRegion {
+                        layer: region.layer,
+                        across: region.across.map(length::write),
+                        up: region.up.map(StoredRise::of),
+                        extends: region.extends,
+                    })
+                    .collect(),
             }),
         };
         serde_json::to_string(&stored).map_err(|error| WallError::Malformed(error.to_string()))
@@ -244,6 +250,11 @@ impl Assembly {
             if let Some(sample) = &vertical.sample {
                 assembly = assembly.with_sample(stored_length(sample, "the Sample Height")?)?;
             }
+            let cutoff = match &vertical.cutoff {
+                Some(cutoff) => stored_length(cutoff, "the cut-off height")?,
+                None => vertical::half(assembly.sample()),
+            };
+            assembly = assembly.with_cutoff(cutoff)?;
             let mut regions = Vec::with_capacity(vertical.regions.len());
             for (at, region) in vertical.regions.iter().enumerate() {
                 let what = format!("region {at}'s");
