@@ -359,12 +359,13 @@ const mdCount = await ben.evaluate(() => window.spare.elements.size);
 await anna.evaluate(() => window.spare.edit('grid.create', { grid: 'G-mdx', name: 'MDX', x0: '12100 mm', y0: '2000 mm', x1: '12100 mm', y1: '5000 mm' }));
 for (const page of [anna, ben]) await page.waitForSelector('#pv-canvas g.datum[data-datum="G-mdx"]');
 await anna.waitForFunction(() => window.spare.pending.length === 0);
-for (const [x, y] of [[12100, 3000], [12100, 4000]]) {
-  const at = await onPlan(anna, x, y);
-  await anna.mouse.move(at.x, at.y, { steps: 3 });
-  await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
-  await anna.mouse.click(at.x, at.y);
-}
+// Each axis click zoomed in about it (a pixel 3 mm or less): at the ground's zoom the pointer 75 mm
+// off W-104 still hovers the wall, and the hovered element's points come first, so its face would
+// take the click. Then back to the zoom fitted to the section's ground.
+for (const end of [[12100, 3000], [12100, 4000]]) await cwClickZoomed(end);
+await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForTimeout(300);
+await mdZoomTo(anna);
 const mdFlip = ([x, y]) => [24200 - x, y];
 const mdFlippedLine = [...mdFlip([mdMirroredLine[0], mdMirroredLine[1]]), ...mdFlip([mdMirroredLine[2], mdMirroredLine[3]])];
 await mdLineIs(mdMirror, mdFlippedLine, 'the wall mirrored in place');
