@@ -286,6 +286,7 @@ fn unit_of(name: &str) -> Option<Unit> {
         "inch" => Some(Unit::Inch),
         "foot" => Some(Unit::Foot),
         "USSurveyFoot" => Some(Unit::SurveyFoot),
+        "mile" => Some(Unit::Mile),
         _ => None,
     }
 }

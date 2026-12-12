@@ -292,8 +292,8 @@ C.siteImport = IMPORT; // the browser test reads this
 const LARGEST_FILE = 256 * 1024 * 1024;
 /** The most points one `site.create` or `site.points` sends, and segments one `site.breaklines` sends (construct-api's MOST_SENT). */
 const MOST_SENT = 50000;
-const UNITS = ['mm', 'cm', 'm', 'km', 'in', 'ft', 'usft'];
-const UNIT_WORDS = { mm: 'millimetres', cm: 'centimetres', m: 'metres', km: 'kilometres', in: 'inches', ft: 'feet', usft: 'US survey feet' };
+const UNITS = ['mm', 'cm', 'm', 'km', 'in', 'ft', 'usft', 'mi'];
+const UNIT_WORDS = { mm: 'millimetres', cm: 'centimetres', m: 'metres', km: 'kilometres', in: 'inches', ft: 'feet', usft: 'US survey feet', mi: 'miles' };
 const DELIMITERS = ['comma', 'tab', 'semicolon', 'spaces'];
 const megabytes = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
 const importOpen = () => IMPORT.file !== null && !$('#dlg').hidden && $('#dlg-b [data-import]') !== null;

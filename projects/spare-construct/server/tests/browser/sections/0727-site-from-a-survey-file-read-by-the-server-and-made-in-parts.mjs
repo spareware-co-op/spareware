@@ -52,7 +52,7 @@ check((await anna.locator('#dlg [data-import-peek] tr').count()) === 11, "the se
 for (const [key, column] of [['east', '2'], ['north', '1'], ['elevation', '3']]) await anna.selectOption(`#dlg select[data-key="import:${key}"]`, column);
 await anna.waitForSelector('#dlg [data-import-words]');
 const suvAsk = await anna.locator('#dlg [data-import-words]').textContent();
-check(suvAsk === "Name the unit the file's lengths are in: mm, cm, m, km, in, ft or usft.", `with no unit named, the server's words ask for one: "${suvAsk}"`);
+check(suvAsk === "Name the unit the file's lengths are in: mm, cm, m, km, in, ft, usft or mi.", `with no unit named, the server's words ask for one: "${suvAsk}"`);
 await anna.selectOption('#dlg select[data-key="import:unit"]', 'mm');
 await anna.waitForFunction(() => window.spare.siteImport.reading?.placed?.points.length === 52900 && !window.spare.siteImport.asking);
 check((await anna.locator('#dlg [data-import-groups] input:checked').count()) === 1, "in millimetres, the file's one group is listed and kept");

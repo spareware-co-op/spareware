@@ -141,6 +141,34 @@ fn a_surveyor_s_file_reads_into_groups_and_says_what_it_left_out() {
     assert_eq!(survey.len(), 6);
 }
 
+/// Every linear unit `LandXML` 1.2 allows is read: its four metric ones and its four imperial ones,
+/// the mile among them (1,609.344 m).
+#[test]
+fn every_landxml_unit_is_read() {
+    for (system, unit, steps) in [
+        ("Metric", "millimeter", 6_400_i64),
+        ("Metric", "centimeter", 64_000),
+        ("Metric", "meter", 6_400_000),
+        ("Metric", "kilometer", 6_400_000_000),
+        ("Imperial", "inch", 162_560),
+        ("Imperial", "foot", 1_950_720),
+        ("Imperial", "USSurveyFoot", 1_950_724),
+        ("Imperial", "mile", 10_299_801_600),
+    ] {
+        let file = format!(
+            r#"<LandXML><Units><{system} linearUnit="{unit}"/></Units>
+<CgPoints><CgPoint name="1">1 0 0</CgPoint></CgPoints></LandXML>"#
+        );
+        let survey = read(file.as_bytes()).unwrap();
+        // A CgPoint is written north, then east.
+        assert_eq!(
+            survey.groups()[0].points[0].at.north.steps(),
+            steps,
+            "{unit}"
+        );
+    }
+}
+
 /// Surfaces with no name are counted in the file's order, a name met twice is followed by its
 /// count, and a breakline outside any surface is a group of its own.
 #[test]
@@ -228,7 +256,7 @@ fn a_file_that_cannot_be_read_is_refused_in_words() {
     assert_eq!(
         furlong.to_string(),
         "the LandXML unit \"furlong\" at line 2 is not one this reads: millimeter, centimeter, \
-         meter, kilometer, inch, foot or USSurveyFoot"
+         meter, kilometer, inch, foot, USSurveyFoot or mile"
     );
     let early = refused("<LandXML>\n<CgPoints>\n<CgPoint>1 2 3</CgPoint></CgPoints></LandXML>");
     assert_eq!(early, SurveyError::NoUnits { line: 3 });

@@ -370,7 +370,9 @@ fn said(error: &SurveyError) -> String {
 fn unit_named(name: Option<&str>, what: &str) -> Result<Option<Unit>, String> {
     name.map(|name| {
         Unit::of_name(name).ok_or_else(|| {
-            format!("There is no unit {name} for the {what}: name mm, cm, m, km, in, ft or usft.")
+            format!(
+                "There is no unit {name} for the {what}: name mm, cm, m, km, in, ft, usft or mi."
+            )
         })
     })
     .transpose()
@@ -405,7 +407,7 @@ fn columns_read(
         .map(|text| column(Some(text), "code"))
         .transpose()?;
     let unit = unit.ok_or_else(|| {
-        "Name the unit the file's lengths are in: mm, cm, m, km, in, ft or usft.".to_owned()
+        "Name the unit the file's lengths are in: mm, cm, m, km, in, ft, usft or mi.".to_owned()
     })?;
     let delimiter = match choices.delimiter.as_deref() {
         Some(name) => Delimiter::of_name(name).ok_or_else(|| {

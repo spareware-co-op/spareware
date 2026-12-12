@@ -102,7 +102,7 @@ fn columns_are_shown_until_picked_then_listed_by_code() {
     let all = read(CSV.as_bytes(), &choices(&PICKED[..4]), origin());
     assert_eq!(
         all.unwrap_err(),
-        "Name the unit the file's lengths are in: mm, cm, m, km, in, ft or usft."
+        "Name the unit the file's lengths are in: mm, cm, m, km, in, ft, usft or mi."
     );
     let all = with(&PICKED[..3], &[("unit", "m")]);
     let all = read(CSV.as_bytes(), &all, origin()).unwrap();
@@ -342,7 +342,7 @@ fn a_drawing_is_read_in_its_own_unit_or_the_one_named() {
     let unitless = dxf(LengthUnit::Unitless, entities());
     assert_eq!(
         read(&unitless, &Choices::default(), origin()).unwrap_err(),
-        "The drawing does not say what unit it is drawn in: name it (mm, cm, m, km, in, ft or usft)."
+        "The drawing does not say what unit it is drawn in: name it (mm, cm, m, km, in, ft, usft or mi)."
     );
     let named = read(&unitless, &choices(&[("unit", "m")]), origin()).unwrap();
     assert_eq!(named.drawn_in, None);
@@ -367,12 +367,12 @@ fn every_refusal_names_what_to_change() {
         (
             csv,
             choices(&[("unit", "yards")]),
-            "There is no unit yards for the lengths: name mm, cm, m, km, in, ft or usft.",
+            "There is no unit yards for the lengths: name mm, cm, m, km, in, ft, usft or mi.",
         ),
         (
             csv,
             choices(&[("levels", "yd")]),
-            "There is no unit yd for the levels: name mm, cm, m, km, in, ft or usft.",
+            "There is no unit yd for the levels: name mm, cm, m, km, in, ft, usft or mi.",
         ),
         (csv, choices(&[("east", "3")]), "Pick the north column."),
         (
