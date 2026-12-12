@@ -167,6 +167,8 @@ check(aoX !== null, `clear ground is found on Anna's plan (${aoX}, ${aoY})`);
 
 // The wall, along x 1 m into the ground, and the grids: one along it 1 m on, one across it.
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+// This section draws its walls one at a time: Chain, on by default (piece A243), is turned off.
+await anna.evaluate(() => { window.spare.wallTool.chain = false; });
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 // A stud partition: 12.5 mm board each side of a 90 mm core, so its faces, its core's faces and its
 // centre line are each a different line for Prefer to choose between.

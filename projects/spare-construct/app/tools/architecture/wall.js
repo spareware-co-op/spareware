@@ -21,9 +21,38 @@ import { modelLevels } from '../project/levels.js';
 // the centre, the start, then the end; it turns the short way round) or through three points
 // (click the start, the end, then a point on the arc). The same `wall.draw` edit, with `centre`
 // and `turn` or `through`; the server works out the circle and rounds every point.
+//
+// The options while drawing (piece A243, construct-standard 02-walls.md part B), each set before
+// the first click and held from one wall to the next: the base offset from the plan's level, the top
+// offset from the top level, the location line the picked points are on, Chain (on at first: each
+// wall's end starts the next, so a chain's walls meet, and join, at their corners; Esc ends the
+// chain and keeps the tool, a second Esc ends the tool) and Join Status (Allow, or Disallow: joins
+// not allowed at either end of each wall drawn). After the first click the top, the height, the
+// offsets and the location line are greyed until the chain ends, as the other program greys them.
 
 C.wallTypes = null; // { key, view } of the open model
-C.wallTool = { type: null, top: undefined, height: '3000 mm', shape: 'line', points: [] }; // top: a level's ID, '' for a height, undefined for the level above
+C.wallTool = {
+  type: null,
+  top: undefined, // a level's ID, '' for a height, undefined for the level above
+  height: '3000 mm',
+  shape: 'line',
+  points: [],
+  offset: '0 mm', // the base offset from the plan's level
+  topOffset: '0 mm', // the top offset from the top level
+  line: 'wall-centre', // the location line the picked points are on
+  chain: true,
+  joins: 'allow',
+};
+
+// The location lines, as construct-walls names them, in the other program's order.
+const LOCATION_LINES = [
+  ['wall-centre', 'Wall centreline'],
+  ['core-centre', 'Core centreline'],
+  ['exterior-finish-face', 'Finish face: exterior'],
+  ['interior-finish-face', 'Finish face: interior'],
+  ['exterior-core-face', 'Core face: exterior'],
+  ['interior-core-face', 'Core face: interior'],
+];
 
 // The wall tool's shapes: how many points each takes, and what each click is.
 const WALL_SHAPES = [
@@ -101,11 +130,28 @@ function wallToolHtml() {
   html += prow('Type', `<select class="inp" data-chg="stackwalltype" data-key="wall-type" aria-label="Wall type">${types.join('')}</select>`);
   html += prow('Thickness', esc(chosen.thickness));
   html += prow('Base', esc(base));
-  html += prow('Top', `<select class="inp" data-chg="stackwalltop" data-key="wall-top" aria-label="Top of the wall">${tops.join('')}</select>`);
+  // Greyed from the first click until the chain ends.
+  const busy = S.pend ? ' disabled' : '';
+  html += prow('Base offset', `<input class="inp" data-chg="stackwalloffset" data-key="wall-offset" value="${esc(C.wallTool.offset)}" aria-label="Base offset"${busy}>`);
+  html += prow('Top', `<select class="inp" data-chg="stackwalltop" data-key="wall-top" aria-label="Top of the wall"${busy}>${tops.join('')}</select>`);
   if (top === '') {
-    html += prow('Height', `<input class="inp" data-chg="stackwallheight" data-key="wall-height" value="${esc(C.wallTool.height)}" aria-label="Height of the wall">`);
+    html += prow('Height', `<input class="inp" data-chg="stackwallheight" data-key="wall-height" value="${esc(C.wallTool.height)}" aria-label="Height of the wall"${busy}>`);
+  } else {
+    html += prow('Top offset', `<input class="inp" data-chg="stackwalltopoffset" data-key="wall-top-offset" value="${esc(C.wallTool.topOffset)}" aria-label="Top offset"${busy}>`);
   }
+  const lines = LOCATION_LINES.map(([key, label]) => `<option value="${key}"${key === C.wallTool.line ? ' selected' : ''}>${label}</option>`);
+  html += prow('Location line', `<select class="inp" data-chg="stackwallline" data-key="wall-line" aria-label="Location line"${busy}>${lines.join('')}</select>`);
+  if (shapeOf()[0] === 'line') {
+    html += prow('Chain', `<input type="checkbox" data-chg="stackwallchain" data-key="wall-chain" aria-label="Chain"${C.wallTool.chain ? ' checked' : ''}>`);
+  }
+  // Offset from the picked points and the corner Radius: greyed until the other program's reading
+  // of them is in (construct-standard 02-walls.md part B), so nothing here guesses their sides.
+  html += prow('Offset', '<input class="inp" data-key="wall-pick-offset" value="0 mm" aria-label="Offset from the picked points" disabled>');
+  html += prow('Radius', '<input type="checkbox" data-key="wall-radius" aria-label="Radius" disabled> <input class="inp" data-key="wall-radius-value" value="1000 mm" aria-label="Corner radius" disabled>');
+  const joins = [['allow', 'Allow'], ['disallow', 'Disallow']].map(([key, label]) => `<option value="${key}"${key === C.wallTool.joins ? ' selected' : ''}>${label}</option>`);
+  html += prow('Join status', `<select class="inp" data-chg="stackwalljoins" data-key="wall-joins" aria-label="Join status">${joins.join('')}</select>`);
   html += '</table>';
+  html += `<p class="pad small faint" data-wall-tool="not-yet">Offset and Radius are not built yet: they wait for the other program's reading of which side each goes.</p>`;
   html += `<span class="lbl">Layers, exterior first</span><table class="props" data-layers="${esc(chosen.id)}">`;
   for (const layer of chosen.assembly.layers) {
     const wraps = layer.wraps ? ' · wraps' : '';
@@ -242,6 +288,25 @@ CHG.stackwalltop = (select) => {
 CHG.stackwallheight = (input) => {
   C.wallTool.height = input.value;
 };
+// A typed offset is taken and the field let go of, so the palette can redraw (it does not while a
+// field of it is being typed in), as a parameter's field does.
+CHG.stackwalloffset = (input) => {
+  C.wallTool.offset = input.value;
+  input.blur();
+};
+CHG.stackwalltopoffset = (input) => {
+  C.wallTool.topOffset = input.value;
+  input.blur();
+};
+CHG.stackwallline = (select) => {
+  C.wallTool.line = select.value;
+};
+CHG.stackwallchain = (box) => {
+  C.wallTool.chain = box.checked;
+};
+CHG.stackwalljoins = (select) => {
+  C.wallTool.joins = select.value;
+};
 CHG.stackwallshape = (select) => {
   C.wallTool.shape = select.value;
   C.wallTool.points = [];
@@ -275,13 +340,17 @@ async function placeWall(at, anyAngle = false) {
     if (!S.pend) S.pend = point;
     C.wallTool.points.push(point);
     $('#hint').innerHTML = hint();
+    // From the first click the top, the offsets and the location line are greyed. A click in the
+    // plan does not take the focus, so a palette field still holding it (a tick box just ticked) is
+    // let go of first: the palette does not redraw round a field in use.
+    if (document.activeElement?.closest?.('#pv-side')) document.activeElement.blur();
+    refreshSide();
     return;
   }
   const points = [...C.wallTool.points, point];
   C.wallTool.points = [];
   const [ax, ay] = S.pend;
   S.pend = null;
-  $('#hint').innerHTML = hint();
   const mm = ([x, y]) => [`${x} mm`, `${y} mm`];
   const curve = {};
   let start = [ax, ay];
@@ -315,10 +384,42 @@ async function placeWall(at, anyAngle = false) {
   const type = chosenWallType(view);
   if (type) args.type = type.id;
   const top = wallTop(modelLevels());
+  // Each option is sent only when it is not the default, so a wall drawn with none is written as before.
+  const given = (text) => !/^\s*-?0*(\.0*)?\s*(mm|m)?\s*$/.test(text);
   if (top === '') args.height = C.wallTool.height;
-  else args.top = top;
+  else {
+    args.top = top;
+    if (given(C.wallTool.topOffset)) args.top_offset = C.wallTool.topOffset;
+  }
+  if (level && given(C.wallTool.offset)) args.offset = C.wallTool.offset;
+  if (C.wallTool.line !== 'wall-centre') args.line = C.wallTool.line;
+  if (C.wallTool.joins === 'disallow') args.joins = 'disallow';
+  // With Chain, a straight wall's end starts the next: the chain's walls meet at their corners.
+  if (shape === 'line' && C.wallTool.chain) {
+    S.pend = end;
+    C.wallTool.points = [end];
+  }
+  $('#hint').innerHTML = hint();
+  refreshSide();
   manage('wall.draw', args, 'wall-draw');
 }
+
+// Esc while a wall is being drawn ends the chain (or lets go of the first point) and keeps the
+// tool; with nothing being drawn, the core's Esc ends the tool.
+document.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key !== 'Escape' || S.tool !== 'wall' || !S.pend) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    S.pend = null;
+    C.wallTool.points = [];
+    $('#hint').innerHTML = hint();
+    refreshSide();
+    queueDraw();
+  },
+  true,
+);
 
 /**
  * Where a click lands on a wall, for a door: the wall's side clicked (`exterior` or `interior`),
@@ -393,7 +494,7 @@ register.hints({
         : `<b>Curved wall:</b> pick the ${clicks[0]}. Choose its shape and type in the properties palette.`;
     }
     const next = clicks[Math.min(C.wallTool.points.length, clicks.length - 1)];
-    return shape === 'line' ? '<b>Wall:</b> pick the end point. Esc to stop.' : `<b>Curved wall:</b> pick the ${next}. Esc to stop.`;
+    return shape === 'line' ? '<b>Wall:</b> pick the end point. Esc ends the chain; a second Esc ends the tool.' : `<b>Curved wall:</b> pick the ${next}. Esc to stop.`;
   },
 });
 // A curved wall's own rows in its properties: its circle, as its record holds it.

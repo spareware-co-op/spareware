@@ -97,6 +97,8 @@ const drawWalls = async (page, walls) => {
   await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await page.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+  // This section draws its walls one at a time: Chain, on by default (piece A243), is turned off.
+  await page.evaluate(() => { window.spare.wallTool.chain = false; });
   const before = await wallsOf(page);
   for (const [n, [x0, y0, x1, y1]] of walls.entries()) {
     await page.waitForSelector('#pv-canvas svg');

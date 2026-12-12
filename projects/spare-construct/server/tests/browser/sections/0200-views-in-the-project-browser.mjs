@@ -42,6 +42,8 @@ const wallsOf = (page) =>
 const wallsBefore = await wallsOf(ben);
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+// This section draws its walls one at a time: Chain, on by default (piece A243), is turned off.
+await ben.evaluate(() => { window.spare.wallTool.chain = false; });
 const viewWallStart = await onPlan(ben, 2000, 10000);
 const viewWallEnd = await onPlan(ben, 4500, 10000);
 await ben.mouse.click(viewWallStart.x, viewWallStart.y);

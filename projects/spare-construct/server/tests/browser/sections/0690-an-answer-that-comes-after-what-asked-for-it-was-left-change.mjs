@@ -359,6 +359,8 @@ const laTypeListAgain = await la
 check(laTypeListAgain, "and so are its category's types");
 await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await la.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+// This section draws its walls one at a time: Chain, on by default (piece A243), is turned off.
+await la.evaluate(() => { window.spare.wallTool.chain = false; });
 check(await laNamesModel(la, 'wallTypes.key', 'arch-model'), 'and so are the wall types');
 await la.keyboard.press('Escape');
 

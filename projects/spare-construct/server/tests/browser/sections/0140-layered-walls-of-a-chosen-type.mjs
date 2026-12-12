@@ -29,6 +29,8 @@ check(
   "the seed's model has the default wall types, made through the log",
 );
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+// This section draws its walls one at a time: Chain, on by default (piece A243), is turned off.
+await anna.evaluate(() => { window.spare.wallTool.chain = false; });
 const wallTypeField = '#pv-side select[data-key="wall-type"]';
 const wallTopField = '#pv-side select[data-key="wall-top"]';
 await anna.waitForSelector(wallTypeField);

@@ -18,7 +18,7 @@
 //! | `wall.type.rename` | `type`, `name` | The wall type, as `type.rename` |
 //! | `wall.type.duplicate` | `type`, `new`, `name` | A copy of the wall type, layers and all, as `type.duplicate` |
 //! | `wall.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a wall is of it |
-//! | `wall.draw` | `element`, `name` (default the ID), `type`, `start`, `end`, `level`, `offset`, then `top` and `top_offset` or `height`, and `line`, `flipped`; for a curved wall `centre` and `turn`, or `through` | A new layered wall, straight or curved |
+//! | `wall.draw` | `element`, `name` (default the ID), `type`, `start`, `end`, `level`, `offset`, then `top` and `top_offset` or `height`, and `line`, `flipped`, `joins` (`allow`, the default, or `disallow`: joins not allowed at either end); for a curved wall `centre` and `turn`, or `through` | A new layered wall, straight or curved |
 //! | `wall.join` | `element`, `with` (two layered walls that meet), `kind` (`butt`, `mitre` or `square-off`), `first` (the wall that runs through: for a butt or a square-off at a corner, either; at a cross, either; default `element`) | The wall of the two whose ID is the lower: its recipe's `joining`, the joint's choice kept there (a mitre at a corner, the default, keeps none) |
 //! | `wall.join.end` | `element`, `at` (`start` or `end`), `allow` (yes or no) | The wall: whether joins are allowed at that end, in its recipe's `joining` |
 //! | `wall.wrap` | `element`, `ends` and `inserts`, each optional: a wrapping choice, or `type` to read its type's again | The wall: its own wrapping over its type's, its recipe's `wrapping` |
@@ -224,6 +224,9 @@ struct Args {
     height: Option<String>,
     line: Option<String>,
     flipped: Option<bool>,
+    /// `wall.draw`'s join status for the ends it draws (piece A243): `allow`, the default, or
+    /// `disallow`, joins not allowed at either end.
+    joins: Option<String>,
     /// `wall.join`'s other wall.
     #[serde(default, with = "kit_ops::id::option")]
     with: Option<Id>,
@@ -1053,9 +1056,10 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         if is_stack && arc.is_some() {
             return Err(format!("{name}: a stacked wall runs straight."));
         }
-        Ok::<_, String>((start, end, arc, own_values(context, &ty, &args)?))
+        let disallow = disallowed(args.joins.as_deref())?;
+        Ok::<_, String>((start, end, arc, own_values(context, &ty, &args)?, disallow))
     })();
-    let (start, end, arc, mut props) = match shaped {
+    let (start, end, arc, mut props, disallow) = match shaped {
         Ok(shaped) => shaped,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -1078,6 +1082,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         props,
         references: Vec::new(),
     };
+    let record = with_join_status(record, disallow);
     if let Err(refusal) =
         levels::top_is_above_base(run.txn, run.project, run.document, &record).await?
     {
@@ -1114,6 +1119,31 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         }],
         ..Applied::default()
     }))
+}
+
+/// Whether `wall.draw`'s join status (`joins`) disallows joins: `allow`, the default, or
+/// `disallow`; anything else is refused in words.
+fn disallowed(joins: Option<&str>) -> Result<bool, String> {
+    match joins {
+        None | Some("allow") => Ok(false),
+        Some("disallow") => Ok(true),
+        Some(other) => Err(format!(
+            "{other:?} is not a join status: allow or disallow."
+        )),
+    }
+}
+
+/// A new wall drawn with Join Status Disallow: joins not allowed at either end, as
+/// `wall.join.end` writes it; with Allow, as it is.
+fn with_join_status(record: Element, disallow: bool) -> Element {
+    if !disallow {
+        return record;
+    }
+    let joining = Joining {
+        allowed: [false, false],
+        ..Joining::default()
+    };
+    with_arg(&record, JOINING, joining.to_json())
 }
 
 /// A new wall's ties, written into its `props`: its base on a level or on none, and its top on a
