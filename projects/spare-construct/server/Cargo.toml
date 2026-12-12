@@ -71,7 +71,7 @@ rand = "=0.9.2"                    # MIT OR Apache-2.0
 # The `account` command reads a password typed at the terminal without showing it
 # (src/local_accounts.rs). Apache-2.0.
 rpassword = "=7.5.5"
-serde = { version = "=1.0.229", features = ["derive"] }  # MIT OR Apache-2.0
+serde = { version = "=1.0.230", features = ["derive"] }  # MIT OR Apache-2.0
 serde_json = "=1.0.157"            # MIT OR Apache-2.0
 sha2 = "=0.11.0"                   # MIT OR Apache-2.0
 thiserror = "=2.0.21"              # MIT OR Apache-2.0
