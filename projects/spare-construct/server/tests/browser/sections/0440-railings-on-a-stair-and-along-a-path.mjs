@@ -191,8 +191,9 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 check(JSON.stringify((await rlPoint(rlSketched)).at(-1)) === JSON.stringify([rlClicked[2][0], 8200]), "the new point is in Ben's browser: as clicked across, 8200 mm as typed");
 
-// A point that leaves a segment no length is refused in the server's words, beside the path.
-await rlLast.fill('6000 mm');
+// A point that leaves a segment no length is refused in the server's words, beside the path: the
+// last point put on the y of the one before it (where her clicks put it, not the round number aimed).
+await rlLast.fill(`${rlClicked[1][1]} mm`);
 await rlLast.press('Enter');
 await anna.waitForSelector('#pv-side [data-problem="railing-edit"]');
 check(
