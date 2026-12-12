@@ -42,7 +42,9 @@ await anna.waitForFunction((view) => S.view === `sec-${view}`, shapeSection);
 pass('Anna draws a section below the Concrete 200 wall, looking at it, and opens it');
 if (shapeKernel) {
   const wallLines = `#pv-canvas g.drawn[data-section-view] [data-element="${layeredId}"]`;
-  await anna.waitForSelector(wallLines);
+  // Attached, not visible: the first of its lines may be upright (a door's jamb), a box of no width,
+  // which is never visible; topLine below takes the wide ones.
+  await anna.waitForSelector(wallLines, { state: 'attached' });
   // The wall's top edge: the drawn line of it highest on the sheet (the sheet's y runs down).
   const topLine = async () => {
     const boxes = await anna.locator(wallLines).evaluateAll((lines) => lines.map((l) => l.getBoundingClientRect()).map((r) => [r.x, r.y, r.width, r.height]));
