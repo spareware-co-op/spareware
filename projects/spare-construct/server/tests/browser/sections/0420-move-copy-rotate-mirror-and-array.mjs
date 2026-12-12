@@ -296,8 +296,11 @@ pass('one redo puts the whole ring back, and a second undo takes it away again, 
 // Copy: a base point and a target, 3 m down the plan; the copy brings its own door.
 await mdPick(anna, mdWall);
 await mdTool(anna, 'copy');
-await mdClick(anna, 12000, 2600);
-await mdClick(anna, 12000, 5600);
+// On bare ground (x 15 m, clear of the seed's wall W-104, whose face at x 12025 a click at x 12000
+// snapped to): the target is a step of the length increments straight down from the base, 3 m
+// exactly, wherever the base lands.
+await mdClick(anna, 15000, 2600);
+await mdClick(anna, 15000, 5600);
 const mdCopyLine = [mdTurned[0], mdTurned[1] + 3000, mdTurned[2], mdTurned[3] + 3000];
 const mdCopy = await mdWallAt(ben, mdKnownTurn, mdCopyLine);
 const mdCopyDoor = await mdDoorOn(ben, mdCopy);
@@ -350,13 +353,25 @@ await mdTool(anna, 'mirror');
 await anna.locator(mdField('axis')).selectOption('draw');
 await anna.locator(mdField('keep')).uncheck();
 const mdCount = await ben.evaluate(() => window.spare.elements.size);
-await mdClick(anna, 12100, 3000);
-await mdClick(anna, 12100, 4000);
+// The axis is x 12100 exactly (the check flips about it), 75 mm off the seed wall W-104's face: a
+// grid line the server puts along it holds both clicks on it (each takes the nearest point of the
+// line under it), and it goes once the mirror is done.
+await anna.evaluate(() => window.spare.edit('grid.create', { grid: 'G-mdx', name: 'MDX', x0: '12100 mm', y0: '2000 mm', x1: '12100 mm', y1: '5000 mm' }));
+for (const page of [anna, ben]) await page.waitForSelector('#pv-canvas g.datum[data-datum="G-mdx"]');
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+for (const [x, y] of [[12100, 3000], [12100, 4000]]) {
+  const at = await onPlan(anna, x, y);
+  await anna.mouse.move(at.x, at.y, { steps: 3 });
+  await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+  await anna.mouse.click(at.x, at.y);
+}
 const mdFlip = ([x, y]) => [24200 - x, y];
 const mdFlippedLine = [...mdFlip([mdMirroredLine[0], mdMirroredLine[1]]), ...mdFlip([mdMirroredLine[2], mdMirroredLine[3]])];
 await mdLineIs(mdMirror, mdFlippedLine, 'the wall mirrored in place');
 check((await ben.evaluate(() => window.spare.elements.size)) === mdCount, 'a mirror that does not keep the original makes nothing new');
 await mdBodiesMatch([mdMirror, mdMirrorDoor], 'after the mirror in place');
+await anna.evaluate(() => window.spare.edit('grid.delete', { grid: 'G-mdx' }));
+for (const page of [anna, ben]) await page.waitForSelector('#pv-canvas g.datum[data-datum="G-mdx"]', { state: 'detached' });
 
 // Move, by a typed distance and angle: 500 mm straight up the plan.
 await mdPick(anna, mdMirror, 0.92);
@@ -373,8 +388,10 @@ await mdPick(anna, mdMirror, 0.92);
 await mdTool(anna, 'array');
 await anna.locator(mdField('mode')).selectOption('linear');
 await anna.locator(mdField('count')).fill('3');
-await mdClick(anna, 12000, 8800);
-await mdClick(anna, 12000, 8200);
+// On bare ground (clear of the seed's walls W-102 and W-104): the second click is a step of the
+// increments straight down from the first, 600 mm exactly, wherever the first lands.
+await mdClick(anna, 15000, 8800);
+await mdClick(anna, 15000, 8200);
 const mdRowLines = [1, 2].map((k) => [mdMovedLine[0], mdMovedLine[1] - 600 * k, mdMovedLine[2], mdMovedLine[3] - 600 * k]);
 const mdKnownAll = [...mdKnownCopy, mdMirror, mdMirrorDoor];
 const mdRowWalls = [];
