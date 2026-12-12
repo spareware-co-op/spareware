@@ -721,10 +721,14 @@ try {
       const was = window.fetch;
       window.laFetchWas = was;
       window.fetch = (...args) => {
-        asks.push([performance.now(), String(args[0]?.url ?? args[0])]);
+        const url = String(args[0]?.url ?? args[0]);
+        // With the entry that set the ask off, as the page tags it while the ask is out (C.askedFor).
+        const id = url.match(/\/filled\/([^/?]+)/)?.[1];
+        asks.push([performance.now(), url, id ? (window.spare.askedFor.get(id) ?? null) : null]);
         return was(...args);
       };
       window.laMoved = null;
+      window.laMoveSeq = null;
       window.laMoveAt = null;
       // Every entry the log sends meanwhile, with when it came and the pieces it changed: an entry's
       // own loads go ahead of the asks again it sets off, so a piece another entry changed may be
@@ -737,7 +741,10 @@ try {
           try {
             const got = JSON.parse(m.data);
             if (got.t === 'entry' && got.entry) window.laEntries.push([performance.now(), got.entry.seq, got.entry.cmd, (got.entry.changes ?? []).map((c) => c.piece)]);
-            if (got.t === 'entry' && got.entry?.cmd === 'element.move' && got.entry.args?.element === 'LA-W') window.laMoved = got.entry.changes.map((c) => c.piece);
+            if (got.t === 'entry' && got.entry?.cmd === 'element.move' && got.entry.args?.element === 'LA-W') {
+              window.laMoved = got.entry.changes.map((c) => c.piece);
+              window.laMoveSeq = got.entry.seq;
+            }
           } catch {
             // not a message of the log
           }
@@ -767,22 +774,35 @@ try {
     await ben
       .waitForFunction(() => window.laAsks.some(([at, url]) => at >= window.laMoveAt && /\/filled\/LA-W(\?|$)/.test(url)), null, { timeout: 15000 })
       .catch(() => null);
+    // And the asks again the move sets off (every wall Ben's page holds that reads records), so the
+    // order below is judged on them and not on none.
+    await ben
+      .waitForFunction(() => window.laMoveSeq !== null && window.laAsks.some(([at, , by]) => at >= window.laMoveAt && by === window.laMoveSeq), null, { timeout: 15000 })
+      .catch(() => null);
     const laBenAsked = await ben.evaluate(() => {
       window.fetch = window.laFetchWas;
       const from = window.laMoveAt;
-      const after = window.laAsks.filter(([at]) => at >= from).map(([at, url]) => [Math.round(at - from), url.match(/\/filled\/([^/?]+)/)?.[1]]).filter(([, id]) => id);
+      const after = window.laAsks
+        .filter(([at]) => at >= from)
+        .map(([at, url, by]) => [Math.round(at - from), url.match(/\/filled\/([^/?]+)/)?.[1], by])
+        .filter(([, id]) => id);
       const first = after.findIndex(([, id]) => id === 'LA-W');
       const earlier = window.laAsks.filter(([at, url]) => at < from && /\/filled\/LA-W(\?|$)/.test(url)).map(([at]) => Math.round(at - from));
       const until = first >= 0 ? from + after[first][0] : performance.now();
       const heard = window.laEntries.filter(([at]) => at <= until).map(([at, seq, cmd, pieces]) => ({ ms: Math.round(at - from), seq, cmd, pieces }));
-      return { before: first < 0 ? after.map(([, id]) => id) : after.slice(0, first).map(([, id]) => id), asked: first >= 0, at: first >= 0 ? after[first][0] : null, earlier, moved: window.laMoved, heard };
+      const ahead = first < 0 ? after : after.slice(0, first);
+      return {
+        before: ahead.map(([, id, by]) => `${id}${by === null ? '' : ` (${by})`}`),
+        moveFirst: ahead.filter(([, , by]) => by === window.laMoveSeq).map(([, id]) => id),
+        moveAsks: after.filter(([, , by]) => by === window.laMoveSeq).length,
+        moveSeq: window.laMoveSeq,
+        asked: first >= 0, at: first >= 0 ? after[first][0] : null, earlier, moved: window.laMoved, heard };
     });
-    // A piece an entry heard by then changed is that entry's load; anything else asked first is an ask again.
-    const laChanged = new Set(laBenAsked.heard.flatMap((e) => e.pieces));
-    const laOthers = laBenAsked.before.filter((id) => !laChanged.has(id));
+    // Every ask again the move set off (the page tags each with its entry) comes after LA-W's; an ask
+    // another entry set off, or a load, may come before.
     check(
-      Array.isArray(laBenAsked.moved) && laBenAsked.asked && laOthers.length === 0,
-      `Ben's page asks for the moved wall's filling before any filling no entry it heard changed (the move's changes ${JSON.stringify(laBenAsked.moved)}; asked after the move before LA-W's ${JSON.stringify(laBenAsked.before)}, of which no entry's ${JSON.stringify(laOthers)}; entries heard ${JSON.stringify(laBenAsked.heard).slice(0, 1500)}; LA-W's asked ${laBenAsked.at} ms after the move; its fillings asked before the move, ms ${JSON.stringify(laBenAsked.earlier)}; the route counted ${laBenFill.asked()}, the move's being ask ${laMoveAsk})`,
+      Array.isArray(laBenAsked.moved) && laBenAsked.asked && laBenAsked.moveAsks > 0 && laBenAsked.moveFirst.length === 0,
+      `Ben's page asks for the moved wall's filling before any ask again his move sets off (the move, entry ${laBenAsked.moveSeq}, changes ${JSON.stringify(laBenAsked.moved)} and set off ${laBenAsked.moveAsks} asks; asked after the move before LA-W's, with the entry that set each off, ${JSON.stringify(laBenAsked.before)}, of them the move's ${JSON.stringify(laBenAsked.moveFirst)}; entries heard ${JSON.stringify(laBenAsked.heard).slice(0, 1500)}; LA-W's asked ${laBenAsked.at} ms after the move; its fillings asked before the move, ms ${JSON.stringify(laBenAsked.earlier)}; the route counted ${laBenFill.asked()}, the move's being ask ${laMoveAsk})`,
     );
     laBenFill.letThrough(laMoveAsk);
     // Ben's page holds the record his move made: a record of the wall that is not the one it was drawn as.
