@@ -125,12 +125,16 @@ const oeDraw = async (y, height, known) => {
   // Each end clicked with the plan zoomed in about it (a pixel 3 mm or less): on the plan fitted to
   // the whole level a pixel is many millimetres, and the snaps' reach of a few pixels took the end
   // to something drawn some 50 mm off.
-  // The wall runs between the points the snaps showed (a point of something drawn within their
-  // reach can hold a click a few millimetres off the one aimed at): each shown, on one level line
-  // 3000 mm long, within 5 mm of the point aimed at.
-  const marks = [await cwClickZoomed([oeX, y]), await cwClickZoomed([oeX + 3000, y])];
+  // The wall runs between the points the wall tool took (a point of something drawn within the snaps'
+  // reach can hold a click a few millimetres off the one aimed at): the first as the tool holds it
+  // after the click (bare paper shows no snap mark), the second as its snap mark shows it, on one
+  // level line 3000 mm long, within 5 mm of the point aimed at.
+  const marks = [await cwClickZoomed([oeX, y])];
+  const held = await anna.evaluate(() => S.pend);
+  marks.push(await cwClickZoomed([oeX + 3000, y]));
   await anna.keyboard.press('Escape');
-  const ats = marks.map((m) => m.match(/ at (-?[\d.]+) (-?[\d.]+)$/)?.slice(1).map(Number) ?? null);
+  marks.push(`first point held at ${held?.join(' ')}`);
+  const ats = [held, marks[1].match(/ at (-?[\d.]+) (-?[\d.]+)$/)?.slice(1).map(Number) ?? null];
   check(
     ats.every(Boolean) &&
       Math.abs(ats[0][1] - ats[1][1]) < 0.01 &&
