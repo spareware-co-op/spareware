@@ -85,8 +85,9 @@ pub struct Curved {
 /// A wall of a level, straight or curved.
 #[derive(Clone, Debug)]
 pub enum Of {
-    /// A straight layered wall, as the rule reads it.
-    Straight(PlanWall),
+    /// A straight layered wall, as the rule reads it, boxed as a curved one is: its own choices
+    /// (construct-walls' `Joining`) make it far larger than a box.
+    Straight(Box<PlanWall>),
     /// A curved wall, boxed: it is more than twice a straight one's size.
     Curved(Box<Curved>),
 }
@@ -392,7 +393,7 @@ pub fn meeting_of(a: &Of, b: &Of) -> Option<construct_walls::Meeting> {
     };
     let plain = |of: &Of, other: &[Line]| -> Option<PlanWall> {
         match of {
-            Of::Straight(w) => Some(w.clone()),
+            Of::Straight(w) => Some(PlanWall::clone(w)),
             Of::Curved(c) => {
                 let ends: Vec<End> = c
                     .end_lines()
@@ -416,7 +417,9 @@ pub fn meeting_of(a: &Of, b: &Of) -> Option<construct_walls::Meeting> {
 /// `probe`: a straight wall as it is, a curved one by its tangent stub at its end that meets it.
 fn plain_of(of: &Of, probe: Line) -> Option<PlanWall> {
     match of {
-        Of::Straight(wall) => lines_meet([wall.start, wall.end], probe).then(|| wall.clone()),
+        Of::Straight(wall) => {
+            lines_meet([wall.start, wall.end], probe).then(|| PlanWall::clone(wall))
+        }
         Of::Curved(c) => c
             .end_lines()
             .into_iter()
@@ -545,7 +548,7 @@ pub fn rule_walls(walls: &[Of], focus: Line, skip: Option<&str>) -> Vec<PlanWall
     let mut out = Vec::with_capacity(walls.len());
     for of in walls.iter().filter(|of| Some(of.id()) != skip) {
         match of {
-            Of::Straight(wall) => out.push(wall.clone()),
+            Of::Straight(wall) => out.push(PlanWall::clone(wall)),
             Of::Curved(c) => {
                 let lines = c.end_lines();
                 let pick = |hit: &dyn Fn(Line) -> bool| -> Option<End> {

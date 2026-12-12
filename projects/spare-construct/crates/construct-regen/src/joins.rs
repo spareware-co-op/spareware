@@ -195,7 +195,7 @@ fn of_wall(
         return Curved::of(id, placed_at(placement)?, recipe, base)
             .map(|c| Of::Curved(Box::new(c)));
     }
-    plan_wall_at(id, placement, recipe, elevation).map(Of::Straight)
+    plan_wall_at(id, placement, recipe, elevation).map(|plan| Of::Straight(Box::new(plan)))
 }
 
 /// A neighbour's recipe filled as it is built, without its joints, and where its base stands: the
