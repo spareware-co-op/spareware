@@ -59,13 +59,47 @@ const cwMark = () =>
   });
 const cwFrom = await onPlan(anna, 0, 10000);
 const cwTo = await onPlan(anna, 6000, 10000);
-await anna.mouse.move(cwFrom.x + 3, cwFrom.y + 3);
-await anna.mouse.move(cwFrom.x, cwFrom.y, { steps: 3 });
-const cwMarkFrom = await cwMark();
-await anna.mouse.click(cwFrom.x, cwFrom.y);
-await anna.mouse.move(cwTo.x, cwTo.y, { steps: 5 });
-const cwMarkTo = await cwMark();
-await anna.mouse.click(cwTo.x, cwTo.y);
+// Each end is clicked zoomed in about it (a pixel 3 mm or less), so the snaps' reach, ten pixels,
+// holds the crossing and nothing else: at the plan's zoom a point of whatever is under the pointer
+// (the hovered element's points come first) can be within reach of it. The pan brings the point to
+// the pane's middle first, so zooming in keeps it on the plan; zoom and pan are undone after.
+const cwPixel = () => anna.evaluate(() => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a));
+const cwMiddleDrag = async (from, to) => {
+  await anna.mouse.move(from.x, from.y);
+  await anna.mouse.down({ button: 'middle' });
+  await anna.mouse.move(to.x, to.y, { steps: 8 });
+  await anna.mouse.up({ button: 'middle' });
+};
+const cwClickZoomed = async ([x, y]) => {
+  const pane = await anna.locator('#pv-canvas').boundingBox();
+  const middle = { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 };
+  const from = await onPlan(anna, x, y);
+  await cwMiddleDrag(from, middle);
+  let at = await onPlan(anna, x, y);
+  await anna.mouse.move(at.x, at.y);
+  let notches = 0;
+  while ((await cwPixel()) > 3 && notches < 40) {
+    const was = await cwPixel();
+    await anna.mouse.wheel(0, -100);
+    await anna.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) < before, was);
+    notches += 1;
+  }
+  at = await onPlan(anna, x, y);
+  await anna.mouse.move(at.x + 3, at.y + 3);
+  await anna.mouse.move(at.x, at.y, { steps: 3 });
+  await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+  const mark = await cwMark();
+  await anna.mouse.click(at.x, at.y);
+  for (let i = 0; i < notches; i += 1) {
+    const was = await cwPixel();
+    await anna.mouse.wheel(0, 100);
+    await anna.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) > before, was);
+  }
+  await cwMiddleDrag(middle, from);
+  return mark;
+};
+const cwMarkFrom = await cwClickZoomed([0, 10000]);
+const cwMarkTo = await cwClickZoomed([6000, 10000]);
 const cwOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'curtain' && !known.includes(p.el.id))?.el.id;
 await ben.waitForFunction(cwOf, cwKnown);
 const cwId = await ben.evaluate(cwOf, cwKnown);
