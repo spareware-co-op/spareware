@@ -49,6 +49,48 @@ const aoClick = async (page, x, y) => {
 // Zoom to fit, by the plan's own button, so the most of the plan is on screen.
 for (const page of [anna, ben]) await page.click('.rb-nav [data-act="zoom"][data-a="fit"]');
 await anna.waitForTimeout(300);
+// The deck holds nothing of the building, but the model's grid lines and the sections' marks are
+// drawn on every plan, and the earlier sections leave more of them: fitted to them, the plan may have
+// no clear ground left between them. So both pages pan, by middle drags as a person does, until
+// the plan's middle is 8 m past the right of everything drawn: the section works there, on bare
+// paper, whatever came before it.
+const aoBeyond = await anna.evaluate(() => {
+  const svg = document.querySelector('#pv-canvas svg');
+  const toModel = (sx, sy) => {
+    const point = svg.createSVGPoint();
+    point.x = sx;
+    point.y = sy;
+    return point.matrixTransform(svg.getScreenCTM().inverse());
+  };
+  let right = 0;
+  for (const g of svg.querySelectorAll('[data-id], [data-datum], [data-detail], [data-section], .secmark, .dim, .spot-mark, .note')) {
+    const box = g.getBoundingClientRect();
+    if (box.width === 0 && box.height === 0) continue;
+    right = Math.max(right, toModel(box.right, box.top).x, toModel(box.left, box.top).x);
+  }
+  const shown = document.querySelector('#pv-canvas').getBoundingClientRect();
+  const middle = toModel(shown.x + shown.width / 2, shown.y + shown.height / 2);
+  return [Math.ceil((right + 8000) / 500) * 500, Math.round(middle.y / 500) * 500];
+});
+const aoPanTo = async (page, [mx, my]) => {
+  await page.evaluate(() => document.activeElement?.blur());
+  const pane = await page.locator('#pv-canvas').boundingBox();
+  const middle = { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 };
+  for (let drags = 0; drags < 20; drags += 1) {
+    const at = await onPlan(page, mx, my);
+    const [dx, dy] = [at.x - middle.x, at.y - middle.y];
+    if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return;
+    const most = 0.4 * Math.min(pane.width, pane.height);
+    const step = Math.min(1, most / Math.hypot(dx, dy));
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(middle.x - dx * step, middle.y - dy * step, { steps: 6 });
+    await page.mouse.up({ button: 'middle' });
+  }
+  const left = await onPlan(page, mx, my);
+  check(false, `${page === anna ? "Anna's" : "Ben's"} plan pans to ${mx}, ${my} (it is at ${Math.round(left.x)}, ${Math.round(left.y)} on screen)`);
+};
+for (const page of [anna, ben]) await aoPanTo(page, aoBeyond);
 const [aoX, aoY] = await anna.evaluate(() => {
   const svg = document.querySelector('#pv-canvas svg');
   const shown = document.querySelector('#pv-canvas').getBoundingClientRect();
@@ -227,9 +269,12 @@ const aoTool = async (page, tool) => {
   await page.locator(`#ribbon [data-rb-body="mod"] [data-act="dtool"][data-a="architecture:${tool}"]`).click();
   await page.waitForSelector(`#pv-side [data-modify-tool="${tool}"]`);
 };
+// Her undo, waited for both ways: nothing of hers pending before the click, and after it the undo
+// taken by the server (it is her next redo) before the section goes on.
 const aoUndo = async () => {
   await anna.waitForFunction(() => window.spare.pending.length === 0);
   await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+  await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.redo?.cmd === 'edit.undo');
 };
 
 // Align, preferring wall centres: the grid along the wall, then the wall.
