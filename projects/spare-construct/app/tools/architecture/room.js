@@ -230,12 +230,13 @@ ACT.stackdelete = () => {
 /**
  * Every room of `into` filled and built again when an entry changed something other than rooms:
  * the walls round them may have moved. Noted even with no room held, so a room whose load is
- * still on its way asks again when it comes (`fillAgain`).
+ * still on its way asks again when it comes (`fillAgain`). `first`: the loads of what the entry
+ * changed, which go ahead of the asks.
  */
-function roomsAgain(model, into, entry) {
+function roomsAgain(model, into, entry, first = null) {
   const own = new Set([...into].filter(([, piece]) => isRoom(piece.el)).map(([id]) => id));
   if (!UNDOING.has(entry.cmd) && !entry.changes.some((change) => !own.has(change.piece))) return;
-  fillAgain(model, into, entry.seq, isRoom);
+  fillAgain(model, into, entry.seq, isRoom, first);
 }
 
 /** The Architecture tab's Room and area panel starts with the room tool. */

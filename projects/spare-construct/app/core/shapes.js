@@ -147,28 +147,69 @@ const askedAgainAt = new Map();
 /**
  * Every element of `into` that `which` picks (by default, each whose recipe reads records), filled
  * and built again, for entry `seq`; a load of one still on its way asks again when it comes (`loadPiece`).
+ *
+ * `first`, when given, is the loads of the pieces entry `seq` itself changed: the asks go out once
+ * they are in. A wall drawn has every wall that reads records asked of the server again, fifty in a
+ * small model, and the browser sends a few asks at a time: asked first, they kept the new wall's own
+ * filling behind them all, and the wall reached the page about 6 s after the server took it on a
+ * shared runner. What is asked again is noted at once all the same, so a load that comes meanwhile
+ * with a filling from before this entry still asks again; a piece the entry itself changed is
+ * loaded after the entry and not asked again. Until the asks go out the pieces they are for are
+ * stale, so the checkpoint compare leaves them alone. An ask with no loads of its own still waits
+ * for those of an earlier entry that are on their way (`loadsAhead`).
  */
-function fillAgain(model, into, seq, which = readsOwnRecords) {
+const loadsAhead = new Set();
+C.loadsAhead = loadsAhead; // the browser test reads it: none is held once the page settles
+
+function fillAgain(model, into, seq, which = readsOwnRecords, first = null) {
+  // Loads of an earlier entry still on their way go ahead of these asks too. Each is let go once
+  // in: by its own name, as `first` is the loads all together by then.
+  if (first) {
+    const own = first;
+    loadsAhead.add(own);
+    own.finally(() => loadsAhead.delete(own));
+  }
+  if (loadsAhead.size) first = Promise.all([...loadsAhead]);
   const key = changesOf(model);
   if (!askedAgainAt.has(key)) askedAgainAt.set(key, new Map());
   const asked = askedAgainAt.get(key);
   asked.set(which, Math.max(asked.get(which) ?? 0, seq));
-  for (const [id, piece] of into) {
-    if (which(piece.el)) refill(model, into, id, piece);
+  const picked = [...into].filter(([, piece]) => which(piece.el));
+  // Each ask names the entry that set it off (`refill`, C.askedFor).
+  for (const [, piece] of picked) piece.askedBy = seq;
+  if (!first) {
+    for (const [id, piece] of picked) refill(model, into, id, piece);
+    return;
   }
+  // Until asked, each is kept out of the checkpoint compare and counted as asked, as an ask does
+  // (`refill`): an ask still out for an earlier entry then asks again when it comes back, rather
+  // than settle with a filling from before this one (Anna's undo of a ceiling delete was compared
+  // so, and differed). A piece a load has replaced meanwhile came with its filling from after this
+  // entry: it is not asked again.
+  for (const [, piece] of picked) {
+    piece.stale = true;
+    piece.asked = (piece.asked || 0) + 1;
+    // An ask of it already out asks again when it comes back: that ask waits for the loads too.
+    piece.loadsFirst = first;
+  }
+  first.then(() => {
+    for (const [id, piece] of picked) if (into.get(id) === piece) refill(model, into, id, piece);
+  });
 }
 
 /**
- * Whether an entry after the point `record` was built from asked again for it (`fillAgain`): the
- * point the server filled it at, or, with no filling (a recipe that reads no records, which a tool
- * may still ask for again), entry `seq`, the one its load was asked for after.
+ * The newest entry after the point `record` was built from that asked again for it (`fillAgain`),
+ * or 0 for none: after the point the server filled it at, or, with no filling (a recipe that reads
+ * no records, which a tool may still ask for again), after entry `seq`, the one its load was asked
+ * for after.
  */
 function askedSince(model, record, fill, seq) {
   const at = fill ? (fill.head ?? 0) : seq;
+  let newest = 0;
   for (const [which, asked] of askedAgainAt.get(changesOf(model)) ?? []) {
-    if (asked > at && which(record)) return true;
+    if (asked > at && which(record)) newest = Math.max(newest, asked);
   }
-  return false;
+  return newest;
 }
 
 /**
@@ -188,8 +229,21 @@ async function refill(model, into, id, piece) {
   piece.filling = true;
   try {
     while (into.get(id) === piece) {
+      // Loads an entry that asked for it again goes behind (`fillAgain`) come first.
+      if (piece.loadsFirst) {
+        const loads = piece.loadsFirst;
+        await loads.catch(() => null);
+        if (piece.loadsFirst === loads) piece.loadsFirst = null;
+        if (into.get(id) !== piece) return;
+      }
       const asked = piece.asked;
-      const fill = await fillOf(model, piece.el);
+      // While it is out, the entry that set this ask off (the newest that asked: `fillAgain`, or a
+      // load that found an entry had asked); the browser test tells an entry's asks from another's by it.
+      const by = piece.askedBy ?? null;
+      C.askedFor.set(id, by);
+      const fill = await fillOf(model, piece.el).finally(() => {
+        if (C.askedFor.get(id) === by) C.askedFor.delete(id);
+      });
       if (into.get(id) !== piece || piece.asked !== asked) continue;
       let answer;
       try {
@@ -681,7 +735,13 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
     into.set(id, piece);
     // An entry applied while this load was on its way asked again for what this piece is filled
     // with, and found it not yet held: it asks now, and is not compared until that answer is in.
-    if (askedSince(model, record, fill, seq)) refill(model, into, id, piece);
+    const askedBy = askedSince(model, record, fill, seq);
+    if (askedBy) {
+      piece.askedBy = askedBy;
+      // As that entry's own asks again do, it waits for the loads still ahead of them (`fillAgain`).
+      piece.loadsFirst = loadsAhead.size ? Promise.all([...loadsAhead]) : null;
+      refill(model, into, id, piece);
+    }
   }
   // What it is hosted in is built again with it, as the server builds a host with its guests.
   if (cutsIn(model, into)) await buildHostAgain(model, into, hostIdOf(record));

@@ -390,12 +390,13 @@ ACT.stackdelete = () => {
 /**
  * Every area of `into` filled and built again when an entry changed something other than areas:
  * the boundary lines round them may have moved. Noted even with no area held, so an area whose
- * load is still on its way asks again when it comes (`fillAgain`).
+ * load is still on its way asks again when it comes (`fillAgain`). `first`: the loads of what the
+ * entry changed, which go ahead of the asks.
  */
-function areasAgain(model, into, entry) {
+function areasAgain(model, into, entry, first = null) {
   const own = new Set([...into].filter(([, piece]) => isArea(piece.el)).map(([id]) => id));
   if (!UNDOING.has(entry.cmd) && !entry.changes.some((change) => !own.has(change.piece))) return;
-  fillAgain(model, into, entry.seq, isArea);
+  fillAgain(model, into, entry.seq, isArea, first);
 }
 
 /** The browser's part for area plans: a new scheme, and a new area plan of a scheme on a level. */
