@@ -736,6 +736,8 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
     const askedBy = askedSince(model, record, fill, seq);
     if (askedBy) {
       piece.askedBy = askedBy;
+      // As that entry's own asks again do, it waits for the loads still ahead of them (`fillAgain`).
+      piece.loadsFirst = loadsAhead.size ? Promise.all([...loadsAhead]) : null;
       refill(model, into, id, piece);
     }
   }
