@@ -111,6 +111,7 @@ fn standing(points: &[Point], deviation: i64) -> Result<(Vec<Display>, Bounds), 
             top: Vec::new(),
             parts: Vec::new(),
             plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     let bounds = Bounds {
@@ -134,6 +135,7 @@ fn level_at(elevation: Length) -> Result<(Vec<Display>, Bounds), GeometryError> 
             top: Vec::new(),
             parts: Vec::new(),
             plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     Ok((

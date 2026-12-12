@@ -691,6 +691,7 @@ impl ArcWall {
             outline,
             top: None,
             solid: None,
+            lines: None,
         })
     }
 

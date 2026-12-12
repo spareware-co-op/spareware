@@ -454,6 +454,7 @@ pub(super) fn build<E: Engine>(
             top: Vec::new(),
             parts: fine.parts,
             plan: Vec::new(),
+            lines: Vec::new(),
         },
         Display {
             lod: 1,
@@ -464,6 +465,7 @@ pub(super) fn build<E: Engine>(
             top: Vec::new(),
             parts: coarse.parts,
             plan: Vec::new(),
+            lines: Vec::new(),
         },
     ];
     Ok(Built {

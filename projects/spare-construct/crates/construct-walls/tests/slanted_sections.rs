@@ -36,6 +36,7 @@ fn wall(id: &str, start: [i64; 2], end: [i64; 2], degrees: i64) -> PlanWall {
         vec![PlanLayer {
             function: Function::Structure,
             priority: Function::Structure.priority(),
+            material: "m".to_owned(),
             exterior: Length::from_steps(steps(100)),
             interior: Length::from_steps(steps(-100)),
             wraps: false,

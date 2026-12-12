@@ -659,7 +659,7 @@ impl Engine for Prisms {
         if facets.len() < 4 || facets.iter().any(|f| f.corners.len() < 3) {
             return Err(unsupported("polyhedron"));
         }
-        let faces = facets
+        let rings = facets
             .iter()
             .map(|f| {
                 f.corners
@@ -671,7 +671,7 @@ impl Engine for Prisms {
         Ok(Prism {
             corners: Vec::new(),
             z: [0, 0],
-            faces,
+            faces: rings,
         })
     }
 
@@ -744,6 +744,13 @@ fn a_slanted_walls_layers_lean_by_its_angle() {
 #[test]
 fn slanted_walls_stay_joined_as_the_other_programs() {
     kernel_suite::slanted::slanted_walls_stay_joined_as_the_other_programs(|| Prisms);
+}
+
+/// An L joined as the other program joins it by default (job 28.1, piece A259): a butt with its
+/// quantities, and no line between the walls in plan.
+#[test]
+fn an_l_is_a_butt_as_the_other_programs() {
+    kernel_suite::slanted::an_l_is_a_butt_as_the_other_programs(|| Prisms);
 }
 
 /// An engine's refusal comes back as a shape that can't build, with the engine's words kept.

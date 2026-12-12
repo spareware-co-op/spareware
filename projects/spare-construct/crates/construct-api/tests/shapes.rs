@@ -84,6 +84,7 @@ impl Geometry for Wedges {
             top: Vec::new(),
             parts: Vec::new(),
             plan: Vec::new(),
+            lines: Vec::new(),
         };
         let filler = arg("filler").unwrap_or(0) as usize;
         let mut body = format!("wedge {long}").into_bytes();

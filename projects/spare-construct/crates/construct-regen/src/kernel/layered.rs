@@ -998,6 +998,54 @@ fn outline(corners: &[[i64; 2]], units: Units) -> Result<Vec<[i64; 2]>, Geometry
     Ok(out)
 }
 
+/// The wall's own names and those of each opening's faces within its layers, by name.
+fn names_of(
+    op: OpId,
+    wall: &Layered,
+    cut_list: &[Cut],
+    units: Units,
+    band: i64,
+) -> Result<Vec<FaceName>, GeometryError> {
+    let mut names = own_names(op, wall)?;
+    let spans = layer_spans(
+        wall.extension,
+        &wall.layers,
+        units.from_q0(wall.height)?,
+        units,
+    )?;
+    for cut in cut_list {
+        names.extend(cut.names_within(op, &spans, band)?);
+    }
+    names.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(names)
+}
+
+/// The lines the plan strokes of the wall's outline where its joints leave some out (piece A259);
+/// none where it strokes the outline whole.
+fn outline_lines(wall: &Layered, units: Units) -> Result<Vec<[[i64; 2]; 2]>, GeometryError> {
+    match wall.joined.as_ref().and_then(|j| j.lines.as_ref()) {
+        Some(lines) => strokes(&lines.outline, units),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// `listed` strokes (grid steps of the wall's frame) as the plan draws them, each point the
+/// nearest whole millimetre, as [`outline`]'s corners.
+fn strokes(
+    listed: &[crate::wall_plan::Stroke],
+    units: Units,
+) -> Result<Vec<[[i64; 2]; 2]>, GeometryError> {
+    listed
+        .iter()
+        .map(|s| {
+            Ok(match outline(s, units)?.as_slice() {
+                &[a, b] => [a, b],
+                _ => return Err(fault("BadJoins", "a stroke is two points".to_owned())),
+            })
+        })
+        .collect()
+}
+
 /// An empty mesh.
 pub(super) fn empty() -> Mesh {
     Mesh {
@@ -2238,16 +2286,22 @@ fn plan_parts(wall: &Layered, units: Units) -> Result<Vec<PlanPart>, GeometryErr
             .get(at)
             .ok_or_else(|| fault("BadJoins", format!("layer {at} has no joined pieces")))?;
         let tops = joints.top.as_ref().and_then(|t| t.layers.get(at));
+        let drawn = joints.lines.as_ref().and_then(|l| l.layers.get(at));
         for (k, piece) in pieces.iter().enumerate() {
             let top = match tops.and_then(|t| t.get(k)) {
                 Some(top) => outline(top, units)?,
                 None => Vec::new(),
+            };
+            let lines = match drawn.and_then(|d| d.get(k)) {
+                Some(listed) => Some(strokes(listed, units)?),
+                None => None,
             };
             out.push(PlanPart {
                 material: layer.material.clone(),
                 function: layer.function.clone(),
                 outline: outline(piece, units)?,
                 top,
+                lines,
             });
         }
     }
@@ -2354,19 +2408,9 @@ pub(super) fn build<E: Engine>(
         min: lo.map(|s| units.floor_mm(s)),
         max: hi.map(|s| units.ceil_mm(s)),
     };
-    let mut names = own_names(op, wall)?;
-    let spans = layer_spans(
-        wall.extension,
-        &wall.layers,
-        units.from_q0(wall.height)?,
-        units,
-    )?;
-    for cut in &cut_list {
-        names.extend(cut.names_within(op, &spans, band)?);
-    }
-    names.sort_by(|a, b| a.name.cmp(&b.name));
+    let names = names_of(op, wall, &cut_list, units, band)?;
     let (whole, top) = outlines(wall, units)?;
-    let plan = plan_parts(wall, units)?;
+    let (plan, lines) = (plan_parts(wall, units)?, outline_lines(wall, units)?);
     let displays = vec![
         Display {
             lod: 0,
@@ -2376,6 +2420,7 @@ pub(super) fn build<E: Engine>(
             top: top.clone(),
             parts: levels.fine_parts,
             plan: plan.clone(),
+            lines: lines.clone(),
         },
         Display {
             lod: 1,
@@ -2386,6 +2431,7 @@ pub(super) fn build<E: Engine>(
             top,
             parts: levels.coarse_parts,
             plan,
+            lines,
         },
     ];
     Ok(Built {

@@ -68,6 +68,7 @@ fn wall_steps(
         listed.push(PlanLayer {
             function,
             priority: function.priority(),
+            material: "m".to_owned(),
             exterior: Length::from_steps(face),
             interior: Length::from_steps(face - steps(thick)),
             wraps,

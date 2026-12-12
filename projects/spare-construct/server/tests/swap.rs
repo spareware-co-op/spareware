@@ -79,6 +79,7 @@ impl Geometry for Prisms {
             top: Vec::new(),
             parts: Vec::new(),
             plan: Vec::new(),
+            lines: Vec::new(),
         };
         Ok(Built {
             body: format!("prism/{side}/{height}").into_bytes(),

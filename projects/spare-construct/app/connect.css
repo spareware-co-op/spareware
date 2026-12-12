@@ -37,6 +37,10 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
    materials), a neutral fill for a material not listed, and the wall's outline over them. */
 .dw .part { fill: var(--rule); stroke: var(--ink-2); stroke-width: .6px; vector-effect: non-scaling-stroke; }
 .dw .layered { fill: none; stroke: var(--ink); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+/* A joined wall's plan (piece A259): its parts and outline filled, only their own lines stroked. */
+.dw .part.bare, .dw .layered.lined:not(.sel) { stroke: none; }
+.dw .part-line { fill: none; stroke: var(--ink-2); stroke-width: .6px; vector-effect: non-scaling-stroke; }
+.dw .body-line { fill: none; stroke: var(--ink); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .dw .layered.sel { stroke: var(--app-strong); stroke-width: 1.5px; }
 /* A floor: its edge and holes, in its top layer's colour seen from above (set on it, from the
    server's materials), a quiet fill for a material not listed, under the walls; its sketch while it
@@ -152,6 +156,8 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
    draws no fill or outline of its own (it stays in the plan, transparent, so a click still picks
    it; a selected wall keeps its highlight). */
 .dw.drawn .part,
+.dw.drawn .part-line,
+.dw.drawn .body-line,
 .dw.drawn .layered:not(.sel) { fill: transparent !important; stroke: transparent !important; }
 .dw .drawn { pointer-events: none; }
 #pv-canvas { position: relative; }

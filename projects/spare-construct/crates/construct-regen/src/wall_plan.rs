@@ -663,6 +663,21 @@ pub struct Joints {
     /// wall's solids and quantities (construct-walls' `solids`), where these joints are its
     /// plan's, cleaned by layer priority; `None` where they are the same as these (a curved wall).
     pub solid: Option<Box<Joints>>,
+    /// The lines its plan strokes (piece A259, construct-walls' `plan_lines`): `None` where every
+    /// edge is drawn (a slanted wall's, piece A259d; a curved wall's).
+    pub lines: Option<Lines>,
+}
+
+/// One line the plan strokes, from one point to the other, in grid steps of the wall's frame.
+pub type Stroke = [[i64; 2]; 2];
+
+/// The lines a joined wall's plan strokes ([`LINES`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lines {
+    /// For each layer, each of its pieces' strokes, in the order of [`Joints::layers`].
+    pub layers: Vec<Vec<Vec<Stroke>>>,
+    /// The whole outline's strokes: none between it and a wall joined to it.
+    pub outline: Vec<Stroke>,
 }
 
 impl Joints {
@@ -675,6 +690,10 @@ impl Joints {
 
 /// The argument a regenerator fills with a layered wall's joints. Derived, never stored.
 pub const JOINS: &str = "joins";
+
+/// Under [`JOINS`], the lines its plan strokes ([`Lines`]): `{"layers":[[[<stroke>...]...]...],
+/// "outline":[<stroke>...]}`, each stroke two points. Derived, never stored.
+pub const LINES: &str = "lines";
 
 /// Under [`JOINS`], a wall's joints as its solids are joined ([`Joints::solid`]): `{"layers":
 /// [[<piece>...]...],"outline":<polygon>}`, with its own [`TOP_JOINS`] among slanted walls.
@@ -863,12 +882,52 @@ fn joints(value: Option<&Json>, layers: &[Strip]) -> Result<Option<Joints>, Geom
         }
         None => None,
     };
+    let lines = match value.and_then(|v| v.get(LINES)) {
+        Some(listed) => Some(lines(listed, &out)?),
+        None => None,
+    };
     Ok(Some(Joints {
         layers: out,
         outline,
         top,
         solid,
+        lines,
     }))
+}
+
+/// The [`Lines`] a filled `lines` argument gives, checked against the joints' `pieces`: one list
+/// per layer, one list of strokes per piece, each stroke two points.
+fn lines(value: &Json, pieces: &[Vec<Vec<[i64; 2]>>]) -> Result<Lines, GeometryError> {
+    let bad = |why: &str| fault("BadJoins", format!("its plan's lines: {why}"));
+    let strokes = |v: &Json| -> Result<Vec<Stroke>, GeometryError> {
+        v.as_array()
+            .ok_or_else(|| bad("strokes must be a list"))?
+            .iter()
+            .map(|s| match polygon(s, "a stroke")?.as_slice() {
+                &[a, b] => Ok([a, b]),
+                _ => Err(bad("a stroke is two points")),
+            })
+            .collect()
+    };
+    let listed = value
+        .get("layers")
+        .and_then(Json::as_array)
+        .ok_or_else(|| bad("no layers"))?;
+    if listed.len() != pieces.len() {
+        return Err(bad("not one list per layer"));
+    }
+    let mut layers = Vec::with_capacity(listed.len());
+    for (per, mine) in listed.iter().zip(pieces) {
+        let per = per
+            .as_array()
+            .ok_or_else(|| bad("a layer's must be a list"))?;
+        if per.len() != mine.len() {
+            return Err(bad("not one list per piece"));
+        }
+        layers.push(per.iter().map(strokes).collect::<Result<Vec<_>, _>>()?);
+    }
+    let outline = strokes(value.get("outline").ok_or_else(|| bad("no outline"))?)?;
+    Ok(Lines { layers, outline })
 }
 
 /// A stored length's steps.
@@ -1271,6 +1330,7 @@ mod tests {
                     outline,
                     top: None,
                     solid: None,
+                    lines: None,
                 }),
                 wrap: None,
                 attached: None,

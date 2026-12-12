@@ -216,6 +216,7 @@ fn an_opening_that_reaches_into_a_joint_is_refused_not_guessed() {
         outline: vec![p(0, 0), p(3000, 0), p(2900, 100), p(100, 100)],
         top: None,
         solid: None,
+        lines: None,
     });
     let strip = Strip {
         function: "structure".to_owned(),

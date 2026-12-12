@@ -55,8 +55,8 @@ use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{Length, Value};
 use construct_walls::joins::join;
 use construct_walls::{
-    AtEnds, Function, JOINING, Joined, Joining, Meeting, PlanLayer, PlanWall, sections, solids,
-    through,
+    AtEnds, Function, JOINING, Joined, Joining, LayerLines, Meeting, PlanLayer, PlanWall, Stroke,
+    plan_lines, sections, solids, through,
 };
 
 /// The key a curved wall's end line is listed under in a level's [`Grid`]: its ID and the end.
@@ -117,6 +117,7 @@ fn plan_wall_at(
         layers.push(PlanLayer {
             function,
             priority: strip.priority.or(function.priority()),
+            material: strip.material.clone(),
             exterior: Length::from_steps(strip.exterior),
             interior: Length::from_steps(strip.interior),
             wraps: wall
@@ -296,6 +297,41 @@ fn through_arg(walls: &[PlanWall], at: usize) -> serde_json::Map<String, Json> {
     out
 }
 
+/// `arg` (a [`joins_arg`] with joints) given the plan's `lines` (construct-walls' `plan_lines`)
+/// under `lines`, in the element's frame: `{"layers":[[[<stroke>...]...]...],"outline":
+/// [<stroke>...]}`, each stroke two points; `None` only past the grid.
+fn with_lines(
+    arg: &mut Option<Json>,
+    lines: Option<(LayerLines, Vec<Stroke>)>,
+    at: [i64; 2],
+) -> Option<()> {
+    let (Some(Json::Object(out)), Some((layers, outline))) = (arg, lines) else {
+        return Some(());
+    };
+    if !out.contains_key("layers") {
+        return Some(());
+    }
+    let strokes = |list: &[Stroke]| -> Option<Json> {
+        list.iter()
+            .map(|s| framed(s, at))
+            .collect::<Option<Vec<_>>>()
+            .map(Json::Array)
+    };
+    let mut listed = Vec::with_capacity(layers.len());
+    for pieces in &layers {
+        let pieces = pieces
+            .iter()
+            .map(|p| strokes(p))
+            .collect::<Option<Vec<_>>>()?;
+        listed.push(Json::Array(pieces));
+    }
+    out.insert(
+        wall_plan::LINES.to_owned(),
+        json!({ "layers": listed, "outline": strokes(&outline)? }),
+    );
+    Some(())
+}
+
 /// `arg` (a [`joins_arg`] with joints) given [`through_arg`]'s map under `through`, when it holds
 /// anything.
 fn with_through(arg: &mut Option<Json>, runs: serde_json::Map<String, Json>) {
@@ -455,9 +491,13 @@ fn joins_of(walls: &[Of], me: &Of, origin: [i64; 2]) -> Option<Json> {
             let solid = |walls: &[PlanWall]| join(&solids(walls), at);
             let runs = through_arg(&solids(&list), at);
             if list.iter().all(|w| w.slant == 0) {
-                let mut arg = joins_arg(&join(&list, at), origin);
+                // The plan's lines too, under `lines`: every wall's joints, then this one's edges
+                // less what lies on another's of its kind (piece A259).
+                let plans: Vec<Joined> = (0..list.len()).map(|k| join(&list, k)).collect();
+                let mut arg = joins_arg(plans.get(at)?, origin);
                 with_solid(&mut arg, &solid(&list), None, origin)?;
                 with_through(&mut arg, runs);
+                with_lines(&mut arg, plan_lines(&list, &plans, at), origin)?;
                 return arg;
             }
             // Among slanted walls (job 28.32, piece A254): its joints where the walls' faces stand

@@ -33,6 +33,7 @@
 
 mod corner;
 pub mod exact;
+pub mod lines;
 pub(crate) mod plan;
 pub mod sections;
 mod shape;
@@ -43,6 +44,7 @@ use crate::layer::Function;
 use crate::wrap::{AtEnds, WrapAt, WrapLayer, turned};
 use construct_params::Length;
 use corner::Tie;
+pub use lines::{LayerLines, Stroke, plan_lines};
 use plan::{
     LIMIT, P, add, along, cross, crosses, dot, farther, length_up, less, near, negated, plus,
     right, side, signed,
@@ -61,6 +63,9 @@ pub struct PlanLayer {
     pub function: Function,
     /// Its join priority: the layer's own ([`crate::Layer::priority`]), none for a membrane.
     pub priority: Option<u8>,
+    /// What it is made of: a material's ID (construct-materials). Two walls' layers of one
+    /// function and material read as one in the plan, no line between them ([`plan_lines`]).
+    pub material: String,
     /// Its exterior face's offset from the wall's location line, positive to the right of the
     /// line walking from its start to its end.
     pub exterior: Length,

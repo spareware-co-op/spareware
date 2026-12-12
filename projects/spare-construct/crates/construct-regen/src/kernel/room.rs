@@ -113,6 +113,7 @@ impl<E: Engine> Kernel<E> {
                 top: Vec::new(),
                 parts: Vec::new(),
                 plan: Vec::new(),
+                lines: Vec::new(),
             })
             .collect();
         Ok(Built {

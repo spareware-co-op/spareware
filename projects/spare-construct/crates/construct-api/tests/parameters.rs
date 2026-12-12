@@ -100,6 +100,7 @@ impl Geometry for Wedges {
                 top: Vec::new(),
                 parts: Vec::new(),
                 plan: Vec::new(),
+                lines: Vec::new(),
             }],
         })
     }

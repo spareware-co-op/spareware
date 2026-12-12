@@ -1449,6 +1449,7 @@ impl<E: Engine> Kernel<E> {
                 top: Vec::new(),
                 parts: Vec::new(),
                 plan: Vec::new(),
+                lines: Vec::new(),
             },
             Display {
                 lod: 1,
@@ -1458,6 +1459,7 @@ impl<E: Engine> Kernel<E> {
                 top: Vec::new(),
                 parts: Vec::new(),
                 plan: Vec::new(),
+                lines: Vec::new(),
             },
         ];
         Ok(Built {

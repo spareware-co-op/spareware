@@ -223,3 +223,54 @@ pub fn slanted_walls_stay_joined_as_the_other_programs<E: Engine + Send + 'stati
         [49855, -30000, 51983, 4274]
     );
 }
+
+/// The other program's four-layer 265 mm wall (read in its 2027, 12 Dec 2026): 20 mm finish,
+/// 15 mm substrate, 200 mm structure, 30 mm interior finish, its line at its middle, 3000 mm high.
+const FOUR: [(&str, &str, i64); 4] = [
+    ("finish", "plasterboard-gypsum", 20 * MM),
+    ("substrate", "plywood", 15 * MM),
+    ("structure", "timber-douglas-fir", 200 * MM),
+    ("finish_2", "plasterboard-gypsum", 30 * MM),
+];
+
+/// An L of two of [`FOUR`] drawn one after the other, as the other program joins it by default
+/// (job 28.1, piece A259; its 2027, 12 Dec 2026): a butt, the wall drawn first running through
+/// with every layer. Its quantities: the first 4132.5 mm long, 3.28534 m3; the second 2867.5 mm,
+/// 2.27966 m3. Its plan has no line between the two walls, nor between their layers of a kind:
+/// each layer turns the corner.
+pub fn an_l_is_a_butt_as_the_other_programs<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let a = layered_wall([0, 0], [4000, 0], 3000, &FOUR);
+    let b = layered_wall([4000, 0], [4000, -3000], 3000, &FOUR);
+    let joined = construct_regen::joins::among(&[("A", &a), ("B", &b)]);
+    let (one, two) = (built(&k, &joined[0]), built(&k, &joined[1]));
+    // Cubic millimetres: each layer's area in plan times 3000, summed over its parts.
+    for (built, cubic) in [(&one, 3_285_337_500_i128), (&two, 2_279_662_500)] {
+        let fine = &built.displays[0];
+        let six: i128 = (0..fine.parts.len())
+            .map(|at| closed_mesh_six_volume(&part_mesh(fine, at)))
+            .sum();
+        // Within a thousandth: the display's corners are each the nearest millimetre.
+        assert!(
+            (six / 6 - cubic).abs() * 1000 <= cubic,
+            "{six} against {cubic}"
+        );
+    }
+    let fine = |b: &construct_model::geometry::Built| b.displays[0].clone();
+    let (one, two) = (fine(&one), fine(&two));
+    // No line of the outline on the joint (x = 4000 - 132.5 to 4000 + 132.5, y = 0).
+    assert_eq!(one.lines.len(), 3, "{:?}", one.lines);
+    assert_eq!(two.lines.len(), 3, "{:?}", two.lines);
+    for part in one.plan.iter().chain(&two.plan) {
+        let lines = part
+            .lines
+            .as_ref()
+            .expect("a joined wall's plan pieces have their lines");
+        assert_eq!(
+            lines.len(),
+            3,
+            "{}: the joint's edge left out",
+            part.material
+        );
+    }
+}

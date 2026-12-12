@@ -16,7 +16,9 @@
 
 use construct_params::Length;
 use construct_walls::joins::join;
-use construct_walls::{Choice, Function, JoinKind, Joining, PlanLayer, PlanWall, solids};
+use construct_walls::{
+    Choice, Function, JoinKind, Joined, Joining, PlanLayer, PlanWall, Stroke, plan_lines, solids,
+};
 use serde_json::json;
 
 /// Steps in a tenth of a millimetre.
@@ -38,6 +40,7 @@ fn wall(id: &str, start: [i64; 2], end: [i64; 2]) -> PlanWall {
         .map(|&(function, exterior, interior)| PlanLayer {
             function,
             priority: function.priority(),
+            material: format!("{function:?}"),
             exterior: Length::from_steps(exterior * TENTH),
             interior: Length::from_steps(interior * TENTH),
             wraps: false,
@@ -150,8 +153,10 @@ fn the_wall_at_the_corner_first_runs_through() {
 /// A wall's arrivals are kept in its joining's one spelling, and nothing else reads as them.
 #[test]
 fn arrivals_are_kept_in_one_spelling() {
-    let mut joining = Joining::default();
-    joining.arrived = [7, 0];
+    let joining = Joining {
+        arrived: [7, 0],
+        ..Joining::default()
+    };
     let stored = joining.to_json().unwrap();
     assert_eq!(stored, json!({ "arrived": [7, 0] }));
     assert_eq!(Joining::from_json(Some(&stored)).unwrap(), joining);
@@ -164,4 +169,89 @@ fn arrivals_are_kept_in_one_spelling() {
     ] {
         assert!(Joining::from_json(Some(&bad)).is_err(), "{bad}");
     }
+}
+
+/// Every wall's plan joints among `walls`, in their order.
+fn plan_joints(walls: &[PlanWall]) -> Vec<Joined> {
+    (0..walls.len()).map(|k| join(walls, k)).collect()
+}
+
+/// Whether strokes `one` and `two` lie on one line and share more than a point.
+fn overlap(one: Stroke, two: Stroke) -> bool {
+    let steps =
+        |q: [construct_params::Length; 2]| [i128::from(q[0].steps()), i128::from(q[1].steps())];
+    let (from, to) = (steps(one[0]), steps(one[1]));
+    let run = [to[0] - from[0], to[1] - from[1]];
+    let off = |q: [i128; 2]| run[0] * (q[1] - from[1]) - run[1] * (q[0] - from[0]);
+    let along = |q: [i128; 2]| run[0] * (q[0] - from[0]) + run[1] * (q[1] - from[1]);
+    let span = run[0] * run[0] + run[1] * run[1];
+    let near = |q| off(q) * off(q) <= 4 * span;
+    let (start, end) = (steps(two[0]), steps(two[1]));
+    if !near(start) || !near(end) {
+        return false;
+    }
+    let (lo, hi) = (along(start).min(along(end)), along(start).max(along(end)));
+    hi > 0 && lo < span
+}
+
+/// No stroke of `a`'s overlaps one of `b`'s.
+fn apart(a: &[Stroke], b: &[Stroke]) -> bool {
+    a.iter().all(|&s| b.iter().all(|&t| !overlap(s, t)))
+}
+
+/// An L of one type, as the plan draws it (the other program's plan, read in its 2027, 12 Dec
+/// 2026): each layer turns the corner, no line between the two walls' same layers and none
+/// between the walls; each piece keeps its other three edges. A layer of another material in one
+/// of them is drawn where it meets the other.
+#[test]
+fn an_ls_layers_turn_the_corner_with_no_line_between_the_walls() {
+    let walls = [
+        wall("a", [0, 0], [4000, 0]),
+        wall("b", [4000, 0], [4000, -3000]),
+    ];
+    let joined = plan_joints(&walls);
+    let (a_layers, a_outline) = plan_lines(&walls, &joined, 0).unwrap();
+    let (b_layers, b_outline) = plan_lines(&walls, &joined, 1).unwrap();
+    for (k, (a, b)) in a_layers.iter().zip(&b_layers).enumerate() {
+        assert_eq!((a.len(), b.len()), (1, 1), "layer {k}: one piece each");
+        assert_eq!(
+            (a[0].len(), b[0].len()),
+            (3, 3),
+            "layer {k}: the joint's edge left out"
+        );
+        assert!(apart(&a[0], &b[0]), "layer {k}");
+    }
+    assert_eq!((a_outline.len(), b_outline.len()), (3, 3));
+    assert!(apart(&a_outline, &b_outline));
+
+    let mut other = walls.clone();
+    other[1].layers[2].material = "concrete".to_owned();
+    let joined = plan_joints(&other);
+    let (a_layers, _) = plan_lines(&other, &joined, 0).unwrap();
+    assert_eq!(
+        a_layers[2][0].len(),
+        4,
+        "structure of another material: its joint drawn"
+    );
+    assert_eq!(a_layers[0][0].len(), 3, "the lining still turns the corner");
+}
+
+/// A T: no line between the walls, nor between the leg's layers and the through wall's of their
+/// own kind; every line drawn is a real edge, none of them twice.
+#[test]
+fn a_ts_leg_runs_into_the_through_walls_layers_of_its_kind() {
+    let walls = [
+        wall("a", [0, 0], [8000, 0]),
+        wall("b", [4000, 0], [4000, -3000]),
+    ];
+    let joined = plan_joints(&walls);
+    let (a_layers, a_outline) = plan_lines(&walls, &joined, 0).unwrap();
+    let (b_layers, b_outline) = plan_lines(&walls, &joined, 1).unwrap();
+    assert!(apart(&a_outline, &b_outline));
+    for (k, (a, b)) in a_layers.iter().zip(&b_layers).enumerate() {
+        let (a, b): (Vec<Stroke>, Vec<Stroke>) = (a.concat(), b.concat());
+        assert!(!a.is_empty() && !b.is_empty(), "layer {k}");
+        assert!(apart(&a, &b), "layer {k}");
+    }
+    assert!(plan_lines(&walls, &joined, 5).is_none());
 }

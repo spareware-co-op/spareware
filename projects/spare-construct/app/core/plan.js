@@ -254,7 +254,7 @@ function drawPlanNow() {
     const display = piece.shape.displays[0];
     const parts = cut ? cut.parts : display?.plan?.length ? display.plan : display?.parts;
     if (parts?.length) group += partsOf(piece, parts);
-    group += outlineOf(piece, `body ${parts?.length ? 'layered' : paint}${S.sel === e.id ? ' sel' : ''}`, cut?.outline);
+    group += outlineOf(piece, `body ${parts?.length ? 'layered' : paint}${S.sel === e.id ? ' sel' : ''}`, cut?.outline, cut ? undefined : display?.lines);
     const claim = heldClaim(e.id);
     if (claim) {
       const theirs = claim.person !== C.me.person.id;

@@ -166,6 +166,11 @@ pub struct Display {
     /// corner"). Empty, and left out of its bytes, where the plan draws its parts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plan: Vec<PlanPart>,
+    /// The lines the plan strokes of its outline where not every edge (piece A259: none between
+    /// two joined walls, as the other program draws them), each from one point to the other.
+    /// Empty, and left out of its bytes, where the plan strokes its outline whole.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<[[i64; 2]; 2]>,
 }
 
 /// One solid of a shape made of several, as a [`Display`] draws it: a layer of a wall.
@@ -201,6 +206,11 @@ pub struct PlanPart {
     /// [`Part`]'s.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub top: Vec<[i64; 2]>,
+    /// The lines the plan strokes of it where not every edge (piece A259: none where it meets a
+    /// joined wall's piece of its own function and material), each from one point to the other;
+    /// `None`, and left out of its bytes, where every edge is drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<[[i64; 2]; 2]>>,
 }
 
 impl Display {
@@ -217,6 +227,7 @@ impl Display {
                 function: part.function.clone(),
                 outline: part.outline.clone(),
                 top: part.top.clone(),
+                lines: None,
             })
             .collect()
     }
@@ -430,6 +441,7 @@ mod tests {
             top: Vec::new(),
             parts: Vec::new(),
             plan: Vec::new(),
+            lines: Vec::new(),
         };
         assert_eq!(
             one.bytes(),

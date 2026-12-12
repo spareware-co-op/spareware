@@ -133,6 +133,7 @@ pub fn build(recipe: &Recipe) -> Result<Built, GeometryError> {
             top: Vec::new(),
             parts: parts.clone(),
             plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     Ok(Built {

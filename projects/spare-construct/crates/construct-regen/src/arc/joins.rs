@@ -239,6 +239,7 @@ impl Curved {
                 Some(PlanLayer {
                     function,
                     priority: strip.priority.or(function.priority()),
+                    material: strip.material.clone(),
                     exterior: scale(strip.exterior)?,
                     interior: scale(strip.interior)?,
                     wraps: self
@@ -834,6 +835,7 @@ pub fn curved_joins(walls: &[Of], c: &Curved) -> (Option<Joints>, Vec<String>, V
             outline,
             top: None,
             solid: None,
+            lines: None,
         }),
         with,
         unjoined,

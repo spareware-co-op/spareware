@@ -302,6 +302,7 @@ fn a_butt_runs_the_first_wall_through_either_way() {
         let joining = Joining {
             allowed: [true, true],
             with,
+            ..Joining::default()
         };
         // W-a's ID is the lower: it keeps the choice.
         json!({ "joining": joining.to_json().unwrap() })

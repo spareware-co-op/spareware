@@ -144,6 +144,7 @@ impl<E: Engine> Kernel<E> {
                 top: Vec::new(),
                 parts: vec![part.clone()],
                 plan: Vec::new(),
+                lines: Vec::new(),
             })
             .collect();
         Ok(Built {

@@ -539,6 +539,8 @@ pub(super) fn build<E: Engine>(
     let outline = outline(wall)?;
     for display in &mut displays {
         display.outline.clone_from(&outline);
+        // The wall's outline is its own, not a part's: the plan strokes it whole.
+        display.lines.clear();
     }
     let bounds = bounds.ok_or_else(|| fault("EmptyShape", "a stacked wall with no part"))?;
     let body = serde_json::to_vec(&StackBody { parts: bodies })

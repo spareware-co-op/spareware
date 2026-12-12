@@ -355,6 +355,13 @@ fn slanted_walls_stay_joined_as_the_other_programs() {
     kernel_suite::slanted::slanted_walls_stay_joined_as_the_other_programs(engine);
 }
 
+/// An L joined as the other program joins it by default (job 28.1, piece A259): a butt with its
+/// quantities, and no line between the walls in plan.
+#[test]
+fn an_l_is_a_butt_as_the_other_programs() {
+    kernel_suite::slanted::an_l_is_a_butt_as_the_other_programs(engine);
+}
+
 /// A stacked wall on solidcore: each part a layered wall in its band, a door spanning parts cut
 /// from each part it reaches, its layers raised for a drawing (piece A127).
 #[test]

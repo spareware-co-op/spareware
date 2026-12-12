@@ -126,6 +126,7 @@ fn made(recipe: &Recipe) -> Result<Built, GeometryError> {
             top: Vec::new(),
             parts: Vec::new(),
             plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     let body = serde_json::to_vec(&Body {
