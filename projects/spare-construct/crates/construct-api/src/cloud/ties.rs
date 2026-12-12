@@ -51,10 +51,19 @@ pub(crate) async fn tied_line<T: Txn>(
     let Some(core) = core_of(txn, project, document, &wall).await? else {
         return Ok(None);
     };
+    // Its recipe as the builders take it: its parameters and type filled, and its height from its
+    // ties (a wall up to a level has its top tie filled from where its levels place it).
+    let Ok(placed) =
+        construct_regen::levels::placed(txn, project, document, &wall, At::Now).await?
+    else {
+        return Ok(None);
+    };
     let Ok(recipe) = recipe_at(txn, project, document, &wall, At::Now).await? else {
         return Ok(None);
     };
-    let Ok(layered) = Layered::of(&recipe) else {
+    let Ok(layered) =
+        construct_regen::levels::filled(&recipe, &placed).and_then(|filled| Layered::of(&filled))
+    else {
         return Ok(None);
     };
     let Ok([from, to]) = layered.tied_face(core, tie.exterior, tie.core, tie.offset.steps()) else {
@@ -96,18 +105,20 @@ async fn core_of<T: Txn>(
 
 /// How far `p` is from the line through `line`, times the line's length (a cross product), in
 /// square grid steps; `None` beyond what it holds.
-fn off_line(line: (Point, Point), p: Point) -> Option<i128> {
-    let (a, b) = line;
-    let d = (
-        i128::from(b.x).checked_sub(i128::from(a.x))?,
-        i128::from(b.y).checked_sub(i128::from(a.y))?,
+fn off_line(line: (Point, Point), point: Point) -> Option<i128> {
+    let (start, end) = line;
+    let along = (
+        i128::from(end.x).checked_sub(i128::from(start.x))?,
+        i128::from(end.y).checked_sub(i128::from(start.y))?,
     );
-    let g = (
-        i128::from(p.x).checked_sub(i128::from(a.x))?,
-        i128::from(p.y).checked_sub(i128::from(a.y))?,
+    let gap = (
+        i128::from(point.x).checked_sub(i128::from(start.x))?,
+        i128::from(point.y).checked_sub(i128::from(start.y))?,
     );
-    d.0.checked_mul(g.1)?
-        .checked_sub(d.1.checked_mul(g.0)?)
+    along
+        .0
+        .checked_mul(gap.1)?
+        .checked_sub(along.1.checked_mul(gap.0)?)
         .map(i128::abs)
 }
 
