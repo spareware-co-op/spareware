@@ -234,10 +234,11 @@ struct Args {
     value: Option<String>,
 }
 
-/// A floor type's two core boundaries as a person sends them: the count of layers above each.
+/// A floor or ceiling type's two core boundaries as a person sends them: the count of layers above
+/// each.
 #[derive(Deserialize, Clone, Copy)]
 #[serde(deny_unknown_fields)]
-struct CoreArgs {
+pub(super) struct CoreArgs {
     top: usize,
     bottom: usize,
 }
@@ -318,6 +319,12 @@ pub(super) fn length(text: &str) -> Result<Length, String> {
 /// layer is refused (only a floor's top is shape-edited), and so is a structural deck (a floor's
 /// own, piece A300).
 pub(super) fn layers(sent: Vec<LayerArgs>) -> Result<Layers, String> {
+    layers_with_core(sent, None)
+}
+
+/// A roof or ceiling type's layers, as [`layers`], with its core if one is sent (a ceiling type's
+/// two Core Boundary rows, piece A301).
+pub(super) fn layers_with_core(sent: Vec<LayerArgs>, core: Option<CoreArgs>) -> Result<Layers, String> {
     if sent.iter().any(|layer| layer.variable) {
         return Err(
             "A roof type has no variable layer: only a floor's top is shape-edited.".to_owned(),
@@ -328,7 +335,7 @@ pub(super) fn layers(sent: Vec<LayerArgs>) -> Result<Layers, String> {
             "layer {at} is a structural deck, which only a floor type has"
         ));
     }
-    floor_layers(sent, None)
+    floor_layers(sent, core)
 }
 
 /// A floor type's layers from what a person sent, checked by construct-slabs, with its variable

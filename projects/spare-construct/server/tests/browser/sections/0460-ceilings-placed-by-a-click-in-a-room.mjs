@@ -1,5 +1,5 @@
 console.log('\n   Ceilings, placed by a click in a room');
-// Covers: app/tools/architecture/ceiling.js crates/construct-slabs/
+// Covers: app/tools/architecture/ceiling.js app/tools/architecture/floor-type.js crates/construct-slabs/
 //   crates/construct-api/src/cloud/ceilings.rs crates/construct-types/ crates/construct-materials/
 //   crates/construct-regen/src/catalog.rs crates/construct-params/ crates/construct-api/src/cloud/params.rs
 //   crates/construct-regen/src/parameters.rs
@@ -110,6 +110,48 @@ await anna.locator(ceilingHeight).press('Enter');
 await ben.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@level.offset'] === `length:q0:${1800 * 6400}`, ceilingId);
 const ceilingLower = await until(ceilingRoomVolume, (v) => v && volumeNumber(v) < volumeNumber(ceilingRoomAfter), 'the room follows the ceiling down');
 pass(`Anna lowers the ceiling to 1800 mm, and the room under it follows: ${ceilingLower}`);
+
+// Edit Type on the ceiling (piece A301): Type Properties and Edit Assembly as a floor type's, its
+// family Compound Ceiling, with no structural deck and no variable layer. Its type here is one
+// plaster layer, all core: she ticks Structural Material on it, and her undo takes it back.
+const ceilingType = ceilingRecord.props['@type'];
+const ceilingTitle = (title) => anna.waitForFunction((want) => !document.querySelector('#dlg').hidden && document.querySelector('#dlg-h')?.textContent === want, title);
+const ceilingListed = async () => (await asAnna('ceiling-types')).types.find((t) => t.id === ceilingType);
+await anna.waitForSelector('#pv-side [data-act="stackedittype"]');
+await anna.click('#pv-side [data-act="stackedittype"]');
+await ceilingTitle('Type Properties');
+check(
+  (await anna.locator('.wall-tp table.props').first().textContent()).includes('System Family: Compound Ceiling') &&
+    (await anna.locator('[data-key="floortp-structural"]').textContent()) === '',
+  "Edit Type on the ceiling opens Type Properties of System Family: Compound Ceiling; no layer gives its structural material yet",
+);
+await anna.click('[data-act="stackfloortpstructure"]');
+await ceilingTitle('Edit Assembly');
+const ceilingCells = await anna.$$eval('.wall-ea-layers tr', (rows) =>
+  rows.slice(1).map((row) => row.querySelector('select[data-chg="flooreafunction"]')?.selectedOptions[0].textContent ?? row.cells[1].textContent));
+check(
+  (await anna.locator('[data-floor-assembly]').textContent()).includes('Compound Ceiling') &&
+    JSON.stringify(ceilingCells) === JSON.stringify(['Core Boundary', 'Finish 1', 'Core Boundary']) &&
+    (await anna.locator('.wall-ea-layers option[value="structural_deck"]').count()) === 0 &&
+    (await anna.locator('.wall-ea-layers tr:nth-child(3) input[aria-label="Variable"]').isDisabled()) &&
+    (await anna.locator('.wall-ea-layers tr:nth-child(3) input[aria-label="Wraps"]').isDisabled()),
+  `its Edit Assembly: Family Compound Ceiling, the plaster between the core boundaries (${JSON.stringify(ceilingCells)}), no Structural Deck, Variable and (in the core) Wraps greyed`,
+);
+await anna.locator('.wall-ea-layers tr:nth-child(3) input[aria-label="Structural Material"]').check();
+await anna.click('[data-act="stackflooreaok"]');
+await ceilingTitle('Type Properties');
+const ceilingPlasterId = (await ceilingListed()).layers[0].material;
+const ceilingPlaster = (await asAnna('ceiling-types')).materials.find((m) => m.id === ceilingPlasterId);
+check(
+  (await anna.locator('[data-key="floortp-structural"]').textContent()) === (ceilingPlaster?.name ?? ''),
+  `the plaster now gives the structural material (${ceilingPlaster?.name})`,
+);
+await anna.click('[data-act="stackfloortpok"]');
+await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'ceiling.type.layers' && window.spare.pending.length === 0);
+check((await ceilingListed()).layers[0].structural === true, "the server's ceiling type keeps it, in one step");
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await anna.waitForFunction(() => window.spare.steps.redo?.cmd === 'edit.undo' && window.spare.pending.length === 0);
+check(!(await ceilingListed()).layers[0].structural, 'her undo takes it back');
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.waitForFunction((id) => !window.spare.claims.has(id), ceilingId);
 
