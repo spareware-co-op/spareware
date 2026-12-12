@@ -24,7 +24,7 @@ use kit_core::Id;
 use kit_ops::{Decider, Edit, Question};
 use kit_store::memory::Memory;
 use kit_store::{Kv, Reader, Scope, Txn, to_row};
-use kit_sync::{Clock, Orderers, Reply};
+use kit_sync::{Clock, Orderers, Reply, read_log};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -547,4 +547,97 @@ async fn another_persons_line_is_refused_and_undo_takes_each_command_back() {
         .await
         .unwrap();
     assert_eq!(stack.pieces().await, after);
+}
+
+#[tokio::test]
+async fn each_command_records_the_claim_it_takes() {
+    let stack = Stack::new().await;
+    let seq = stack.edit("property.create", table()).await.unwrap();
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let entry = read_log(&mut snapshot, &Scope::Project(i("p")), 0, seq)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.seq == seq)
+        .unwrap();
+    assert_eq!(
+        entry.claims.len(),
+        1,
+        "the entry records the claim on the line"
+    );
+    assert_eq!(entry.claims[0].piece, i("PL-1"));
+}
+
+#[tokio::test]
+async fn the_generic_rules_leave_other_elements_and_recipes_alone() {
+    let stack = Stack::new().await;
+    stack.edit("property.create", table()).await.unwrap();
+    let by_create =
+        "A property line is made with property.create, which checks it as a property line.";
+    let recipe = stack.record("PL-1").await.unwrap().recipe;
+    // Another kind with another recipe of construct's, or a property line's op of another owner:
+    // not a property line, so these rules let it through to the command.
+    let block = json!({ "owner": "construct", "schema": 1, "op": "block", "op_version": 1,
+                        "args": { "w": "1 m" } });
+    let made = stack
+        .edit(
+            "element.create",
+            json!({ "element": "B-1", "kind": "block", "name": "Box", "level": "L-g", "recipe": block }),
+        )
+        .await;
+    assert_ne!(
+        made.as_ref().err().map(String::as_str),
+        Some(by_create),
+        "{made:?}"
+    );
+    let mut foreign = recipe.clone();
+    foreign.owner = "workshop".into();
+    let made = stack
+        .edit(
+            "element.create",
+            json!({ "element": "B-2", "kind": "block", "name": "Box", "level": "L-g", "recipe": foreign }),
+        )
+        .await;
+    assert_ne!(
+        made.as_ref().err().map(String::as_str),
+        Some(by_create),
+        "{made:?}"
+    );
+    // element.set of an element that is not there, with no recipe: the command's own words.
+    let missing = stack
+        .refused("element.set", json!({ "element": "NOPE", "name": "x" }))
+        .await;
+    assert_ne!(missing, by_create);
+    // A property line's recipe sent to another element that is there: refused by element.set,
+    // and only by element.set.
+    stack.later();
+    assert_eq!(
+        stack
+            .refused("element.set", json!({ "element": "L-g", "recipe": recipe }))
+            .await,
+        by_create
+    );
+    let moved = stack
+        .edit(
+            "element.move",
+            json!({ "element": "L-g", "x": 0, "y": 0, "z": 0, "recipe": recipe }),
+        )
+        .await;
+    assert_ne!(
+        moved.as_ref().err().map(String::as_str),
+        Some(by_create),
+        "{moved:?}"
+    );
+    // Another element named by element.set with no recipe is the command's to answer.
+    let named = stack
+        .edit(
+            "element.set",
+            json!({ "element": "L-g", "name": "Ground floor" }),
+        )
+        .await;
+    assert_ne!(
+        named.as_ref().err().map(String::as_str),
+        Some(by_create),
+        "{named:?}"
+    );
 }
