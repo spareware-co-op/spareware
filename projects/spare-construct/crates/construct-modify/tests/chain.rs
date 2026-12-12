@@ -407,3 +407,61 @@ fn a_door_the_offset_would_leave_off_its_wall_is_refused() {
     .unwrap();
     assert_eq!(on(&kept.changed[0]), (i("W-2"), 500 * MM));
 }
+
+/// The ends of a wall are its own: a door at W-2's moved start (1000 mm along, now 0) and one at
+/// W-1's new end (7000 mm along the 7000 mm wall) are kept; one 7500 mm along W-1, past its new end,
+/// is refused though W-1's start does not move along it.
+#[test]
+fn a_door_at_a_walls_new_end_is_kept_and_one_past_it_refused() {
+    let mut model = the_l();
+    model.insert(i("D-2"), door("D-2", "W-2", 1000));
+    model.insert(i("D-1"), door("D-1", "W-1", 7000));
+    let walls = [i("W-1"), i("W-2")];
+    let kept = offset_chain(
+        &model,
+        &SENSE,
+        &i("W-1"),
+        &walls,
+        1000 * MM,
+        at(4000, 3000),
+        None,
+    )
+    .unwrap();
+    let ids: Vec<String> = kept.changed.iter().map(|r| r.id.to_string()).collect();
+    assert_eq!(ids, ["D-2", "W-1", "W-2"]);
+    assert_eq!(on(&kept.changed[0]), (i("W-2"), 0));
+    model.insert(i("D-1"), door("D-1", "W-1", 7500));
+    let past = offset_chain(
+        &model,
+        &SENSE,
+        &i("W-1"),
+        &walls,
+        1000 * MM,
+        at(4000, 3000),
+        None,
+    );
+    assert!(
+        matches!(&past, Err(ModifyError::Refused { element, why }) if element == "D-1" && why.contains("off its wall's end")),
+        "{past:?}"
+    );
+}
+
+/// A door hosted by its position on a wall outside the chain is no matter of the chain's.
+#[test]
+fn a_door_hosted_by_position_elsewhere_does_not_stop_the_chain() {
+    let mut model = the_l();
+    model.insert(i("W-3"), wall("W-3", [0, 9000], [3000, 9000]));
+    model.insert(i("D-9"), old_door("D-9", "W-3"));
+    let walls = [i("W-1"), i("W-2")];
+    let plan = offset_chain(
+        &model,
+        &SENSE,
+        &i("W-1"),
+        &walls,
+        1000 * MM,
+        at(4000, 3000),
+        None,
+    )
+    .unwrap();
+    assert_eq!(ends(&plan.changed[1]), [at(0, 1000), at(7000, 1000)]);
+}

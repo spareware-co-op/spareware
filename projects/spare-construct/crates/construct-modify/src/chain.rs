@@ -386,10 +386,13 @@ pub fn offset_chain(
             None => {
                 none_by_position(document, &link.id)?;
                 out.changed.push(with_ends(record, *now)?);
-                if shift != 0 {
-                    for on in document.values() {
-                        if host_of(on).as_ref() == Some(&link.id) {
-                            out.changed.push(shifted_along(on, shift, *now)?);
+                // Each thing it hosts is checked against its new ends, and written again only
+                // when its offset along it changes.
+                for on in document.values() {
+                    if host_of(on).as_ref() == Some(&link.id) {
+                        let kept = shifted_along(on, shift, *now)?;
+                        if shift != 0 {
+                            out.changed.push(kept);
                         }
                     }
                 }
