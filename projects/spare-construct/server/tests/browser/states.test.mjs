@@ -267,6 +267,42 @@ test('a section ends, and keeps its state, without a page the started run never 
   }
 });
 
+test('a page the started run uses only through a function of a section before the start is signed in', () => {
+  // Run 48956149065: a stretch from "Levels, on the page" used Anna's page only through asAnna, a
+  // function of the section before it, and Anna was never signed in. The first section here keeps a
+  // function that names the viewer through another; the later section names only the outer one.
+  const t = madeUpTest({
+    // A page that shows no level's plan, so bringing it back clicks nothing.
+    helpers: [
+      "const signIn = async (who) => ({ who, isClosed: () => false, evaluate: async () => ({ openView: null, screen: 'plan', view: 'none' }) });",
+      "const browser = { close: async () => console.log('THE BROWSER CLOSED') };",
+      'export { signIn, browser };',
+      '',
+    ].join('\n'),
+    second: ["console.log('\\nA later section');", 'const shown = await looks();', "if (!shown?.who) throw new Error('nobody is signed in');", ''].join('\n'),
+  });
+  try {
+    t.write(
+      'sections/0010-sign-one-person-in.mjs',
+      [
+        "console.log('\\nSign one person in');",
+        "const viewer = await signIn('viewer');",
+        'const count = 1;',
+        'function page() { return viewer; }',
+        'const looks = async () => page();',
+        '',
+      ].join('\n'),
+    );
+    const whole = t.run({});
+    assert.equal(whole.status, 0, `${whole.stdout}${whole.stderr}`);
+    const later = t.run({ START_AT: 'A later section', SECTIONS_RESTORED: '1' });
+    assert.equal(later.status, 0, `${later.stdout}${later.stderr}`);
+    assert.deepEqual(t.pagesOf('A later section'), { viewer: { openView: null, screen: 'plan', view: 'none' } });
+  } finally {
+    fs.rmSync(t.dir, { recursive: true, force: true });
+  }
+});
+
 // 9. A saved state is stamped with helpers.mjs too: the sections import only its names, so an edit
 // to a helper changes none of their text, yet changes what every section does.
 
