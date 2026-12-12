@@ -498,8 +498,7 @@ await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.st
     focus: document.activeElement ? `${document.activeElement.localName}#${document.activeElement.id}.${document.activeElement.className}` : null,
     dialog: !document.querySelector('#dlg')?.hidden,
   }));
-  throw new Error(`FAILED: ZZ starts Zoom in region (${error.message.split('
-')[0]}; the page shows ${JSON.stringify(seen)})`);
+  throw new Error(`FAILED: ZZ starts Zoom in region (${error.message.split('\n')[0]}; the page shows ${JSON.stringify(seen)})`);
 });
 await anna.mouse.click(...nvClicked[0]);
 await anna.mouse.click(...nvClicked[1]);
