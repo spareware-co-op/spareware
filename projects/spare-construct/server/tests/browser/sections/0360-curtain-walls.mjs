@@ -52,8 +52,8 @@ await anna.evaluate((grids) => {
   for (const [grid, name, [x0, y0], [x1, y1]] of grids) window.spare.edit('grid.create', { grid, name, x0: `${x0} mm`, y0: `${y0} mm`, x1: `${x1} mm`, y1: `${y1} mm` });
 }, cwGrids);
 await anna.waitForFunction((grids) => window.spare.pending.length === 0 && grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), cwGrids);
-const cwMark = () =>
-  anna.evaluate(() => {
+const cwMark = (page = anna) =>
+  page.evaluate(() => {
     const mark = document.querySelector('#pv-canvas g.snap-mark');
     return mark ? `${mark.dataset.snap} at ${mark.dataset.at}` : 'no snap mark';
   });
@@ -63,47 +63,47 @@ const cwTo = await onPlan(anna, 6000, 10000);
 // holds the crossing and nothing else: at the plan's zoom a point of whatever is under the pointer
 // (the hovered element's points come first) can be within reach of it. The pan brings the point to
 // the pane's middle first, so zooming in keeps it on the plan; zoom and pan are undone after.
-const cwPixel = () => anna.evaluate(() => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a));
-const cwMiddleDrag = async (from, to) => {
-  await anna.mouse.move(from.x, from.y);
-  await anna.mouse.down({ button: 'middle' });
-  await anna.mouse.move(to.x, to.y, { steps: 8 });
-  await anna.mouse.up({ button: 'middle' });
+const cwPixel = (page = anna) => page.evaluate(() => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a));
+const cwMiddleDrag = async (from, to, page = anna) => {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up({ button: 'middle' });
 };
-const cwClickZoomed = async ([x, y]) => {
+const cwClickZoomed = async ([x, y], page = anna) => {
   // Off the field typed in last (the height), as a person's move to the plan is.
-  await anna.evaluate(() => document.activeElement?.blur());
-  const pane = await anna.locator('#pv-canvas').boundingBox();
+  await page.evaluate(() => document.activeElement?.blur());
+  const pane = await page.locator('#pv-canvas').boundingBox();
   const middle = { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 };
-  const from = await onPlan(anna, x, y);
-  await cwMiddleDrag(from, middle);
-  let at = await onPlan(anna, x, y);
-  await anna.mouse.move(at.x, at.y);
+  const from = await onPlan(page, x, y);
+  await cwMiddleDrag(from, middle, page);
+  let at = await onPlan(page, x, y);
+  await page.mouse.move(at.x, at.y);
   let notches = 0;
-  while ((await cwPixel()) > 3 && notches < 40) {
-    const was = await cwPixel();
-    await anna.mouse.wheel(0, -100);
-    await anna.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) < before, was);
+  while ((await cwPixel(page)) > 3 && notches < 40) {
+    const was = await cwPixel(page);
+    await page.mouse.wheel(0, -100);
+    await page.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) < before, was);
     notches += 1;
   }
-  at = await onPlan(anna, x, y);
-  await anna.mouse.move(at.x + 3, at.y + 3);
-  await anna.mouse.move(at.x, at.y, { steps: 3 });
-  await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
-  const mark = await cwMark();
-  await anna.mouse.click(at.x, at.y);
+  at = await onPlan(page, x, y);
+  await page.mouse.move(at.x + 3, at.y + 3);
+  await page.mouse.move(at.x, at.y, { steps: 3 });
+  await page.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+  const mark = await cwMark(page);
+  await page.mouse.click(at.x, at.y);
   cwSaid.push(
-    await anna.evaluate(
+    await page.evaluate(
       ([m]) => `snap ${m}; after the click tool ${S.tool}, first point ${JSON.stringify(S.pend)}, notice "${document.getElementById('toast-m')?.textContent ?? ''}"`,
       [mark],
     ),
   );
   for (let i = 0; i < notches; i += 1) {
-    const was = await cwPixel();
-    await anna.mouse.wheel(0, 100);
-    await anna.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) > before, was);
+    const was = await cwPixel(page);
+    await page.mouse.wheel(0, 100);
+    await page.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) > before, was);
   }
-  await cwMiddleDrag(middle, from);
+  await cwMiddleDrag(middle, from, page);
   return mark;
 };
 const cwSaid = [];

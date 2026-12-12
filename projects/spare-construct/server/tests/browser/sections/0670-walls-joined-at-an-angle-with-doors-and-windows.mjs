@@ -158,10 +158,15 @@ await ben.waitForSelector('#pv-side select[data-key="family-type"] option', { st
 await ben.locator('#pv-side select[data-key="family-type"]').selectOption({ label: '1200 x 1200' });
 await ben.locator('#pv-side input[data-key="family-tool-up"]').fill('900 mm');
 await ben.locator('#pv-side input[data-key="family-tool-up"]').press('Enter');
-await mdClick(ben, ...ajPoint(2000));
+// Clicked with Ben's plan zoomed in about the point (a pixel 3 mm or less): on the plan fitted to the
+// level the snaps' reach, from the wall under the pointer, takes in its middle 500 mm off.
+const ajWindowMark = await cwClickZoomed(ajPoint(2000), ben);
 const ajWindowOn = (wall) =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'family.instance' && p.el.references?.[0]?.element === wall)?.el.id;
-await anna.waitForFunction(ajWindowOn, ajA);
+await anna.waitForFunction(ajWindowOn, ajA).catch(async (error) => {
+  const said = await ben.evaluate(() => ({ tool: S.tool, notice: document.getElementById('toast-m')?.textContent ?? '', problem: document.querySelector('#pv-side [data-problem]')?.textContent ?? '', pending: window.spare.pending.map((e) => e.cmd) }));
+  throw new Error(`FAILED: Ben's window is placed in the wall at an angle (${error.message.split(String.fromCharCode(10))[0]}; snap ${ajWindowMark}; Ben's page ${JSON.stringify(said)})`);
+});
 const ajWindow = await anna.evaluate(ajWindowOn, ajA);
 await ben.keyboard.press('Escape');
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
