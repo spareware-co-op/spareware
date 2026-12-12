@@ -176,7 +176,10 @@ fn a_recipe_of_another_owner_operation_or_version_is_no_floors() {
     let mut plain_two = floor.clone();
     "ceiling".clone_into(&mut plain_two.op);
     plain_two.op_version = 2;
-    assert_eq!(refused(&plain_two), "a floor of version 2 has a slope or slab edges");
+    assert_eq!(
+        refused(&plain_two),
+        "a floor of version 2 has a slope or slab edges"
+    );
     // A ceiling's recipe of version 1 reads as the floor it is, and a floor's of version 1 too.
     let mut ceiling = floor.clone();
     "ceiling".clone_into(&mut ceiling.op);
