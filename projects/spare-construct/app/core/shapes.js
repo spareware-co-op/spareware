@@ -158,12 +158,15 @@ const askedAgainAt = new Map();
  * for those of an earlier entry that are on their way (`loadsAhead`).
  */
 const loadsAhead = new Set();
+C.loadsAhead = loadsAhead; // the browser test reads it: none is held once the page settles
 
 function fillAgain(model, into, seq, which = readsOwnRecords, first = null) {
-  // Loads of an earlier entry still on their way go ahead of these asks too.
+  // Loads of an earlier entry still on their way go ahead of these asks too. Each is let go once
+  // in: by its own name, as `first` is the loads all together by then.
   if (first) {
-    loadsAhead.add(first);
-    first.finally(() => loadsAhead.delete(first));
+    const own = first;
+    loadsAhead.add(own);
+    own.finally(() => loadsAhead.delete(own));
   }
   if (loadsAhead.size) first = Promise.all([...loadsAhead]);
   const key = changesOf(model);

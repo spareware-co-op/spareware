@@ -766,6 +766,13 @@ check(
   nvAsked[0] === nvWallId && nvAsked.length > 1,
   `Anna's page asks for the new wall's filling before it asks again for the other walls' (${nvAsked.indexOf(nvWallId)} of ${nvAsked.length} asks before it)`,
 );
+// The loads those asks waited for are let go once in: one kept would hold every later ask behind
+// it, and the list would grow with each entry.
+await until(
+  () => anna.evaluate(() => window.spare.loadsAhead.size),
+  (held) => held === 0,
+  "the loads Anna's asks waited for are let go once they are in",
+);
 const nvWallEnds = await anna.evaluate(
   (id) => ['start', 'end'].map((end) => window.spare.elements.get(id).el.recipe.args[end].map((v) => Number(String(v).split(':').pop()) / 6400)),
   nvWallId,
