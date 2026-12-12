@@ -134,12 +134,20 @@ const newWallAfter = async (known) => {
   }
   throw new Error('FAILED: the wall Ben drew never came');
 };
-await warnWallAt(ben, [6000, 9750], [9000, 9750]);
+// The two walls along one line are made by the command the wall tool sends, on y 9750 exactly: the
+// warning is about walls that overlap, and drawing a wall by clicks is the walls sections'.
+const warnDraw = (from, to) =>
+  ben.evaluate(
+    ([a, b]) =>
+      window.spare.edit('wall.draw', { element: `W-w${Math.random().toString(36).slice(2, 8)}`, type: 'wall-concrete-200', level: window.spare.level, start: a.map((v) => `${v} mm`), end: b.map((v) => `${v} mm`), height: '2700 mm' }),
+    [from, to],
+  );
+await warnDraw([6000, 9750], [9000, 9750]);
 const warnFirst = await newWallAfter(warnBefore);
 for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.element[data-id="${warnFirst}"]`);
 for (const page of [anna, ben]) await warnCount(page, 0);
 pass('one new wall alone gives no warning');
-await warnWallAt(ben, [7500, 9750], [10500, 9750]);
+await warnDraw([7500, 9750], [10500, 9750]);
 const warnSecond = await newWallAfter([...warnBefore, warnFirst]);
 for (const page of [anna, ben]) {
   await warnCount(page, 1).catch(async () => {
