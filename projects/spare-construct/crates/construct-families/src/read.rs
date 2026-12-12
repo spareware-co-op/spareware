@@ -15,7 +15,7 @@ use crate::model::{
     Base, BuiltInType, Condition, Constraint, DefinitionRow, FORMAT_VERSION, Hosting, Key,
     MaterialRef, Opening, Operation, Parameter, ParameterValue, Plane, Recipe, Sketch, SketchArc,
     SketchCircle, SketchLine, SketchPoint, Step, Symbol, TableRow, TypeTable, TypeValue, View,
-    Visibility,
+    Visibility, Void,
 };
 use construct_categories::CategoryId;
 use construct_params::{Choice, Holder, Kind};
@@ -261,6 +261,7 @@ pub(crate) fn from_value(value: &Value) -> Read<Recipe> {
         "steps",
         "symbols",
         "hosting",
+        "voids",
         "types",
         "type_table",
     ])?;
@@ -275,6 +276,11 @@ pub(crate) fn from_value(value: &Value) -> Read<Recipe> {
         steps: o.req("steps")?.list(step)?,
         symbols: o.req("symbols")?.list(symbol)?,
         hosting: hosting(&o.req("hosting")?)?,
+        voids: o
+            .get("voids")
+            .map(|v| voids(&v))
+            .transpose()?
+            .unwrap_or_default(),
         types: o.req("types")?.list(built_in_type)?,
         type_table: o.get("type_table").map(|t| type_table(&t)).transpose()?,
     })
@@ -651,12 +657,13 @@ fn hosting(node: &Node<'_>) -> Read<Hosting> {
         value: map.get("host").unwrap_or(&Value::Null),
         at: format!("{}/host", node.at),
     };
-    let host = host_node.word(&["unhosted", "wall", "floor", "face"])?;
+    let host = host_node.word(&["unhosted", "wall", "floor", "ceiling", "face"])?;
     if host != "wall" {
         node.object(&["host"])?;
         return Ok(match host {
             "unhosted" => Hosting::Unhosted,
             "floor" => Hosting::Floor,
+            "ceiling" => Hosting::Ceiling,
             _ => Hosting::Face,
         });
     }
@@ -669,6 +676,25 @@ fn hosting(node: &Node<'_>) -> Read<Hosting> {
             profile: p.req("profile")?.keys()?,
         },
     })
+}
+
+/// A recipe's voids: a list of at least one (a recipe with none has no `voids` member, so the
+/// same recipe is always the same bytes).
+fn voids(node: &Node<'_>) -> Read<Vec<Void>> {
+    let voids = node.list(|item| {
+        let o = item.object(&["key", "sketch", "profile", "start", "end"])?;
+        Ok(Void {
+            key: o.req("key")?.key()?,
+            sketch: o.req("sketch")?.key()?,
+            profile: o.req("profile")?.keys()?,
+            start: o.req("start")?.text()?,
+            end: o.req("end")?.text()?,
+        })
+    })?;
+    if voids.is_empty() {
+        return node.fail("at least one void");
+    }
+    Ok(voids)
 }
 
 fn built_in_type(node: &Node<'_>) -> Read<BuiltInType> {
