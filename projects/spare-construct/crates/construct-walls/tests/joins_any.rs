@@ -358,16 +358,22 @@ fn at_a_cross_the_stronger_runs_through() {
     );
 }
 
-/// A butt at a corner: the first wall's finish and stud run to the other's outer face, the other's
-/// finish and stud stop on the first's stud and the linings fit round; choosing the other first
-/// mirrors it. A square-off at a right angle is the same as a butt. Both tile, on the axes and
-/// turned 3-4-5.
+/// A butt at a corner in plan, as the other program cleans an Abut (read in its 2027, 13 Dec 2026,
+/// construct-standard 02-walls "Default corner in PLAN"; piece A263): the layers pair as a mitre
+/// pairs them, and a pair of the same priority and different materials gives its crossing whole
+/// to the first wall. B's stud of another material: A first, A's stud runs through B's to B's
+/// face (x 50) and B's stops on A's (y 50), the finishes of one material mitred round; B first,
+/// the mirror. A corner with no choice is a butt, the wall there first (here the lower ID) first;
+/// a square-off at a right angle is the same (read the same day); a mitre meets on the diagonal.
+/// All of one material, the three are the same. Each tiles, on the axes and turned 3-4-5.
 #[test]
 fn a_butt_at_a_corner_runs_the_first_wall_through() {
-    let walls = vec![
+    let mut walls = vec![
         wall("A", [-3000, 0], [0, 0], &THREE),
         wall("B", [0, 0], [0, 3000], &THREE),
     ];
+    let one_material = walls.clone();
+    walls[1].layers[1].material = "n".to_owned();
     let l_area = area(&[[-30_000, 700, -700, 700], [-700, 700, 700, 30_000]]);
     let mut butt = walls.clone();
     choose(&mut butt, "A", "B", JoinKind::Butt, Some("A"));
@@ -375,9 +381,9 @@ fn a_butt_at_a_corner_runs_the_first_wall_through() {
     assert_eq!(
         pieces_mm(&ja),
         vec![
-            vec![vec![[-3000, -70], [70, -70], [70, -50], [-3000, -50]]],
-            vec![vec![[-3000, -50], [70, -50], [70, 50], [-3000, 50]]],
-            vec![vec![[-3000, 50], [-50, 50], [-50, 70], [-3000, 70]]],
+            vec![vec![[-3000, -70], [70, -70], [50, -50], [-3000, -50]]],
+            vec![vec![[-3000, -50], [50, -50], [50, 50], [-3000, 50]]],
+            vec![vec![[-3000, 50], [-50, 50], [-70, 70], [-3000, 70]]],
         ]
     );
     assert_eq!(
@@ -386,6 +392,8 @@ fn a_butt_at_a_corner_runs_the_first_wall_through() {
     );
     tiles(&[&ja, &jb], l_area);
     same_turned(&butt, l_area);
+    assert_eq!(joined(&walls, "A"), ja, "no choice is a butt, A first");
+    assert_eq!(joined(&walls, "B"), jb);
     let mut square = walls.clone();
     choose(&mut square, "A", "B", JoinKind::SquareOff, Some("A"));
     assert_eq!(
@@ -398,15 +406,32 @@ fn a_butt_at_a_corner_runs_the_first_wall_through() {
     choose(&mut other, "A", "B", JoinKind::Butt, Some("B"));
     let (oa, ob) = (joined(&other, "A"), joined(&other, "B"));
     assert_eq!(
+        pieces_mm(&oa)[1],
+        vec![vec![[-3000, -50], [-50, -50], [-50, 50], [-3000, 50]]],
+        "A's stud stops on B's face"
+    );
+    assert_eq!(
         pieces_mm(&ob)[1],
-        vec![vec![[50, -70], [50, 3000], [-50, 3000], [-50, -70]]],
-        "B's stud runs to A's outer face"
+        vec![vec![[50, -50], [50, 3000], [-50, 3000], [-50, -50]]],
+        "B's stud runs through A's to A's face"
     );
     tiles(&[&oa, &ob], l_area);
-    // A mitre, stored or not, is the rule's own.
     let mut mitre = walls.clone();
     choose(&mut mitre, "A", "B", JoinKind::Mitre, None);
-    assert_eq!(joined(&mitre, "A"), joined(&walls, "A"));
+    assert_eq!(
+        pieces_mm(&joined(&mitre, "A"))[1],
+        vec![vec![[-3000, -50], [50, -50], [-50, 50], [-3000, 50]]],
+        "a mitre meets on the diagonal"
+    );
+    // All of one material, a butt, a mitre and no choice are the same.
+    let mut one_butt = one_material.clone();
+    choose(&mut one_butt, "A", "B", JoinKind::Butt, Some("B"));
+    let mut one_mitre = one_material.clone();
+    choose(&mut one_mitre, "A", "B", JoinKind::Mitre, None);
+    for me in ["A", "B"] {
+        assert_eq!(joined(&one_butt, me), joined(&one_material, me), "{me}");
+        assert_eq!(joined(&one_mitre, me), joined(&one_material, me), "{me}");
+    }
 }
 
 /// The L, the T and the five-layer L, turned 3-4-5: every corner is the turned corner, exactly.
@@ -515,22 +540,8 @@ fn joins_at_any_angle_round_each_corner_once() {
             "{kind:?}: the two walls share their joint's corners"
         );
     }
-    // A square-off's through wall ends its layers that run through (its lining and stud) on one
-    // line square to its own.
-    let mut walls = vec![a.clone(), b.clone()];
-    choose(&mut walls, "A", "B", JoinKind::SquareOff, Some("A"));
-    let ja = joined(&walls, "A");
-    let d = [7_i128, 4];
-    let at = |p: &[i64; 2]| i128::from(p[0]) * d[0] + i128::from(p[1]) * d[1];
-    let mut along: Vec<i128> = Vec::new();
-    for layer in &ja.layers[..2] {
-        let mut corners: Vec<i128> = steps_of(&layer[0]).iter().map(at).collect();
-        corners.sort_unstable();
-        along.extend(&corners[2..]);
-    }
-    let spread = along.iter().max().unwrap() - along.iter().min().unwrap();
-    // On a square line every corner is the same distance along A, to within the rounding.
-    assert!(spread <= 2 * (7 + 4), "{along:?}");
+    // A square-off's end at an angle is the other program's own shape (read in its 2027, 13 Dec 2026,
+    // construct-standard 02-walls "Square off at an angle"): piece A264, with its exact test.
     // A T at an angle: D abuts C from below at about 77 degrees.
     let c = wall("C", [-3000, 0], [3000, 0], &THREE);
     let d = wall_steps("D", [-2 * 2_000_000, -9 * 2_000_000], [0, 0], &THREE);

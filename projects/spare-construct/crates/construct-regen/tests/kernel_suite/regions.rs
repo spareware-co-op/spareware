@@ -254,8 +254,8 @@ fn plan_box(outline: &[[i64; 2]]) -> [[i64; 2]; 2] {
 /// - The plan, band by band, as plain walls of each band's regions joined: below 1000 mm the south
 ///   wall is finish across its width, so the west wall's structure runs through to the south
 ///   wall's outer face and the south wall's two finish regions stop at the west wall's face (x 100),
-///   as the other program draws it at 500 mm whichever wall was first; above it the finish still
-///   stops at x 100.
+///   as the other program draws it at 500 mm whichever wall was first; above it the two
+///   structures butt, S's running through, and the finish still stops at x 100.
 /// - The solids, as the other program's: the wall there first runs through whole at every height
 ///   (S 6600 mm long in each band, W from y 110), whatever its regions.
 /// - The quantities by owner: S's finish 20 x 6600 x 3000 plus 200 x 6600 x 1000 mm, its
@@ -313,9 +313,19 @@ pub fn a_corner_of_a_wall_with_regions_is_joined_band_by_band<E: Engine + Send +
         boxes(&w, [0, 1000]),
         [named("masonry", [[-100, -110], [100, 4000]])]
     );
+    // Above it the two structures, of different materials, butt with S's (there first) running
+    // through to W's outer face, W's stopping on it (y 90), as the other program draws it at
+    // 2000 mm (piece A263); the finish still stops at x 100.
     assert_eq!(
-        boxes(&s, [1000, 3000])[0],
-        named("plasterboard", [[100, 90], [6500, 110]])
+        boxes(&s, [1000, 3000]),
+        [
+            named("plasterboard", [[100, 90], [6500, 110]]),
+            named("concrete", [[-100, -110], [6500, 90]]),
+        ]
+    );
+    assert_eq!(
+        boxes(&w, [1000, 3000]),
+        [named("masonry", [[-100, 90], [100, 4000]])]
     );
     // Each band is joined as plain walls of the regions across it there are.
     for (up, layers) in [

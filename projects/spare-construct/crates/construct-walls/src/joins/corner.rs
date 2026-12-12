@@ -13,8 +13,11 @@
 //! The path is found strongest first ([`path`]): the strongest layer of each wall in play (the
 //! outermost of equals) settle their meeting, and what lies outside and inside it is solved the
 //! same way, so no layer ever crosses the joint of a stronger pair. Where the two are of the same
-//! priority, the joint's kind settles it ([`Tie`]): a mitre meets on their crossing's diagonal, a
-//! butt runs its first wall's layer through (job 6.1).
+//! priority, the joint's kind settles it ([`Tie`]): a mitre meets on their crossing's diagonal; a
+//! square-off, and a butt in the solids, run the first wall's layer through as if stronger (job
+//! 6.1); a butt, and a corner with no choice, in plan meet as a mitre where the two are of one
+//! material and give their crossing whole to the first wall where they are not, as the other
+//! program's plan cleans an Abut (read in its 2027, 13 Dec 2026; piece A263).
 
 /// How two layers of the same priority meet at a corner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +28,11 @@ pub(super) enum Tie {
     A,
     /// B's runs through.
     B,
+    /// The other program's Abut in plan, A's wall first: as a mitre where the two layers are of
+    /// one material, else their crossing goes whole to A's layer, which runs through B's.
+    PairsA,
+    /// The same, B's wall first.
+    PairsB,
 }
 
 #[cfg(test)]
@@ -35,6 +43,8 @@ impl Tie {
             Tie::Mitre => Tie::Mitre,
             Tie::A => Tie::B,
             Tie::B => Tie::A,
+            Tie::PairsA => Tie::PairsB,
+            Tie::PairsB => Tie::PairsA,
         }
     }
 }
@@ -68,6 +78,7 @@ fn solve(
     ra: &[u8],
     rb: &[u8],
     tie: Tie,
+    same: &dyn Fn(usize, usize) -> bool,
     (i0, j0): (usize, usize),
     (i1, j1): (usize, usize),
     out: &mut Vec<(usize, usize, Step)>,
@@ -91,21 +102,32 @@ fn solve(
     };
     match order {
         std::cmp::Ordering::Equal => {
-            solve(ra, rb, tie, (i0, j0), (a, b), out)?;
-            out.push((a, b, Step::Mitre));
-            solve(ra, rb, tie, (next(a)?, next(b)?), (i1, j1), out)
+            solve(ra, rb, tie, same, (i0, j0), (a, b), out)?;
+            match tie {
+                // A's layer through B's to B's face `b`, B's ending on A's face `a + 1`.
+                Tie::PairsA if !same(a, b) => {
+                    out.push((a, b, Step::Down));
+                    out.push((next(a)?, b, Step::Left));
+                }
+                Tie::PairsB if !same(a, b) => {
+                    out.push((a, b, Step::Left));
+                    out.push((a, next(b)?, Step::Down));
+                }
+                _ => out.push((a, b, Step::Mitre)),
+            }
+            solve(ra, rb, tie, same, (next(a)?, next(b)?), (i1, j1), out)
         }
         std::cmp::Ordering::Less => {
             for i in i0..=a {
                 out.push((i, j0, Step::Down));
             }
-            solve(ra, rb, tie, (next(a)?, j0), (i1, j1), out)
+            solve(ra, rb, tie, same, (next(a)?, j0), (i1, j1), out)
         }
         std::cmp::Ordering::Greater => {
             for j in j0..=b {
                 out.push((i0, j, Step::Left));
             }
-            solve(ra, rb, tie, (i0, next(b)?), (i1, j1), out)
+            solve(ra, rb, tie, same, (i0, next(b)?), (i1, j1), out)
         }
     }
 }
@@ -113,9 +135,21 @@ fn solve(
 /// The path through the square of two walls whose layers, from the outside of the corner, have
 /// the ranks `ra` (wall A) and `rb` (wall B), a lower rank stronger, ties met as `tie` says: each
 /// step with the crossing `(i, j)` it starts from, from `(0, 0)` to `(ra.len(), rb.len())`.
+#[cfg(test)]
 pub(super) fn path(ra: &[u8], rb: &[u8], tie: Tie) -> Option<Vec<(usize, usize, Step)>> {
+    path_by(ra, rb, tie, &|_, _| true)
+}
+
+/// [`path`], where `same(i, j)` says whether A's layer `i` and B's layer `j` (each from the
+/// outside of the corner) are of one material, for [`Tie::PairsA`] and [`Tie::PairsB`].
+pub(super) fn path_by(
+    ra: &[u8],
+    rb: &[u8],
+    tie: Tie,
+    same: &dyn Fn(usize, usize) -> bool,
+) -> Option<Vec<(usize, usize, Step)>> {
     let mut out = Vec::with_capacity(ra.len().checked_add(rb.len())?);
-    solve(ra, rb, tie, (0, 0), (ra.len(), rb.len()), &mut out)?;
+    solve(ra, rb, tie, same, (0, 0), (ra.len(), rb.len()), &mut out)?;
     Some(out)
 }
 
