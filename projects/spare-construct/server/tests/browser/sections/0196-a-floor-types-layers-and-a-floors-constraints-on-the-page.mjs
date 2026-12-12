@@ -99,9 +99,10 @@ await anna.click('#pv-side [data-act="stackedittype"]');
 await ftTitle('Type Properties');
 check(
   (await ftCells('.wall-tp table.props td')).includes('System Family: Floor') &&
-    JSON.stringify(await ftCells('.wall-tp-params tr th')) === JSON.stringify(['Parameter', 'Value', 'Construction', 'Structure', 'Default Thickness']) &&
+    JSON.stringify(await ftCells('.wall-tp-params tr th')) ===
+      JSON.stringify(['Parameter', 'Value', 'Construction', 'Structure', 'Default Thickness', 'Materials and Finishes', 'Structural Material']) &&
     (await anna.locator('[data-key="floortp-thickness"]').textContent()) === '200.0',
-  'Type Properties: System Family: Floor, Construction with Structure and Default Thickness 200.0',
+  'Type Properties: System Family: Floor, Construction with Structure and Default Thickness 200.0, Materials and Finishes with Structural Material',
 );
 await anna.click('[data-act="stackfloortpstructure"]');
 await ftTitle('Edit Assembly');
@@ -163,6 +164,62 @@ check((await ftElevations())[2][1] === ftBase, "the floor's Elevation at Top Cor
 await ftUndo();
 await anna.waitForFunction(() => window.spare.steps.redo?.cmd === 'edit.undo');
 check(JSON.stringify(await ftCore()) === JSON.stringify({ top: 1, bottom: 2 }), 'her undo takes the type back');
+
+// A layer's own flags (piece A300): Wraps on the screed above the core, a structural deck at 0
+// inserted in the core giving the structural material.
+const ftMaterials = (await asAnna('floor-types')).materials;
+const ftMaterialName = (id) => ftMaterials.find((m) => m.id === id)?.name ?? id;
+await anna.click('#pv-side [data-act="stackedittype"]');
+await ftTitle('Type Properties');
+check(
+  (await anna.locator('[data-key="floortp-structural"]').textContent()) === ftMaterialName('concrete-regular'),
+  "Type Properties' Structural Material is the concrete's: the core's structure layer gives it",
+);
+await anna.click('[data-act="stackfloortpstructure"]');
+await ftTitle('Edit Assembly');
+const ftTick = (row, label) => anna.locator(`.wall-ea-layers tr:nth-child(${row + 1}) input[aria-label="${label}"]`);
+check(
+  !(await ftTick(1, 'Wraps').isDisabled()) && (await ftTick(3, 'Wraps').isDisabled()) &&
+    (await ftTick(1, 'Structural Material').isDisabled()) && !(await ftTick(3, 'Structural Material').isDisabled()),
+  'Wraps can be ticked on the screed above the core and not on the concrete in it; Structural Material the other way round',
+);
+await ftTick(1, 'Wraps').check();
+// The bottom boundary chosen: Insert puts a layer above it, in the core; it becomes a 0 mm deck.
+await anna.click('.wall-ea-layers tr:nth-child(5) td.num');
+await anna.click('[data-act="stackflooreainsert"]');
+await anna.locator('.wall-ea-layers tr:nth-child(5) select[data-chg="flooreafunction"]').selectOption('structural_deck');
+check(
+  JSON.stringify(await ftRows()) === JSON.stringify(['Finish 1', 'Core Boundary', 'Structure', 'Structural Deck', 'Core Boundary']) &&
+    (await anna.locator('.wall-ea-layers tr:nth-child(5) select[data-chg="flooreafunction"] option[value="structural_deck"]').count()) === 1,
+  'a layer inserted above the bottom boundary is in the core, and its Function list offers Structural Deck',
+);
+await ftTick(4, 'Structural Material').check();
+check(
+  (await ftTick(4, 'Structural Material').isChecked()) && !(await ftTick(3, 'Structural Material').isChecked()),
+  'ticking Structural Material on the deck clears it on the concrete: one layer at most gives it',
+);
+const ftDeckMaterial = await anna.locator('.wall-ea-layers tr:nth-child(5) select[data-chg="flooreamaterial"]').inputValue();
+await anna.click('[data-act="stackflooreaok"]');
+await ftTitle('Type Properties');
+check(
+  (await anna.locator('[data-key="floortp-structural"]').textContent()) === ftMaterialName(ftDeckMaterial),
+  "the deck at 0 mm is taken, and Type Properties' Structural Material is now the deck's",
+);
+await anna.click('[data-act="stackfloortpok"]');
+await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'floor.type.layers' && window.spare.pending.length === 0);
+const ftLayers = async () => (await asAnna('floor-types')).types.find((t) => t.id === ftType).layers;
+const ftFlagged = await ftLayers();
+check(
+  ftFlagged.length === 3 &&
+    ftFlagged[0].wraps === true &&
+    ftFlagged[2].function === 'structural_deck' && ftFlagged[2].thickness === '0 mm' && ftFlagged[2].structural === true &&
+    !ftFlagged[1].structural && !ftFlagged[1].wraps,
+  `the server keeps the screed wrapping and the deck at 0 giving the structural material, in one step (${JSON.stringify(ftFlagged)})`,
+);
+await ftUndo();
+await anna.waitForFunction(() => window.spare.steps.redo?.cmd === 'edit.undo');
+const ftBack = await ftLayers();
+check(ftBack.length === 2 && !ftBack[0].wraps && ftBack[1].structural === true, 'her undo takes the flags and the deck back');
 
 await anna.evaluate((floor) => window.spare.edit('element.delete', { element: floor }), ftFloor);
 for (const page of [anna, ben]) await page.waitForSelector(`g.element[data-id="${ftFloor}"]`, { state: 'detached' });

@@ -164,3 +164,18 @@ fn a_version_4_text_out_of_its_one_spelling_is_refused() {
     // Flags in an older version are refused.
     assert!(Layers::from_text(&format!(r#"{{"version":1,"layers":[{}]}}"#, FOUR.replacen(r#""screed-cement"}"#, r#""screed-cement","wraps":true}"#, 1))).is_err());
 }
+
+/// The version 4 example in FORMAT.md is what this crate writes, and reads back the same.
+#[test]
+fn the_format_example_of_version_4_is_what_the_crate_writes() {
+    let mut layers = common::slab().layers().to_vec();
+    layers[0] = layers[0].clone().with_wraps(true);
+    let wrapping = Layers::new(layers).unwrap();
+    let text = wrapping.to_text().unwrap();
+    assert_eq!(
+        text,
+        r#"{"version":4,"layers":[{"function":"finish","thickness":"length:q0:320000","material":"screed-cement","wraps":true},{"function":"structure","thickness":"length:q0:960000","material":"concrete-regular","structural":true}]}"#
+    );
+    assert!(include_str!("../FORMAT.md").contains(&text));
+    assert_eq!(Layers::from_text(&text).unwrap(), wrapping);
+}
