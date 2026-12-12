@@ -10,7 +10,7 @@ A site is six kinds of element record, so a site of any size changes, builds and
 - **its outline**, which only a tile near the site's edge reads;
 - **its summary**, its highest elevation and the blocks holding points, which only a tile that must look over a wide stretch of ground for points reads;
 - **one record of marks for each block of 4 by 4 cells the outline reaches**, saying which of its cells hold points and how the outline reaches each;
-- **one record of points for each cell of its grid that holds a point**;
+- **one record of points for each cell of its grid that holds a point or that a breakline's segment meets**;
 - **one tile for each cell its ground reaches into**, the site's only records with a shape.
 
 Its grid is of square cells `cell` across (10 m to 300 m; a new site takes 50 m) from the origin: cell `[i, j]` is the square from `x = i·cell`, `y = j·cell` to `x = (i+1)·cell`, `y = (j+1)·cell`, and a point on a cell's left or bottom side is in that cell. Block `[i, j]` is the 4 by 4 cells from cell `[4i, 4j]` to cell `[4i+3, 4j+3]`. **Every elevation is from the project's zero**, never from a level: moving or renaming a level never moves the ground, and every record of a site has `level` `0`, `placement` `{"x":0,"y":0,"z":0}` and `references` `[]`. Every record of a site has the site's name.
@@ -21,7 +21,7 @@ Its grid is of square cells `cell` across (10 m to 300 m; a new site takes 50 m)
 | Its outline | `<site>.o` | `site.outline` | `op` `site.outline`, `{"outline":<corners>,"site":<site ID>}` | `{}` |
 | Its summary | `<site>.s` | `site.summary` | `op` `site.summary`, `{"held":<blocks>,"high":<length>,"site":<site ID>}` | `{}` |
 | A block's marks | `<site>.b.<i>_<j>` | `site.block` | `op` `site.block`, `{"block":[i,j],"cells":<rows>,"site":<site ID>}` | `{}` |
-| A cell's points | `<site>.p.<i>_<j>` | `site.points` | `op` `site.points`, `{"cell":[i,j],"points":<points>,"site":<site ID>}` | `{}` |
+| A cell's points | `<site>.p.<i>_<j>` | `site.points` | `op` `site.points`, `{"breaks":<segments>,"cell":[i,j],"points":<points>,"site":<site ID>}`, `breaks` only when it has a segment | `{}` |
 | A tile | `<site>.t.<i>_<j>` | `site.tile` | `op` `site.tile`, `{"cell":[i,j],"site":<site ID>}` | `@category` `3000` |
 
 ### The site's own record
@@ -32,6 +32,7 @@ Its grid is of square cells `cell` across (10 m to 300 m; a new site takes 50 m)
 | `thickness` | How far its solid reaches below its lowest point: above 0 and at most 1 km. A new site takes 1 m |
 | `material` | The material's permanent ID ([construct-materials](../construct-materials/src/material.rs)). A new site takes `earth-average` |
 | `contours` | The contour rule `{"interval":<length>,"major":<count>}`: a contour at every whole multiple of the interval (1 mm to 1 km) from the zero, every `major`-th of them (1 to 100), counted from the zero, a major contour. A new site takes `{"interval":"length:q0:6400000","major":5}` |
+| `longest` | Only when set: the longest side a triangle of its ground may have, from 10 mm to 100 km; a longer triangle is not ground, so the ground's edge follows an irregular survey and a gap wider than it is a hole (note [CON-A17-F1-P4](../../notes/CON-A17-F1-P4-survey.md)). Left out, every side is kept, and a record written before it reads and writes the same bytes |
 | `low` | The lowest elevation of its points, which with the thickness sets the flat bottom under every tile |
 
 ### Its outline
@@ -48,7 +49,9 @@ Its grid is of square cells `cell` across (10 m to 300 m; a new site takes 50 m)
 
 ### A cell's points
 
-`points` is the points of that cell, at least one and at most 10,000, each `[x, y, z]`: `x` and `y` whole grid steps within construct-solver's reach (2^40 - 1 either way), `z` its elevation in grid steps within 20 km of the zero, ordered by `x`, then `y`, no two at one place in plan. A cell with no points has no record.
+`points` is the points of that cell, at most 10,000, each `[x, y, z]`: `x` and `y` whole grid steps within construct-solver's reach (2^40 - 1 either way), `z` its elevation in grid steps within 20 km of the zero, ordered by `x`, then `y`, no two at one place in plan. It is empty only in a record with `breaks`. A cell with no points and no segment has no record.
+
+`breaks` is the segments of the site's breaklines (note [CON-A17-F1-P4](../../notes/CON-A17-F1-P4-survey.md)) whose line in plan meets the cell's square, its sides included, at least one and at most 10,000, each `[[x, y, z], [x, y, z]]` in grid steps from one point of the site to another, the lesser end (by `x`, then `y`) first, ordered by their ends, none twice. No two segments of a site meet in plan other than at an end they share, and none passes over a point of the site that is not one of its ends. Left out when the cell has none, so a record written before breaklines reads and writes the same bytes. A cell a segment meets is marked `E` or `I` and its block is held, as a cell holding points is, so a tile reading the cells under a triangle's circle reads every segment that could cross it.
 
 ### A tile
 
@@ -72,7 +75,7 @@ Three points in the cell at the origin: one at the origin at 0, one 10 m along `
 {"id":"S-1.t.0_0","document":"doc","kind":"site.tile","name":"Site","level":0,"placement":{"x":0,"y":0,"z":0},"recipe":{"owner":"construct","schema":1,"op":"site.tile","op_version":1,"args":{"cell":[0,0],"site":"S-1"}},"props":{"@category":"3000"},"references":[]}
 ```
 
-A recipe that breaks a rule is refused, never repaired: exactly the arguments above, each in its one spelling, with no other field; the op version one this reader knows; a record naming another site, cell or block than its ID; a cell's record holding a point outside its cell; an outline that is not its own hull from its least corner, or encloses no ground; a block's marks with a cell holding points that the outline does not reach; a site whose lowest and highest elevations are past the limit, out of order, or do not hold its outline's corners. Writing what was read gives the same bytes. Nothing worked out from the points (the ground's triangles, its solid, its contours) is stored.
+A recipe that breaks a rule is refused, never repaired: exactly the arguments above, each in its one spelling, with no other field; the op version one this reader knows; a record naming another site, cell or block than its ID; a cell's record holding a point outside its cell, or a segment whose line does not meet its square; an outline that is not its own hull from its least corner, or encloses no ground; a block's marks with a cell holding points that the outline does not reach; a site whose lowest and highest elevations are past the limit, out of order, or do not hold its outline's corners. Writing what was read gives the same bytes. Nothing worked out from the points (the ground's triangles, its solid, its contours) is stored.
 
 ## What is worked out, not stored
 
@@ -80,8 +83,12 @@ A recipe that breaks a rule is refused, never repaired: exactly the arguments ab
 
 **A tile's ground** is the site's ground cut to its cell, worked from the marks of the blocks round it and the points of the cells near it that hold points: as many of them as the triangles meeting the cell need to be sure no other point stands in any of their circles, so it is the whole site's ground cut there. A tile whose cell and the eight round it are clear of the outline's edge needs neither the outline nor the summary; one near the edge reads the outline, and one that must look past the cells its blocks mark reads the summary to find which blocks hold points. A triangle wholly in a cell is in its tile as it is; where an edge of the ground or the site's outline crosses a cell's side, the two tiles either side put the same corner there, at a whole grid step.
 
-**A tile's solid** is its ground, its sides upright, its bottom flat at the site's bottom (`low` less `thickness`, the same under every tile).
+**With a longest side kept**, a triangle of the ground with any side longer than `longest` in plan is not ground. Each tile decides from the triangles meeting its cell, so nothing else changes: a tile's ground is the kept triangles cut to its cell, and where a kept triangle meets one that is not, the edge between them is the ground's edge. A tile may then be several pieces, with holes, or none: its rings are the sides of its faces with no face across, joined round each piece (anticlockwise) and each hole (clockwise), each from its least corner, by their least corners. The site's outline stays its points' convex hull.
+
+**A tile's solid** is its ground, its sides upright, its bottom flat at the site's bottom (`low` less `thickness`, the same under every tile). A tile of several pieces, or with a hole, is a solid for each piece, and where a piece's edge meets itself at a corner, each face at that corner is a solid of its own; a tile with no ground builds nothing.
+
+**With breaklines**, the ground is the constrained Delaunay triangulation of the site's points with every segment kept as an edge of its triangles: no triangle lies across a segment, and away from them it is the Delaunay ground above, ties settled by the same rule, a segment never flipped. A tile reads the segments of the cells it reads; every segment that could cross a triangle meeting its cell, or hide a point from it, meets one of those cells, so a tile's ground is still the whole site's ground cut there. A segment's part in a cell is an edge of the tile's faces there.
 
 **A contour** at elevation `k` is the edge between the ground below `k` and the ground at or above it, running with the higher ground on its left: open from the outline to the outline, or closed round a hill (anticlockwise) or a hollow (clockwise). None runs along the outline, nor at a ridge or a single point at exactly `k`. A tile holds the site's contours cut at its cell, their points rounded once to the nearest grid step for drawing only.
 
-These are what construct-regen's builder is given for a tile in the filled recipe: `faces` (each triangle `[[x,y,z],[x,y,z],[x,y,z]]` in grid steps), `outline` (the tile's), `bottom` (in grid steps), `material`, `contours` (each `{"closed":<bool>,"elevation":<steps>,"major":<bool>,"points":[[x,y], ...]}`) and `reads` (the site's record and every outline, summary, block and points record it was worked from, missing ones too). The filled recipe is never stored and is not part of this format.
+These are what construct-regen's builder is given for a tile in the filled recipe: `faces` (each triangle `[[x,y,z],[x,y,z],[x,y,z]]` in grid steps), `outline` (the tile's, when it is one ring running anticlockwise; otherwise `rings`, its rings, for the plan, and `square`, its cell's `[x0,y0,x1,y1]`), `bottom` (in grid steps), `material`, `contours` (each `{"closed":<bool>,"elevation":<steps>,"major":<bool>,"points":[[x,y], ...]}`) `breaks` (only when a segment meets the cell: each part of a segment in the cell that is a side of its faces, `[[x,y],[x,y]]` in grid steps, for the plan) and `reads` (the site's record and every outline, summary, block and points record it was worked from, missing ones too). The filled recipe is never stored and is not part of this format.

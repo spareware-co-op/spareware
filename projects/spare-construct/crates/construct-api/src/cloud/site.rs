@@ -30,10 +30,13 @@
 //!
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
-//! | `site.create` | `element`, `name` (default the ID), `points` (at most [`MOST_SENT`]), and any of `cell` (default 50 m), `thickness` (default 1 m), `material` (default `earth-average`), `interval` (default 1 m), `major` (default 5) | A new site: its record, its outline, its summary, its blocks, its cells' points, its tiles |
+//! | `site.create` | `element`, `name` (default the ID), `points` (at most [`MOST_SENT`]), and any of `cell` (default 50 m), `thickness` (default 1 m), `material` (default `earth-average`), `interval` (default 1 m), `major` (default 5), `longest` (the longest side a triangle of its ground may have, default none: every side kept; note CON-A17-F1-P4) | A new site: its record, its outline, its summary, its blocks, its cells' points, its tiles |
 //! | `site.point` | `element`, `x`, `y`, `elevation`, and `from_x` and `from_y` to move a point | A point added at its place, or the point there given that elevation; with `from_*`, the point there moved |
-//! | `site.point.delete` | `element`, `x`, `y` | The point there taken away |
-//! | `site.set` | `element` and any of `name`, `cell`, `thickness`, `material`, `interval`, `major` | Those changed; a new name or cell size rewrites every record of the site |
+//! | `site.points` | `element`, `points` (at most [`MOST_SENT`]) | Each point added at its place, or the point there given its elevation: a survey of more than [`MOST_SENT`] points is one `site.create` and a `site.points` for each [`MOST_SENT`] more |
+//! | `site.point.delete` | `element`, `x`, `y` | The point there taken away, and the segments of breaklines ending at it |
+//! | `site.breaklines` | `element`, `lines` (each two or more `{"x":<length>,"y":<length>}`, the places of the site's points, at most [`MOST_SENT`] segments in all) | Each segment from one corner to the next kept as an edge of the ground's triangles, in the records of the cells its line meets (construct-site's `breaks`) |
+//! | `site.breaklines.delete` | `element`, `lines` (as `site.breaklines` sends them) | Each such segment taken away |
+//! | `site.set` | `element` and any of `name`, `cell`, `thickness`, `material`, `interval`, `major`, `longest` (`""` for none) | Those changed; a new name or cell size rewrites every record of the site |
 //! | `site.delete` | `element` | Every record of the site taken away |
 //!
 //! `points` is a list of `{"x":<length>,"y":<length>,"elevation":<length>}`, each length typed
@@ -44,6 +47,15 @@
 //! its points and tiles are kept in, `thickness` how far the solid reaches below the lowest point,
 //! `material` a material of construct-materials' default library (until a project keeps its own),
 //! `interval` the contour interval and `major` how many contours make one major contour.
+//!
+//! A breakline (note CON-A17-F1-P4) is a line the ground's triangles follow, a kerb or the top of a
+//! bank, from point to point of the site. Its segments are refused, in construct-site's words, when
+//! a corner is not a point of the site, two corners in a row stand at one place, a segment is there
+//! already, meets another other than at an end they share, or passes over a point that is not one
+//! of its ends; a point added or moved onto a segment's middle is refused the same way. A point
+//! moved takes the segments ending at it along, checked again; a point given another elevation
+//! gives it to them; a point taken away takes them away. A cell only breaklines meet has a record
+//! with no points, and counts as holding points in its block and the summary, so a tile reads it.
 //!
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` of any of a
 //! site's kinds or recipes; `element.move`, `element.set` and `element.delete` of any of a site's
@@ -60,12 +72,13 @@ use construct_model::element::Element;
 use construct_params::{Length, Units};
 use construct_regen::parameters as records;
 use construct_site::{
-    BLOCK_KIND, BLOCK_OP, Block, Cell, Class, ContourRule, DEFAULT_CELL, DEFAULT_MATERIAL,
+    BLOCK_KIND, BLOCK_OP, Block, Breaks, Cell, Class, ContourRule, DEFAULT_CELL, DEFAULT_MATERIAL,
     DEFAULT_THICKNESS, Mark, Marks, OUTLINE_KIND, OUTLINE_OP, POINTS_KIND, POINTS_OP, Point,
-    Points, SITE_KIND, SITE_OP, SUMMARY_KIND, SUMMARY_OP, Settings, Site, SiteError, SitePoint,
-    TILE_KIND, TILE_OP, block_id, block_record, cells_meeting, cells_of_triangle, edge_cells,
-    is_site, is_site_part, is_tile_recipe, marks_of, outline_hole, outline_id, outline_record,
-    outline_with, outline_without, place, points_id, points_of, points_record, site_of_records,
+    Points, SITE_KIND, SITE_OP, SUMMARY_KIND, SUMMARY_OP, Segment, Settings, Site, SiteError,
+    SitePoint, TILE_KIND, TILE_OP, block_id, block_record, cell_of_record, cell_record,
+    cells_meeting, cells_of_segment, cells_of_triangle, check_breaks, check_point, edge_cells,
+    is_site, is_site_part, is_tile_recipe, line, marks_of, outline_hole, outline_id,
+    outline_record, outline_with, outline_without, place, points_id, segment, site_of_records,
     site_record, summary_id, summary_record, tile_id, tile_record, with_site,
 };
 use kit_core::Id;
@@ -76,15 +89,19 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Every command here.
-pub const COMMANDS: [&str; 5] = [
+pub const COMMANDS: [&str; 8] = [
     "site.create",
     "site.point",
+    "site.points",
     "site.point.delete",
+    "site.breaklines",
+    "site.breaklines.delete",
     "site.set",
     "site.delete",
 ];
 
-/// The most points one `site.create` sends, so that one entry of the log stays a few megabytes.
+/// The most points one `site.create` sends, and the most segments one `site.breaklines` sends, so
+/// that one entry of the log stays a few megabytes.
 pub const MOST_SENT: usize = 50_000;
 
 /// The site tool ([`Tool`]): a site's ground from its points, and its contours.
@@ -122,6 +139,13 @@ struct PointArgs {
     elevation: Option<String>,
 }
 
+/// One corner of a breakline as `site.breaklines` sends it: its place as typed text.
+#[derive(Deserialize)]
+struct PlaceArgs {
+    x: Option<String>,
+    y: Option<String>,
+}
+
 /// The arguments of every command here; each uses some of them.
 #[derive(Deserialize, Default)]
 struct Args {
@@ -139,6 +163,8 @@ struct Args {
     material: Option<String>,
     interval: Option<String>,
     major: Option<u32>,
+    longest: Option<String>,
+    lines: Option<Vec<Vec<PlaceArgs>>>,
 }
 
 /// The part of a person's row a claim needs.
@@ -226,6 +252,11 @@ fn settings_of(args: &Args, current: &Settings, name: &str) -> Result<Settings, 
             args.major.unwrap_or(current.contours.major_every()),
         )
         .map_err(|e| words(name, &e))?,
+        longest: match args.longest.as_deref() {
+            Some("") => None,
+            Some(text) => Some(length(Some(text), "longest side kept")?),
+            None => current.longest,
+        },
     })
 }
 
@@ -340,21 +371,22 @@ impl<T: Txn> Run<'_, T> {
     }
 
     /// The points of cell `cell` of the site `site` (cells `width` steps across, named `name`),
-    /// and its record's hash; none for a cell with no record.
+    /// the segments of breaklines meeting it, and its record's hash; none for a cell with no
+    /// record.
     async fn cell(
         &mut self,
         site: &Id,
         width: i64,
         cell: Cell,
         name: &str,
-    ) -> Read<(Option<Id>, Points)> {
+    ) -> Read<(Option<Id>, Points, Breaks)> {
         let Some(id) = points_id(site, cell) else {
             return Ok(Err(words(name, &SiteError::IdLong)));
         };
         Ok(match self.read(&id).await? {
-            None => Ok((None, Points::default())),
-            Some((hash, record)) => points_of(&record, site, width, cell)
-                .map(|points| (Some(hash), points))
+            None => Ok((None, Points::default(), Breaks::default())),
+            Some((hash, record)) => cell_of_record(&record, site, width, cell)
+                .map(|(points, breaks)| (Some(hash), points, breaks))
                 .map_err(|e| words(name, &e)),
         })
     }
@@ -442,6 +474,9 @@ pub async fn apply<T: Txn>(
     match edit.cmd.as_str() {
         "site.create" => create(&mut run, args).await,
         "site.point" | "site.point.delete" => point_change(&mut run, args).await,
+        "site.points" => points_added(&mut run, args).await,
+        "site.breaklines" => breaklines_added(&mut run, args).await,
+        "site.breaklines.delete" => breaklines_taken(&mut run, args).await,
         "site.set" => set(&mut run, args).await,
         "site.delete" => delete(&mut run, args).await,
         other => Ok(Err(format!("Unknown command {other}."))),
@@ -460,19 +495,28 @@ struct Found {
 }
 
 /// Every record of a new site, or a site made again: its own, its outline, its summary, its
-/// blocks, its cells' points, its tiles, each named `name`.
+/// blocks, its cells' points and breaklines (`breaks`, each segment in every cell it meets), its
+/// tiles, each named `name`.
 fn every_record(
     id: &Id,
     document: &Id,
     name: &str,
     site: &Site,
     points: &Points,
+    breaks: &Breaks,
 ) -> Result<Vec<Element>, String> {
     let fault = |e: SiteError| words(name, &e);
     let width = site.cell().steps();
     let mut by_cell: BTreeMap<Cell, Vec<SitePoint>> = BTreeMap::new();
     for p in points.points() {
         by_cell.entry(site.cell_of(p.at)).or_default().push(*p);
+    }
+    let mut crossed: BTreeMap<Cell, Vec<Segment>> = BTreeMap::new();
+    for s in breaks.segments() {
+        for cell in cells_of_segment(*s, width) {
+            by_cell.entry(cell).or_default();
+            crossed.entry(cell).or_default().push(*s);
+        }
     }
     let cells: BTreeSet<Cell> = by_cell.keys().copied().collect();
     let blocks: BTreeSet<Block> = cells.iter().map(|cell| Block::of(*cell)).collect();
@@ -487,7 +531,8 @@ fn every_record(
     }
     for (cell, held) in by_cell {
         let held = Points::new(held).map_err(fault)?;
-        out.push(points_record(id, document, name, width, cell, &held).map_err(fault)?);
+        let crossing = Breaks::new(crossed.remove(&cell).unwrap_or_default()).map_err(fault)?;
+        out.push(cell_record(id, document, name, width, cell, &held, &crossing).map_err(fault)?);
     }
     for cell in site.tiles().map_err(fault)? {
         out.push(tile_record(id, document, name, cell).map_err(fault)?);
@@ -499,30 +544,17 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     let made = (|| {
         let id = need(args.element.clone(), "a site")?;
         let name = args.name.clone().unwrap_or_else(|| id.to_string());
-        let sent = need(args.points.as_ref(), "the site's points")?;
-        if sent.len() > MOST_SENT {
-            return Err(format!(
-                "{name}: one site.create sends at most {MOST_SENT} points, and this one sends {}",
-                sent.len()
-            ));
-        }
-        let mut points = Vec::with_capacity(sent.len());
-        for (n, p) in sent.iter().enumerate() {
-            let what = format!("point {}'s ", n.saturating_add(1));
-            let at = place_of(p.x.as_deref(), p.y.as_deref(), &what)?;
-            let elevation = length(p.elevation.as_deref(), &format!("{what}elevation"))?;
-            points.push(SitePoint { at, elevation });
-        }
-        let points = Points::new(points).map_err(|e| words(&name, &e))?;
+        let points = sent_points(args.points.as_deref(), "site.create", &name)?;
         let plain = Settings {
             cell: DEFAULT_CELL,
             thickness: DEFAULT_THICKNESS,
             material: material(DEFAULT_MATERIAL)?,
             contours: ContourRule::DEFAULT,
+            longest: None,
         };
         let settings = settings_of(&args, &plain, &name)?;
         let site = Site::of_points(settings, &points).map_err(|e| words(&name, &e))?;
-        every_record(&id, run.document, &name, &site, &points)
+        every_record(&id, run.document, &name, &site, &points, &Breaks::default())
     })();
     let made = match made {
         Ok(made) => made,
@@ -564,10 +596,15 @@ struct Work {
     name: String,
     width: i64,
     found: Found,
-    /// Each cell read: its record's hash (none: no record) and its points.
-    read: BTreeMap<Cell, (Option<Id>, Points)>,
-    /// Each cell changed: its points now.
+    /// Each cell read: its record's hash (none: no record), its points and the segments of
+    /// breaklines meeting it.
+    read: BTreeMap<Cell, (Option<Id>, Points, Breaks)>,
+    /// Each cell whose points changed: its points now.
     now: BTreeMap<Cell, Points>,
+    /// Each cell whose segments of breaklines changed: its segments now.
+    now_breaks: BTreeMap<Cell, Breaks>,
+    /// The segments of breaklines taken away with a point taken away.
+    cut: Vec<Segment>,
     /// Each block read: its record's hash (none: no record) and its marks.
     blocks: BTreeMap<Block, (Option<Id>, Marks)>,
     outline: Vec<[i64; 3]>,
@@ -589,6 +626,8 @@ impl Work {
             found,
             read: BTreeMap::new(),
             now: BTreeMap::new(),
+            now_breaks: BTreeMap::new(),
+            cut: Vec::new(),
             blocks: BTreeMap::new(),
             low,
             high,
@@ -612,11 +651,26 @@ impl Work {
         )))
     }
 
-    /// Whether `cell` holds points as the command has it so far: a block the summary does not
-    /// list holds none.
+    /// Whether `cell`, changed by the command, holds points or segments of breaklines now; `None`
+    /// for a cell it has not changed. A changed cell was read first.
+    fn holds_now(&self, cell: Cell) -> Option<bool> {
+        if !self.now.contains_key(&cell) && !self.now_breaks.contains_key(&cell) {
+            return None;
+        }
+        let read = self.read.get(&cell);
+        let points = self.now.get(&cell).or_else(|| read.map(|(_, p, _)| p));
+        let breaks = self
+            .now_breaks
+            .get(&cell)
+            .or_else(|| read.map(|(_, _, b)| b));
+        Some(points.is_some_and(|p| !p.is_empty()) || breaks.is_some_and(|b| !b.is_empty()))
+    }
+
+    /// Whether `cell` holds points or segments of breaklines as the command has it so far: a block
+    /// the summary does not list holds none.
     async fn held<T: Txn>(&mut self, run: &mut Run<'_, T>, cell: Cell) -> Read<bool> {
-        if let Some(points) = self.now.get(&cell) {
-            return Ok(Ok(!points.is_empty()));
+        if let Some(holds) = self.holds_now(cell) {
+            return Ok(Ok(holds));
         }
         let block = Block::of(cell);
         if !self.found.held.contains(&block) {
@@ -628,11 +682,8 @@ impl Work {
             .map(|marks| marks.mark(cell).held))
     }
 
-    /// The points of `cell` as the command has them so far.
-    async fn points<T: Txn>(&mut self, run: &mut Run<'_, T>, cell: Cell) -> Read<Points> {
-        if let Some(points) = self.now.get(&cell) {
-            return Ok(Ok(points.clone()));
-        }
+    /// Reads `cell`'s record, once.
+    async fn load<T: Txn>(&mut self, run: &mut Run<'_, T>, cell: Cell) -> Read<()> {
         if !self.read.contains_key(&cell) {
             match run.cell(&self.id, self.width, cell, &self.name).await? {
                 Ok(found) => {
@@ -641,11 +692,139 @@ impl Work {
                 Err(refusal) => return Ok(Err(refusal)),
             }
         }
+        Ok(Ok(()))
+    }
+
+    /// The points of `cell` as the command has them so far.
+    async fn points<T: Txn>(&mut self, run: &mut Run<'_, T>, cell: Cell) -> Read<Points> {
+        if let Some(points) = self.now.get(&cell) {
+            return Ok(Ok(points.clone()));
+        }
+        if let Err(refusal) = self.load(run, cell).await? {
+            return Ok(Err(refusal));
+        }
         Ok(Ok(self
             .read
             .get(&cell)
-            .map(|(_, points)| points.clone())
+            .map(|(_, points, _)| points.clone())
             .unwrap_or_default()))
+    }
+
+    /// The segments of breaklines meeting `cell` as the command has them so far.
+    async fn breaks<T: Txn>(&mut self, run: &mut Run<'_, T>, cell: Cell) -> Read<Breaks> {
+        if let Some(breaks) = self.now_breaks.get(&cell) {
+            return Ok(Ok(breaks.clone()));
+        }
+        if let Err(refusal) = self.load(run, cell).await? {
+            return Ok(Err(refusal));
+        }
+        Ok(Ok(self
+            .read
+            .get(&cell)
+            .map(|(_, _, breaks)| breaks.clone())
+            .unwrap_or_default()))
+    }
+
+    /// The point standing at `at`, as `[x, y, z]`.
+    async fn corner<T: Txn>(&mut self, run: &mut Run<'_, T>, at: Point) -> Read<[i64; 3]> {
+        let cell = Cell::of(at, self.width);
+        Ok(match self.points(run, cell).await? {
+            Ok(points) => points
+                .at(at)
+                .map(SitePoint::corner)
+                .ok_or_else(|| words(&self.name, &SiteError::NoPoint { at: place(at) })),
+            Err(refusal) => Err(refusal),
+        })
+    }
+
+    /// The segments of breaklines ending at `at`, as the command has them so far.
+    async fn ending<T: Txn>(&mut self, run: &mut Run<'_, T>, at: Point) -> Read<Vec<Segment>> {
+        let cell = Cell::of(at, self.width);
+        Ok(self.breaks(run, cell).await?.map(|breaks| {
+            breaks
+                .segments()
+                .iter()
+                .filter(|s| s.iter().any(|end| end[0] == at.x && end[1] == at.y))
+                .copied()
+                .collect()
+        }))
+    }
+
+    /// Takes the segments `gone` away from every cell each meets.
+    async fn drop_breaks<T: Txn>(&mut self, run: &mut Run<'_, T>, gone: &[Segment]) -> Read<()> {
+        for s in gone {
+            for cell in cells_of_segment(*s, self.width) {
+                let breaks = match self.breaks(run, cell).await? {
+                    Ok(breaks) => breaks,
+                    Err(refusal) => return Ok(Err(refusal)),
+                };
+                let rest: Vec<Segment> = breaks
+                    .segments()
+                    .iter()
+                    .filter(|t| *t != s)
+                    .copied()
+                    .collect();
+                match Breaks::new(rest) {
+                    Ok(rest) => {
+                        self.now_breaks.insert(cell, rest);
+                    }
+                    Err(e) => return Ok(Err(words(&self.name, &e))),
+                }
+            }
+        }
+        Ok(Ok(()))
+    }
+
+    /// Puts the segments `new` in every cell each meets, unchecked.
+    async fn put_breaks<T: Txn>(&mut self, run: &mut Run<'_, T>, new: &[Segment]) -> Read<()> {
+        for s in new {
+            for cell in cells_of_segment(*s, self.width) {
+                let breaks = match self.breaks(run, cell).await? {
+                    Ok(breaks) => breaks,
+                    Err(refusal) => return Ok(Err(refusal)),
+                };
+                let mut list = breaks.segments().to_vec();
+                list.push(*s);
+                match Breaks::new(list) {
+                    Ok(list) => {
+                        self.now_breaks.insert(cell, list);
+                    }
+                    Err(e) => return Ok(Err(words(&self.name, &e))),
+                }
+            }
+        }
+        Ok(Ok(()))
+    }
+
+    /// Adds the segments `new` to every cell each meets once construct-site's checks pass against
+    /// the segments and points of those cells.
+    async fn add_breaks<T: Txn>(&mut self, run: &mut Run<'_, T>, new: &[Segment]) -> Read<()> {
+        let cells: BTreeSet<Cell> = new
+            .iter()
+            .flat_map(|s| cells_of_segment(*s, self.width))
+            .collect();
+        let mut near: BTreeSet<Segment> = BTreeSet::new();
+        let mut points: Vec<[i64; 3]> = Vec::new();
+        for cell in cells {
+            match self.held(run, cell).await? {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(refusal) => return Ok(Err(refusal)),
+            }
+            match self.breaks(run, cell).await? {
+                Ok(breaks) => near.extend(breaks.segments().iter().copied()),
+                Err(refusal) => return Ok(Err(refusal)),
+            }
+            match self.points(run, cell).await? {
+                Ok(held) => points.extend(held.points().iter().map(SitePoint::corner)),
+                Err(refusal) => return Ok(Err(refusal)),
+            }
+        }
+        let near: Vec<Segment> = near.into_iter().collect();
+        if let Err(e) = check_breaks(new, &near, &points, self.width) {
+            return Ok(Err(words(&self.name, &e)));
+        }
+        self.put_breaks(run, new).await
     }
 
     /// Takes away the point at `at`, if one stands there, keeping the outline, the elevations and
@@ -689,6 +868,14 @@ impl Work {
         if old.elevation == self.low || old.elevation == self.high {
             self.rescan = true;
         }
+        let ending = match self.ending(run, at).await? {
+            Ok(ending) => ending,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        if let Err(refusal) = self.drop_breaks(run, &ending).await? {
+            return Ok(Err(refusal));
+        }
+        self.cut.extend(ending);
         Ok(Ok(Some(old)))
     }
 
@@ -700,10 +887,35 @@ impl Work {
             Ok(points) => points,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        if let Some(old) = points.at(p.at) {
+        if let Some(old) = points.at(p.at).copied() {
             let lower = old.elevation == self.low && p.elevation.steps() > old.elevation.steps();
             let higher = old.elevation == self.high && p.elevation.steps() < old.elevation.steps();
             self.rescan |= lower || higher;
+            if old.elevation != p.elevation {
+                // Its segments of breaklines take its new elevation.
+                let ending = match self.ending(run, p.at).await? {
+                    Ok(ending) => ending,
+                    Err(refusal) => return Ok(Err(refusal)),
+                };
+                let moved: Vec<Segment> = ending
+                    .iter()
+                    .map(|s| reended(*s, p.at, p.corner()))
+                    .collect();
+                if let Err(refusal) = self.drop_breaks(run, &ending).await? {
+                    return Ok(Err(refusal));
+                }
+                if let Err(refusal) = self.put_breaks(run, &moved).await? {
+                    return Ok(Err(refusal));
+                }
+            }
+        } else {
+            let breaks = match self.breaks(run, cell).await? {
+                Ok(breaks) => breaks,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+            if let Err(e) = check_point([p.at.x, p.at.y], breaks.segments()) {
+                return Ok(Err(words(&self.name, &e)));
+            }
         }
         let mut list: Vec<SitePoint> = points
             .points()
@@ -796,6 +1008,7 @@ impl Work {
         let touched: BTreeSet<Block> = classes
             .keys()
             .chain(self.now.keys())
+            .chain(self.now_breaks.keys())
             .map(|cell| Block::of(*cell))
             .collect();
         let mut held = self.found.held.clone();
@@ -812,7 +1025,7 @@ impl Work {
                     cell,
                     Mark {
                         class: classes.get(&cell).copied().unwrap_or(was.class),
-                        held: self.now.get(&cell).map_or(was.held, |p| !p.is_empty()),
+                        held: self.holds_now(cell).unwrap_or(was.held),
                     },
                 );
             }
@@ -836,8 +1049,8 @@ impl Work {
 
     /// The site's own record when its lowest elevation changed, the outline's when the outline
     /// did, the summary when the highest elevation or the blocks holding points (`held`) did, and
-    /// each changed cell's points (taken away when it holds none), `site` being the site the
-    /// command makes.
+    /// each changed cell's points and breaklines (taken away when it holds neither), `site` being
+    /// the site the command makes.
     fn records(
         &self,
         document: &Id,
@@ -858,13 +1071,33 @@ impl Work {
             let record = summary_record(&self.id, document, &self.name, site.range().1, held)?;
             out.push(Put::Write(Box::new(record), Some(was.summary.clone())));
         }
-        for (cell, points) in &self.now {
-            let before = self.read.get(cell).and_then(|(hash, _)| hash.clone());
-            if points.is_empty() {
-                out.extend(points_id(&self.id, *cell).map(Put::Remove));
+        let cells: BTreeSet<Cell> = self
+            .now
+            .keys()
+            .chain(self.now_breaks.keys())
+            .copied()
+            .collect();
+        for cell in cells {
+            let read = self.read.get(&cell);
+            let before = read.and_then(|(hash, _, _)| hash.clone());
+            let points = self
+                .now
+                .get(&cell)
+                .or_else(|| read.map(|(_, p, _)| p))
+                .cloned()
+                .unwrap_or_default();
+            let breaks = self
+                .now_breaks
+                .get(&cell)
+                .or_else(|| read.map(|(_, _, b)| b))
+                .cloned()
+                .unwrap_or_default();
+            if points.is_empty() && breaks.is_empty() {
+                out.extend(points_id(&self.id, cell).map(Put::Remove));
             } else {
-                let record =
-                    points_record(&self.id, document, &self.name, self.width, *cell, points)?;
+                let record = cell_record(
+                    &self.id, document, &self.name, self.width, cell, &points, &breaks,
+                )?;
                 out.push(Put::Write(Box::new(record), before));
             }
         }
@@ -991,7 +1224,8 @@ async fn point_change<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
             Err(refusal) => return Ok(Err(refusal)),
         },
     };
-    if let Some(from) = from.filter(|from| *from != p.at) {
+    let moved = from.filter(|from| *from != p.at);
+    if let Some(from) = moved {
         match work.take(run, from).await? {
             Ok(Some(_)) => {}
             Ok(None) => return Ok(Err(words(&name, &SiteError::NoPoint { at: place(from) }))),
@@ -1009,7 +1243,185 @@ async fn point_change<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
             Err(refusal) => return Ok(Err(refusal)),
         }
     }
-    match work.put(run, p).await? {
+    if let Err(refusal) = work.put(run, p).await? {
+        return Ok(Err(refusal));
+    }
+    if let Some(from) = moved {
+        // The segments of breaklines that ended at the point end at its new place, checked again.
+        let along: Vec<Segment> = work
+            .cut
+            .iter()
+            .map(|s| reended(*s, from, p.corner()))
+            .collect();
+        if let Err(refusal) = work.add_breaks(run, &along).await? {
+            return Ok(Err(refusal));
+        }
+    }
+    work.finish(run).await
+}
+
+/// The segment `s` with its end at `at` put at `to` instead.
+fn reended(s: Segment, at: Point, to: [i64; 3]) -> Segment {
+    let [a, b] = s;
+    if a[0] == at.x && a[1] == at.y {
+        segment(to, b)
+    } else {
+        segment(a, to)
+    }
+}
+
+/// The points `sent`, as `cmd` sends them (at most [`MOST_SENT`]), each read and all checked
+/// together, a refusal following the site's `name`.
+fn sent_points(sent: Option<&[PointArgs]>, cmd: &str, name: &str) -> Result<Points, String> {
+    let sent = need(sent, "the site's points")?;
+    if sent.len() > MOST_SENT {
+        return Err(format!(
+            "{name}: one {cmd} sends at most {MOST_SENT} points, and this one sends {}",
+            sent.len()
+        ));
+    }
+    let mut points = Vec::with_capacity(sent.len());
+    for (n, p) in sent.iter().enumerate() {
+        let what = format!("point {}'s ", n.saturating_add(1));
+        let at = place_of(p.x.as_deref(), p.y.as_deref(), &what)?;
+        let elevation = length(p.elevation.as_deref(), &format!("{what}elevation"))?;
+        points.push(SitePoint { at, elevation });
+    }
+    Points::new(points).map_err(|e| words(name, &e))
+}
+
+/// `site.points`: each point sent put at its place, in place of any point there, as `site.point`
+/// puts one, and the site's records written once for all of them.
+async fn points_added<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
+    let found = match run.site(args.element.clone()).await? {
+        Ok(found) => found,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut work = Work::of(found);
+    let points = match sent_points(args.points.as_deref(), "site.points", &work.name) {
+        Ok(points) if points.is_empty() => {
+            return Ok(Err(format!("{}: site.points sends no point", work.name)));
+        }
+        Ok(points) => points,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    for p in points.points() {
+        if let Err(refusal) = work.put(run, *p).await? {
+            return Ok(Err(refusal));
+        }
+    }
+    work.finish(run).await
+}
+
+/// The breaklines `sent`, as `cmd` sends them, as the segments from each corner's place to the
+/// next's: each line two corners or more, at most [`MOST_SENT`] segments in all, a refusal
+/// following the site's `name`.
+fn sent_lines(
+    sent: Option<&[Vec<PlaceArgs>]>,
+    cmd: &str,
+    name: &str,
+) -> Result<Vec<[Point; 2]>, String> {
+    let sent = need(sent, "the breaklines")?;
+    let mut out = Vec::new();
+    for (n, corners) in sent.iter().enumerate() {
+        let number = n.saturating_add(1);
+        if corners.len() < 2 {
+            return Err(format!(
+                "{name}: breakline {number} has {} corner{}, and a breakline has two or more",
+                corners.len(),
+                if corners.len() == 1 { "" } else { "s" }
+            ));
+        }
+        let mut places = Vec::with_capacity(corners.len());
+        for (k, c) in corners.iter().enumerate() {
+            let what = format!("breakline {number}'s corner {}'s ", k.saturating_add(1));
+            places.push(place_of(c.x.as_deref(), c.y.as_deref(), &what)?);
+        }
+        out.extend(places.windows(2).filter_map(|pair| match pair {
+            [p, q] => Some([*p, *q]),
+            _ => None,
+        }));
+    }
+    if out.len() > MOST_SENT {
+        return Err(format!(
+            "{name}: one {cmd} sends at most {MOST_SENT} segments, and this one sends {}",
+            out.len()
+        ));
+    }
+    Ok(out)
+}
+
+/// `site.breaklines`: each segment of the breaklines sent, from point to point of the site, kept
+/// in every cell its line meets once construct-site's checks pass.
+async fn breaklines_added<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
+    let found = match run.site(args.element.clone()).await? {
+        Ok(found) => found,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut work = Work::of(found);
+    let pairs = match sent_lines(args.lines.as_deref(), "site.breaklines", &work.name) {
+        Ok(pairs) => pairs,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut new = Vec::with_capacity(pairs.len());
+    for [p, q] in pairs {
+        if p == q {
+            return Ok(Err(words(
+                &work.name,
+                &SiteError::BreakShort { at: place(p) },
+            )));
+        }
+        let mut ends = [[0; 3]; 2];
+        for (slot, at) in ends.iter_mut().zip([p, q]) {
+            *slot = match work.corner(run, at).await? {
+                Ok(corner) => corner,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+        }
+        let [a, b] = ends;
+        new.push(segment(a, b));
+    }
+    match work.add_breaks(run, &new).await? {
+        Ok(()) => work.finish(run).await,
+        Err(refusal) => Ok(Err(refusal)),
+    }
+}
+
+/// `site.breaklines.delete`: each segment of the breaklines sent taken away from every cell it
+/// meets.
+async fn breaklines_taken<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
+    let found = match run.site(args.element.clone()).await? {
+        Ok(found) => found,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut work = Work::of(found);
+    let pairs = match sent_lines(args.lines.as_deref(), "site.breaklines.delete", &work.name) {
+        Ok(pairs) => pairs,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut gone: Vec<Segment> = Vec::new();
+    for [p, q] in pairs {
+        let ending = match work.ending(run, p).await? {
+            Ok(ending) => ending,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        // A segment from a point to itself is none of the site's.
+        let found = ending.into_iter().find(|s| {
+            [p.x, p.y] != [q.x, q.y] && s.iter().any(|end| end[0] == q.x && end[1] == q.y)
+        });
+        match found {
+            Some(s) if !gone.contains(&s) => gone.push(s),
+            Some(_) => {}
+            None => {
+                let named = segment([p.x, p.y, 0], [q.x, q.y, 0]);
+                return Ok(Err(words(
+                    &work.name,
+                    &SiteError::NoBreak { line: line(named) },
+                )));
+            }
+        }
+    }
+    match work.drop_breaks(run, &gone).await? {
         Ok(()) => work.finish(run).await,
         Err(refusal) => Ok(Err(refusal)),
     }
@@ -1030,8 +1442,9 @@ async fn held_cells<T: Txn>(run: &mut Run<'_, T>, found: &Found) -> Read<Vec<Cel
     Ok(Ok(out))
 }
 
-/// Every point of the site `found`, each cell holding points read.
-async fn every_point<T: Txn>(run: &mut Run<'_, T>, found: &Found) -> Read<Points> {
+/// Every point of the site `found` and every segment of its breaklines, each cell holding either
+/// read.
+async fn every_ground<T: Txn>(run: &mut Run<'_, T>, found: &Found) -> Read<(Points, Breaks)> {
     let (id, name) = (&found.record.id, &found.record.name);
     let width = found.site.cell().steps();
     let cells = match held_cells(run, found).await? {
@@ -1039,13 +1452,19 @@ async fn every_point<T: Txn>(run: &mut Run<'_, T>, found: &Found) -> Read<Points
         Err(refusal) => return Ok(Err(refusal)),
     };
     let mut all = Vec::new();
+    let mut segments: BTreeSet<Segment> = BTreeSet::new();
     for cell in cells {
         match run.cell(id, width, cell, name).await? {
-            Ok((_, points)) => all.extend_from_slice(points.points()),
+            Ok((_, points, breaks)) => {
+                all.extend_from_slice(points.points());
+                segments.extend(breaks.segments().iter().copied());
+            }
             Err(refusal) => return Ok(Err(refusal)),
         }
     }
-    Ok(Points::new(all).map_err(|e| words(name, &e)))
+    Ok(Points::new(all)
+        .and_then(|points| Ok((points, Breaks::new(segments.into_iter().collect())?)))
+        .map_err(|e| words(name, &e)))
 }
 
 /// Every record ID of the site `found`: its own, its outline's, its summary's, its blocks', its
@@ -1088,13 +1507,13 @@ async fn remake<T: Txn>(
     changes: &mut Vec<Change>,
 ) -> Read<()> {
     let id = &found.record.id;
-    let points = match every_point(run, found).await? {
-        Ok(points) => points,
+    let (points, breaks) = match every_ground(run, found).await? {
+        Ok(ground) => ground,
         Err(refusal) => return Ok(Err(refusal)),
     };
     let made = Site::of_points(settings, &points)
         .map_err(|e| words(name, &e))
-        .and_then(|again| every_record(id, run.document, name, &again, &points));
+        .and_then(|again| every_record(id, run.document, name, &again, &points, &breaks));
     let made = match made {
         Ok(made) => made,
         Err(refusal) => return Ok(Err(refusal)),
@@ -1154,14 +1573,15 @@ async fn set<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         &args.thickness,
         &args.material,
         &args.interval,
+        &args.longest,
     ]
     .iter()
     .all(|a| a.is_none())
         && args.major.is_none();
     if none {
         return Ok(Err(
-            "This command needs a name, a cell size, a thickness, a material, an interval or a \
-             major count."
+            "This command needs a name, a cell size, a thickness, a material, an interval, a \
+             major count or a longest side kept."
                 .to_owned(),
         ));
     }
