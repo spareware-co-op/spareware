@@ -393,12 +393,31 @@ const aoPicked = await anna
   .catch(() => false);
 if (!aoPicked) await aoSay('after the click on the grid along the wall', aoX + 2800, aoY + 2000);
 check(aoPicked, 'the grid along the wall is picked as the reference');
+// What the page does with the next click, event by event: each notice it says, and at each
+// pointer event what is under the pointer and which reference it holds (said if it is not turned away).
+await anna.evaluate(() => {
+  const log = [];
+  window.aoLog = log;
+  const ref = () => (S.pend?.align ? `${S.pend.align.id}/${S.pend.align.what}` : 'none');
+  new MutationObserver(() => log.push(`notice: ${document.getElementById('toast-m')?.textContent}; ref ${ref()}`)).observe(document.getElementById('toast-m'), { childList: true, characterData: true, subtree: true });
+  for (const kind of ['pointerdown', 'pointerup', 'click']) {
+    window.addEventListener(kind, (event) => {
+      const hit = document.elementFromPoint(event.clientX, event.clientY);
+      const owner = hit?.closest?.('[data-id]')?.dataset.id ?? 'none';
+      log.push(`${kind} on ${hit?.tagName}.${hit?.getAttribute('class') ?? ''} (element ${owner}); ref ${ref()}`);
+      setTimeout(() => log.push(`after ${kind}: ref ${ref()}`), 0);
+    }, true);
+  }
+});
 await aoClick(anna, aoX + 3500, aoY + 1500);
 const aoTurned = await anna
   .waitForFunction(() => /does not run the same way/.test(document.getElementById('toast-m')?.textContent ?? ''), null, { timeout: 10000 })
   .then(() => true)
   .catch(() => false);
-if (!aoTurned) await aoSay('after the click on the grid across it', aoX + 3500, aoY + 1500);
+if (!aoTurned) {
+  await aoSay('after the click on the grid across it', aoX + 3500, aoY + 1500);
+  console.log(`      what the page did with that click: ${JSON.stringify(await anna.evaluate(() => window.aoLog))}`);
+}
 check(aoTurned, 'the grid across it is turned away in words');
 await anna.waitForFunction(() => !document.querySelector('#pv-canvas [data-align-reference-line]'));
 check(await anna.evaluate(() => S.tool === 'align'), 'the tool stays on');
