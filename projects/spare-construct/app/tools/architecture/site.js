@@ -298,6 +298,22 @@ const DELIMITERS = ['comma', 'tab', 'semicolon', 'spaces'];
 const megabytes = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
 const importOpen = () => IMPORT.file !== null && !$('#dlg').hidden && $('#dlg-b [data-import]') !== null;
 
+/** Create from Import, on the ribbon: picks a survey file as the palette's Import survey does. */
+ACT.stacksiteimport = () => {
+  if (!C.model || !canEdit()) return;
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.csv,.txt,.xyz,.pts,.xml,.dxf,.dwg';
+  input.hidden = true;
+  input.setAttribute('aria-label', 'Survey file');
+  input.addEventListener('change', () => {
+    CHG.stacksitefile(input);
+    input.remove();
+  });
+  document.body.append(input);
+  input.click();
+};
+
 /** A file picked: read by the server with no choices yet. */
 CHG.stacksitefile = (input) => {
   const [file] = input.files;
@@ -317,6 +333,9 @@ async function askSurvey() {
   for (const [key, value] of Object.entries(IMPORT.choices)) if (value) query.set(key, value);
   if (IMPORT.keep.size) query.set('keep', [...IMPORT.keep].sort((a, b) => a - b).join(','));
   if (SITE.longest.trim()) query.set('longest', SITE.longest.trim());
+  // The site's cell size, so the server says before anything is sent when a cell would hold more
+  // points than a cell keeps.
+  if (SITE.cell.trim()) query.set('cell', SITE.cell.trim());
   IMPORT.asked += 1;
   const asked = IMPORT.asked;
   Object.assign(IMPORT, { asking: true, error: null });
@@ -392,6 +411,7 @@ function importBody() {
     if (placed.skipped) html += skippedHtml(placed.skipped, placed.first_skipped, r.numbering, 'data-import-left', 'were left out');
   }
   if (r?.unplaced) html += `<div class="note small" data-import-unplaced>${esc(r.unplaced)}</div>`;
+  if (r?.dense) html += `<div class="note small" data-import-dense>${esc(r.dense)} Change the cell size in the Site palette, then import again.</div>`;
   if (r?.middle && !r.survey_set && (r.unplaced || !r.placed)) {
     html += `<div class="pad"><button class="btn sm" data-act="stacksiteimportsurvey" data-key="import-survey">Put the survey point at the survey’s middle: north ${r.middle.north} m, east ${r.middle.east} m</button></div>`;
     html += problem('import-survey');
@@ -491,7 +511,8 @@ function drawPreview() {
 function importFoot() {
   const placed = IMPORT.reading?.placed?.points.length ?? 0;
   const parts = Math.ceil(placed / MOST_SENT) + Math.ceil((IMPORT.reading?.placed?.breaks.length ?? 0) / MOST_SENT);
-  const make = placed >= 3 && canEdit() && !IMPORT.asking
+  // A cell too full to keep its points would refuse a part partway: nothing is sent.
+  const make = placed >= 3 && canEdit() && !IMPORT.asking && !IMPORT.reading?.dense
     ? `<button class="btn pri" data-act="stacksiteimportmake" data-key="import-make">Make site${parts > 1 ? ` (${parts} parts)` : ''}</button>`
     : '';
   return `<button class="btn" data-act="dgclose">Cancel</button>${make}`;
@@ -939,7 +960,10 @@ function tileInPlan(piece, data, scale) {
 }
 
 /** The ribbon: the Site tools on a Site tab of its own, after Architecture, so the Architecture
- * tab keeps its width and none of its panels folds in a narrow window. */
+ * tab keeps its width and none of its panels folds in a narrow window. Its Model Site panel holds
+ * the ground as the other program's does (construct-standard 01-the-page.md, "Model Site"): one
+ * split button whose top makes ground by clicking points and whose menu offers that and making it
+ * from a survey file or drawing, and the breakline tool. */
 function siteRibbon(config) {
   const tabs = config.tabs || [];
   const arch = tabs.findIndex((tab) => tab.id === 'arch');
@@ -947,7 +971,28 @@ function siteRibbon(config) {
   tabs.splice(arch + 1, 0, {
     id: 'topo',
     label: 'Site',
-    panels: [{ label: 'Site', items: [DT_('architecture', 'site'), DT_('architecture', 'sitebreak')] }],
+    panels: [
+      {
+        label: 'Model Site',
+        items: [
+          {
+            ...DT_('architecture', 'site'),
+            label: 'Toposolid',
+            split: true,
+            menu: [
+              { ...DT_('architecture', 'site'), label: 'Create from Sketch' },
+              {
+                label: 'Create from Import',
+                act: 'stacksiteimport',
+                tip: 'Make ground from a survey file (points in columns, LandXML) or a drawing (DXF, DWG).',
+                disabled: !C.model || !canEdit(),
+              },
+            ],
+          },
+          DT_('architecture', 'sitebreak'),
+        ],
+      },
+    ],
   });
 }
 
