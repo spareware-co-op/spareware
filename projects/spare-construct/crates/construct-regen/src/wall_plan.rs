@@ -717,6 +717,12 @@ pub const JOINS: &str = "joins";
 /// "outline":[<stroke>...]}`, each stroke two points. Derived, never stored.
 pub const LINES: &str = "lines";
 
+/// Under [`LINES`], the strokes a view adds that does not clean the wall's joint with another
+/// wall, by that wall's ID (job 28.36, construct-regen's joins): `{"<wall>":[<stroke>...]}`, only
+/// for a joint some view draws so. Drawn by the page in that view alone; no body is built from
+/// it. Derived, never stored.
+pub const UNCLEANED: &str = "uncleaned";
+
 /// Under [`JOINS`], a wall's joints as its solids are joined ([`Joints::solid`]): `{"layers":
 /// [[<piece>...]...],"outline":<polygon>}`, with its own [`TOP_JOINS`] among slanted walls.
 /// Derived, never stored.

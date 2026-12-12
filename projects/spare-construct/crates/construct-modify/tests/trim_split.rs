@@ -383,7 +383,10 @@ fn the_joining_is_split_with_the_wall() {
             },
         )]),
         arrived: [3, 9],
-        display: BTreeMap::from([("W-2".to_owned(), JoinDisplay::DontClean)]),
+        display: BTreeMap::from([(
+            "W-2".to_owned(),
+            BTreeMap::from([("V-1".to_owned(), JoinDisplay::DontClean)]),
+        )]),
     };
     record
         .recipe

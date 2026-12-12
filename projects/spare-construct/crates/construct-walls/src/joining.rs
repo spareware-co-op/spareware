@@ -11,8 +11,9 @@
 //!   never disagree; a choice naming a wall that no longer meets this one is not read.
 //! - [`Choice`]: the joint's [`JoinKind`] (butt, mitre or square-off) and, for a butt or a
 //!   square-off, which wall runs through ([`Choice::first`]).
-//! - [`JoinDisplay`]: whether the plan cleans a joint or draws each wall whole there
-//!   ([`Joining::display`]), kept by the same wall as the joint's choice, apart from it.
+//! - [`JoinDisplay`]: whether a view's plan cleans a joint or draws the joint line there
+//!   ([`Joining::display`], by the view), kept by the same wall as the joint's choice, apart from
+//!   it.
 //! - [`OwnWrap`]: whether the wall's wrapping is switched off at each of its ends (the other
 //!   program's control by each end); its type's Wrapping at Ends still says which side wraps.
 //!
@@ -77,15 +78,17 @@ pub struct Choice {
     pub first: Option<String>,
 }
 
-/// How a plan draws one joint, as a person chose it with the Wall Joins tool (job 28.36, piece
-/// A215; the other program's Display: Use view setting, Clean join, Don't clean join). The view's
-/// setting, which no joint keeps, cleans every joint today (job 27.30 adds a view's own choice).
+/// How one view's plan draws one joint, as a person chose it there with the Wall Joins tool (job
+/// 28.36, piece A215; the other program's Display: Use view setting, Clean join, Don't clean join,
+/// kept per joint and per view, read in its 2027 on 13 Dec 2026: a new plan of the same level drew
+/// the joint clean). The view's setting, which no joint keeps, cleans every joint today (job 27.30
+/// adds a view's own choice).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum JoinDisplay {
     /// Cleaned: no line between the two walls, nor between their layers of one function and
     /// material.
     Clean,
-    /// Not cleaned: each wall's pieces drawn whole, their edges along the other wall's too.
+    /// Not cleaned: the joint line drawn, each wall's edges along the other drawn on across it.
     DontClean,
 }
 
@@ -161,11 +164,11 @@ pub struct Joining {
     /// program's does (read in its 2027, 12 Dec 2026: a wall drawn or moved to another's end butts
     /// it, the other's layers running through). Written by construct-api's commands alone.
     pub arrived: [u64; 2],
-    /// How the plan draws each joint it keeps, by the other wall's ID, where a person chose one
-    /// (job 28.36, piece A215); a joint not listed takes the view's setting. Kept by the keeper of
-    /// the two ([`keeper`]), as [`Joining::with`] is, and apart from it: a display can be chosen at a
-    /// T or a cross, where there is no kind to choose.
-    pub display: BTreeMap<String, JoinDisplay>,
+    /// How each view draws each joint it keeps, by the other wall's ID and then the view's, where
+    /// a person chose one there (job 28.36, piece A215); a joint and view not listed take the view's
+    /// setting. Kept by the keeper of the two ([`keeper`]), as [`Joining::with`] is, and apart from
+    /// it: a display can be chosen at a T or a cross, where there is no kind to choose.
+    pub display: BTreeMap<String, BTreeMap<String, JoinDisplay>>,
 }
 
 impl Default for Joining {
@@ -205,7 +208,8 @@ impl Joining {
     /// Its stored form: `{"arrived":[s,e],"disallow":[...],"display":{...},"with":{...}}`, each
     /// part only when it holds something (`arrived` [`Joining::arrived`], when either end's is not
     /// 0; `disallow` the ends where joins are not allowed, start first; `display` each joint's
-    /// [`JoinDisplay`] by the other wall's ID; `with` each choice by the other wall's ID,
+    /// [`JoinDisplay`] by the other wall's ID and the view's, `{"<wall>":{"<view>":<display>}}`;
+    /// `with` each choice by the other wall's ID,
     /// `{"first":<ID>,"kind":<kind>}` with `first` only when it names one). `None` for the
     /// default.
     #[must_use]
@@ -218,7 +222,13 @@ impl Joining {
             let shown: Map<String, Json> = self
                 .display
                 .iter()
-                .map(|(other, display)| (other.clone(), json!(display.key())))
+                .map(|(other, views)| {
+                    let views: Map<String, Json> = views
+                        .iter()
+                        .map(|(view, display)| (view.clone(), json!(display.key())))
+                        .collect();
+                    (other.clone(), Json::Object(views))
+                })
                 .collect();
             out.insert("display".to_owned(), Json::Object(shown));
         }
@@ -289,12 +299,22 @@ impl Joining {
                     let rows = part
                         .as_object()
                         .ok_or_else(|| malformed(what, "display is not an object"))?;
-                    for (other, shown) in rows {
-                        let display = shown
-                            .as_str()
-                            .and_then(JoinDisplay::from_key)
-                            .ok_or_else(|| malformed(what, "a display is not one it knows"))?;
-                        out.display.insert(other.clone(), display);
+                    for (other, views) in rows {
+                        let views = views
+                            .as_object()
+                            .ok_or_else(|| malformed(what, "a joint's displays are not by view"))?;
+                        let mut kept = BTreeMap::new();
+                        for (view, shown) in views {
+                            let display = shown
+                                .as_str()
+                                .and_then(JoinDisplay::from_key)
+                                .ok_or_else(|| malformed(what, "a display is not one it knows"))?;
+                            kept.insert(view.clone(), display);
+                        }
+                        if kept.is_empty() {
+                            return Err(malformed(what, "a joint's displays name no view"));
+                        }
+                        out.display.insert(other.clone(), kept);
                     }
                 }
                 "with" => {
@@ -329,16 +349,27 @@ impl Joining {
         }
     }
 
-    /// How the plan draws the joint of walls `me` and `other` (each wall's ID and joining): the
-    /// display the keeper of the two holds ([`keeper`]); `None` takes the view's setting.
+    /// How each view draws the joint of walls `me` and `other` (each wall's ID and joining), by
+    /// the view's ID: the displays the keeper of the two holds ([`keeper`]); a view not listed takes
+    /// its own setting.
     #[must_use]
-    pub fn display_of(me: (&str, &Joining), other: (&str, &Joining)) -> Option<JoinDisplay> {
+    pub fn displays_of<'a>(
+        me: (&'a str, &'a Joining),
+        other: (&'a str, &'a Joining),
+    ) -> Option<&'a BTreeMap<String, JoinDisplay>> {
         let ((a, ja), (b, jb)) = (me, other);
         if keeper(a, b) == a {
-            ja.display.get(b).copied()
+            ja.display.get(b)
         } else {
-            jb.display.get(a).copied()
+            jb.display.get(a)
         }
+    }
+
+    /// Whether some view draws the joint of walls `me` and `other` not cleaned.
+    #[must_use]
+    pub fn drawn_uncleaned(me: (&str, &Joining), other: (&str, &Joining)) -> bool {
+        Self::displays_of(me, other)
+            .is_some_and(|views| views.values().any(|&d| d == JoinDisplay::DontClean))
     }
 }
 
@@ -492,43 +523,57 @@ mod tests {
         }
     }
 
-    /// A joint's display writes one spelling beside the other parts and reads back; anything else
-    /// is refused; it is the keeper's, whichever wall asks, and a joint not listed takes the view's.
+    /// A joint's displays, by view, write one spelling beside the other parts and read back;
+    /// anything else is refused; they are the keeper's, whichever wall asks, and a joint or a view
+    /// not listed takes the view's own setting.
     #[test]
-    fn a_joints_display_reads_back_and_is_the_keepers() {
+    fn a_joints_displays_by_view_read_back_and_are_the_keepers() {
         let mut a = Joining::default();
-        a.display.insert("b".to_owned(), JoinDisplay::DontClean);
-        a.display.insert("c".to_owned(), JoinDisplay::Clean);
+        let views = |list: &[(&str, JoinDisplay)]| -> BTreeMap<String, JoinDisplay> {
+            list.iter().map(|&(v, d)| (v.to_owned(), d)).collect()
+        };
+        a.display.insert(
+            "b".to_owned(),
+            views(&[("V-1", JoinDisplay::DontClean), ("V-2", JoinDisplay::Clean)]),
+        );
+        a.display
+            .insert("c".to_owned(), views(&[("V-1", JoinDisplay::Clean)]));
         a.allowed = [true, false];
         let text = a.to_json().unwrap();
         assert_eq!(
             text.to_string(),
-            r#"{"disallow":["end"],"display":{"b":"dont-clean","c":"clean"}}"#
+            r#"{"disallow":["end"],"display":{"b":{"V-1":"dont-clean","V-2":"clean"},"c":{"V-1":"clean"}}}"#
         );
         assert_eq!(Joining::from_json(Some(&text)).unwrap(), a);
         assert!(!a.is_default());
         for bad in [
             json!({"display": {}}),
             json!({"display": ["b"]}),
-            json!({"display": {"b": "tidy"}}),
-            json!({"display": {"b": 1}}),
+            json!({"display": {"b": "dont-clean"}}),
+            json!({"display": {"b": {}}}),
+            json!({"display": {"b": {"V-1": "tidy"}}}),
+            json!({"display": {"b": {"V-1": 1}}}),
         ] {
             assert!(Joining::from_json(Some(&bad)).is_err(), "{bad}");
         }
         let b = Joining::default();
-        assert_eq!(
-            Joining::display_of(("b", &b), ("a", &a)),
-            Some(JoinDisplay::DontClean)
-        );
-        assert_eq!(
-            Joining::display_of(("a", &a), ("b", &b)),
-            Some(JoinDisplay::DontClean)
-        );
+        for (me, other) in [(("b", &b), ("a", &a)), (("a", &a), ("b", &b))] {
+            assert_eq!(
+                Joining::displays_of(me, other)
+                    .and_then(|v| v.get("V-1"))
+                    .copied(),
+                Some(JoinDisplay::DontClean)
+            );
+            assert!(Joining::drawn_uncleaned(me, other));
+        }
+        assert!(!Joining::drawn_uncleaned(("a", &a), ("c", &b)));
         // Held by the wall that is not the keeper, it is not read.
         let mut d = Joining::default();
-        d.display.insert("a".to_owned(), JoinDisplay::DontClean);
-        assert_eq!(Joining::display_of(("a", &b), ("d", &d)), None);
-        assert_eq!(Joining::display_of(("a", &a), ("z", &b)), None);
+        d.display
+            .insert("a".to_owned(), views(&[("V-1", JoinDisplay::DontClean)]));
+        assert_eq!(Joining::displays_of(("a", &b), ("d", &d)), None);
+        assert!(!Joining::drawn_uncleaned(("a", &b), ("d", &d)));
+        assert_eq!(Joining::displays_of(("a", &a), ("z", &b)), None);
         for display in JoinDisplay::ALL {
             assert_eq!(JoinDisplay::from_key(display.key()), Some(display));
         }

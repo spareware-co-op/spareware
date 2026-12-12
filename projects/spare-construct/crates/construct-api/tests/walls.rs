@@ -997,8 +997,9 @@ async fn the_default_wall_types_are_made_through_the_log_and_listed_with_their_l
 
 /// Joins and wrapping chosen through the log (job 6.1): a joint's choice is kept once, by the
 /// wall of the lower ID, and claimed like any other edit; a mitre at a corner is kept as any other
-/// choice (a corner with none is a butt, piece A259); a joint's display (job 28.36, piece A215) is
-/// kept apart from its kind, at a corner or a T, and `view` takes it away; a T has nothing to choose and a cross is only ever a butt; joins are allowed or
+/// choice (a corner with none is a butt, piece A259), with the joint's order; a joint's display (job
+/// 28.36, piece A215) is kept for each view apart from its kind, at a corner or a T, and `view`
+/// takes it away; a T has nothing to choose and a cross is only ever a butt; joins are allowed or
 /// not at each end; a wall's own wrapping goes over its type's and `type` takes it away; a wall
 /// type's wrapping is its text's version 2. Each is refused in words where it does not apply, and
 /// each is one undo.
@@ -1043,48 +1044,77 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
     assert_eq!(refused, "anna is working on this.");
     stack.later();
     // A mitre at a corner is kept, no wall running through: a corner with no choice is a butt
-    // (piece A259), so the mitre is a choice like any other.
+    // (piece A259), so the mitre is a choice like any other. It keeps the butt's order (W-2 named
+    // first), which a mitre does not draw.
     let mitre = json!({ "element": "W-1", "with": "W-2", "kind": "mitre" });
     stack.edit_as("ben", "wall.join", mitre).await.unwrap();
     assert_eq!(
         joining(&stack.record("W-1").await.unwrap()),
-        Some(json!({ "with": { "W-2": { "kind": "mitre" } } }))
+        Some(json!({ "with": { "W-2": { "first": "W-2", "kind": "mitre" } } }))
     );
     assert_eq!(
         filled_joins(&stack, "W-1").await["through"].get("W-2"),
         None
     );
-    // Its display, the Wall Joins tool's Don't clean join, is kept beside the kind, which stays;
-    // at a T too, where there is no kind to choose; `view` takes it away again.
+    // A mitre keeps the joint's order (the other program's Previous and Next stay on at a mitre,
+    // read 13 Dec 2026): the wall named first, kept by a later mitre that names none, and run
+    // through by a later butt; the mitre itself has no wall running through.
+    let order = json!({ "element": "W-1", "with": "W-2", "kind": "mitre", "first": "W-2" });
+    stack.edit_as("ben", "wall.join", order).await.unwrap();
+    let mitre = json!({ "element": "W-1", "with": "W-2", "kind": "mitre" });
+    stack.edit_as("ben", "wall.join", mitre).await.unwrap();
+    assert_eq!(
+        joining(&stack.record("W-1").await.unwrap()),
+        Some(json!({ "with": { "W-2": { "first": "W-2", "kind": "mitre" } } }))
+    );
+    assert_eq!(
+        filled_joins(&stack, "W-1").await["through"].get("W-2"),
+        None
+    );
+    // Its display, the Wall Joins tool's Don't clean join, is kept for the view it is set in
+    // (each view its own, read 13 Dec 2026), beside the kind, which stays; at a T too, where there
+    // is no kind to choose; `view` takes a view's away, and the joint's when none is left.
+    for (view, name) in [("V-1", "Plan one"), ("V-2", "Plan two")] {
+        let made = json!({ "view": view, "kind": "floor_plan", "name": name, "level": "L-g" });
+        stack.edit("view.create", made).await.unwrap();
+    }
     stack.later();
-    let shown = json!({ "element": "W-2", "with": "W-1", "display": "dont-clean" });
+    let shown = json!({ "element": "W-2", "with": "W-1", "display": "dont-clean", "view": "V-1" });
     undone_and_redone(&stack, "wall.join", shown).await;
     assert_eq!(
         joining(&stack.record("W-1").await.unwrap()),
         Some(json!({
-            "display": { "W-2": "dont-clean" },
-            "with": { "W-2": { "kind": "mitre" } }
+            "display": { "W-2": { "V-1": "dont-clean" } },
+            "with": { "W-2": { "first": "W-2", "kind": "mitre" } }
         }))
     );
-    let tee = json!({ "element": "W-3", "with": "W-1", "display": "clean" });
+    let other_view = json!({ "element": "W-1", "with": "W-2", "display": "clean", "view": "V-2" });
+    stack.edit("wall.join", other_view).await.unwrap();
+    let tee = json!({ "element": "W-3", "with": "W-1", "display": "clean", "view": "V-1" });
     stack.edit("wall.join", tee).await.unwrap();
     assert_eq!(
         joining(&stack.record("W-1").await.unwrap()).unwrap()["display"],
-        json!({ "W-2": "dont-clean", "W-3": "clean" })
+        json!({ "W-2": { "V-1": "dont-clean", "V-2": "clean" }, "W-3": { "V-1": "clean" } })
     );
-    let both = json!({ "element": "W-1", "with": "W-2", "kind": "butt", "first": "W-2", "display": "view" });
+    let both = json!({ "element": "W-1", "with": "W-2", "kind": "butt", "display": "view", "view": "V-1" });
     stack.edit("wall.join", both).await.unwrap();
     assert_eq!(
         joining(&stack.record("W-1").await.unwrap()),
         Some(json!({
-            "display": { "W-3": "clean" },
+            "display": { "W-2": { "V-2": "clean" }, "W-3": { "V-1": "clean" } },
             "with": { "W-2": { "first": "W-2", "kind": "butt" } }
         }))
     );
-    let undo = json!({ "element": "W-1", "with": "W-3", "display": "view" });
-    stack.edit("wall.join", undo).await.unwrap();
+    for (with, view) in [("W-2", "V-2"), ("W-3", "V-1")] {
+        let clear = json!({ "element": "W-1", "with": with, "display": "view", "view": view });
+        stack.edit("wall.join", clear).await.unwrap();
+    }
     let mitre = json!({ "element": "W-1", "with": "W-2", "kind": "mitre" });
     stack.edit("wall.join", mitre).await.unwrap();
+    assert_eq!(
+        joining(&stack.record("W-1").await.unwrap()),
+        Some(json!({ "with": { "W-2": { "first": "W-2", "kind": "mitre" } } }))
+    );
     // A cross is a butt, either wall first; W-2 keeps it.
     let cross = json!({ "element": "W-4", "with": "W-2", "kind": "butt", "first": "W-4" });
     undone_and_redone(&stack, "wall.join", cross).await;
@@ -1110,10 +1140,6 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
             "runs through is",
         ),
         (
-            json!({ "element": "W-1", "with": "W-2", "kind": "mitre", "first": "W-1" }),
-            "A mitre has no wall",
-        ),
-        (
             json!({ "element": "W-1", "with": "W-2", "kind": "glued" }),
             "not a kind of joint",
         ),
@@ -1126,16 +1152,32 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
             "needs a kind of joint or a display",
         ),
         (
-            json!({ "element": "W-1", "with": "W-2", "display": "tidy" }),
+            json!({ "element": "W-1", "with": "W-2", "display": "tidy", "view": "V-1" }),
             "not a display of a joint",
         ),
         (
-            json!({ "element": "W-1", "with": "W-2", "display": "clean", "first": "W-2" }),
+            json!({ "element": "W-1", "with": "W-2", "display": "clean", "first": "W-2", "view": "V-1" }),
             "chosen with a kind of joint",
         ),
         (
-            json!({ "element": "W-1", "with": "W-9", "display": "clean" }),
+            json!({ "element": "W-1", "with": "W-9", "display": "clean", "view": "V-1" }),
             "do not meet",
+        ),
+        (
+            json!({ "element": "W-1", "with": "W-2", "display": "clean" }),
+            "the view the display is for",
+        ),
+        (
+            json!({ "element": "W-1", "with": "W-2", "kind": "butt", "view": "V-1" }),
+            "A view is named with a display",
+        ),
+        (
+            json!({ "element": "W-1", "with": "W-2", "display": "clean", "view": "W-3" }),
+            "W-3 is not a view",
+        ),
+        (
+            json!({ "element": "W-1", "with": "W-2", "display": "clean", "view": "V-77" }),
+            "V-77 is not in this model",
         ),
     ] {
         let refused = stack.edit("wall.join", args.clone()).await.unwrap_err();

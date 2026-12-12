@@ -4,14 +4,19 @@
 // wall along its length (a T). A click picks it, and its panel changes it, each change one edit and
 // one undo step, which the plan redraws as the server builds it:
 //
-// - Previous and Next: which wall of a corner of two runs through (`wall.join` with `first`, the
-//   kind kept). A mitre has no wall that runs through, so there they are greyed.
-// - Butt, Mitre, Square off: the corner's kind (`wall.join` with `kind`). A T and a cross have no
-//   kind to choose (the server's joins make a T by its layers' priorities).
-// - Allow join, Disallow join: joins allowed or not at the ends of every wall at the joint, all in
-//   one edit (`wall.join.end` with `joint`).
-// - Display: the view's setting, Clean join, Don't clean join (`wall.join` with `display`), at a
-//   corner or a T of two walls; a joint not cleaned draws both walls whole along each other.
+// - Previous and Next: the joint's order at a corner of two, which wall comes first (`wall.join`
+//   with `first`, the kind kept): a butt or a square-off runs it through; a mitre keeps the order
+//   without drawing it (the other program's stay on at a mitre, read 13 Dec 2026).
+// - Butt, Mitre, Square off: the corner's kind (`wall.join` with `kind`). At a T only Butt, on:
+//   the server's joins make a T by its layers' priorities.
+// - Disallow join: joins disallowed at the end, at the joint, of the wall nearer the click (the
+//   other program disallows one wall's end, read 13 Dec 2026; which one its tool takes is to be
+//   confirmed), `wall.join.end`; Allow join allows every wall's end at the joint again, in one edit
+//   (`wall.join.end` with `joint`).
+// - Display: the view's setting, Clean join, Don't clean join, for the open view alone (`wall.join`
+//   with `display` and `view`; kept per joint and per view, as the other program keeps it). In a
+//   view that does not clean it, the joint line is drawn: the strokes the server lists for the
+//   joint (`joins.lines.uncleaned`), over the walls.
 //
 // What the panel shows is the walls' own records (each joint's choice is kept by the wall of the
 // lower ID) and, for which wall runs through, the server's filling (`joins.through`), so a corner
@@ -23,7 +28,7 @@
 
 import { register } from '../../core/registry.js';
 import { C, say } from '../../core/state.js';
-import { ARC, LAYERED } from '../../core/shapes.js';
+import { ARC, LAYERED, STEPS_PER_MM } from '../../core/shapes.js';
 import { hint, queueDraw, toModel } from '../../core/plan.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, problem } from '../../core/problems.js';
@@ -131,8 +136,12 @@ function stateOf(joint) {
   const kept = joiningOf(keeper);
   const kind = joint.along ? null : (kept.with?.[other]?.kind ?? 'butt');
   const through = C.elements.get(keeper)?.fill?.recipe?.args?.joins?.through?.[other] ?? null;
-  return { keeper, other, kind, through, display: kept.display?.[other] ?? 'view' };
+  const first = kept.with?.[other]?.first ?? null;
+  return { keeper, other, kind, through, first };
 }
+
+/** The open view's display of a joint of two: `view` where it keeps none. */
+const shownIn = (state) => (C.openView ? (joiningOf(state.keeper).display?.[state.other]?.[C.openView] ?? 'view') : 'view');
 
 /** Whether joins are allowed at every end of the joint, as each wall's record keeps it. */
 const allowed = (joint) => joint.ends.every((end) => !(joiningOf(end.id).disallow ?? []).includes(end.at));
@@ -144,7 +153,8 @@ function place(at, event) {
     say('Click where walls meet: a corner, or a wall’s end against another wall.');
     return;
   }
-  S.pend = { wallJoint: joint };
+  const near = event ? toModel(event) : at;
+  S.pend = { wallJoint: { ...joint, clicked: [near.x, near.y] } };
   hover = null;
   refreshSide();
   queueDraw();
@@ -179,29 +189,73 @@ function sendJoin(args) {
   manage('wall.join', { element: state.keeper, with: state.other, ...args }, WHERE);
 }
 
+/** The wall that comes first at a corner of two now: its kept order, else the one the server runs through, else the keeper. */
+const firstOf = (state) => state.first ?? state.through ?? state.keeper;
+
 ACT.walljoinkind = (button) => {
   const state = picked() && stateOf(picked());
   if (!state?.kind) return;
-  const kind = button.dataset.a;
-  sendJoin(kind === 'mitre' ? { kind } : { kind, first: state.through ?? state.keeper });
+  sendJoin({ kind: button.dataset.a, first: firstOf(state) });
 };
 
-// Previous and Next: at a corner of two walls, the other wall runs through.
+// Previous and Next: at a corner of two walls, the other wall comes first.
 ACT.walljoinorder = () => {
   const state = picked() && stateOf(picked());
-  if (!state?.kind || state.kind === 'mitre') return;
-  const now = state.through ?? state.keeper;
-  sendJoin({ kind: state.kind, first: now === state.keeper ? state.other : state.keeper });
+  if (!state?.kind) return;
+  sendJoin({ kind: state.kind, first: firstOf(state) === state.keeper ? state.other : state.keeper });
 };
+
+/** Of the walls whose ends are at the joint, the one whose line is nearer the click. */
+function endNearer(joint) {
+  const [cx, cy] = joint.clicked ?? joint.at;
+  let best = null;
+  for (const end of joint.ends) {
+    const ends = endsOf(C.elements.get(end.id)?.el);
+    if (!ends) continue;
+    const [a, b] = [ends[0].mm, ends[1].mm];
+    const run = [b[0] - a[0], b[1] - a[1]];
+    const span = run[0] * run[0] + run[1] * run[1] || 1;
+    const t = Math.max(0, Math.min(1, ((cx - a[0]) * run[0] + (cy - a[1]) * run[1]) / span));
+    const d = Math.hypot(a[0] + t * run[0] - cx, a[1] + t * run[1] - cy);
+    if (!best || d < best.d) best = { d, end };
+  }
+  return best?.end ?? null;
+}
 
 ACT.walljoinallow = (button) => {
   const joint = picked();
   if (!joint) return;
-  const ends = joint.ends.map((end) => ({ element: end.id, at: end.at }));
-  manage('wall.join.end', { joint: ends, allow: button.dataset.a === 'allow' }, WHERE);
+  if (button.dataset.a === 'allow') {
+    const ends = joint.ends.map((end) => ({ element: end.id, at: end.at }));
+    manage('wall.join.end', { joint: ends, allow: true }, WHERE);
+    return;
+  }
+  const end = endNearer(joint);
+  if (end) manage('wall.join.end', { element: end.id, at: end.at, allow: false }, WHERE);
 };
 
-CHG.walljoindisplay = (control) => sendJoin({ display: control.value });
+CHG.walljoindisplay = (control) => {
+  if (C.openView) sendJoin({ display: control.value, view: C.openView });
+};
+
+/** The joint lines of the open view: each joint it does not clean, the strokes the server lists for it. */
+function jointLines() {
+  if (S.screen !== 'plan' || !C.openView) return '';
+  let d = '';
+  for (const piece of C.elements.values()) {
+    if (!isWall(piece)) continue;
+    const listed = piece.fill?.recipe?.args?.joins?.lines?.uncleaned;
+    if (!listed) continue;
+    const { x, y } = piece.el.placement;
+    for (const [other, strokes] of Object.entries(listed)) {
+      const [keeper, with_] = piece.el.id <= other ? [piece.el.id, other] : [other, piece.el.id];
+      if (joiningOf(keeper).display?.[with_]?.[C.openView] !== 'dont-clean') continue;
+      const mm = (text) => Number(String(text).split(':').pop()) / STEPS_PER_MM;
+      for (const [[ax, ay], [bx, by]] of strokes) d += `M${n0(x + mm(ax))},${n0(y + mm(ay))}L${n0(x + mm(bx))},${n0(y + mm(by))}`;
+    }
+  }
+  return d ? `<path class="ln body-line" data-wall-uncleaned="${esc(C.openView)}" d="${d}" fill="none"/>` : '';
+}
 
 /** A button of the panel, pressed or greyed as given. */
 const button = (act, a, words, { pressed = false, disabled = false } = {}) =>
@@ -218,25 +272,32 @@ function jointPanel() {
   const names = wallsOf(joint).map((id) => esc(C.elements.get(id)?.el.name ?? id)).join(', ');
   const state = stateOf(joint);
   const kind = state?.kind ?? null;
-  const ordered = Boolean(kind) && kind !== 'mitre';
+  const ordered = Boolean(kind);
   let rows = prow('Walls', `<span data-wall-joins-walls="${esc(wallsOf(joint).join(','))}">${names}</span>`);
   rows += prow(
     'Order',
     button('walljoinorder', 'previous', 'Previous', { disabled: !ordered }) + ' ' + button('walljoinorder', 'next', 'Next', { disabled: !ordered }) +
+      (ordered ? ` <span class="faint" data-wall-joins-first="${esc(firstOf(state))}">${esc(C.elements.get(firstOf(state))?.el.name ?? firstOf(state))} first</span>` : '') +
       (state?.through ? ` <span class="faint" data-wall-joins-through="${esc(state.through)}">${esc(C.elements.get(state.through)?.el.name ?? state.through)} runs through</span>` : ''),
   );
   rows += prow(
     'Kind',
     ['butt', 'mitre', 'square-off']
-      .map((k) => button('walljoinkind', k, { butt: 'Butt', mitre: 'Mitre', 'square-off': 'Square off' }[k], { pressed: kind === k, disabled: !kind }))
+      .map((k) =>
+        button('walljoinkind', k, { butt: 'Butt', mitre: 'Mitre', 'square-off': 'Square off' }[k], {
+          // A T is a butt, on, and nothing else (the other program's, read 13 Dec 2026).
+          pressed: kind === k || (joint.along && k === 'butt'),
+          disabled: !kind && !(joint.along && k === 'butt'),
+        }),
+      )
       .join(' '),
   );
   const joins = allowed(joint);
   rows += prow('Joins', button('walljoinallow', 'allow', 'Allow join', { pressed: joins }) + ' ' + button('walljoinallow', 'disallow', 'Disallow join', { pressed: !joins }));
-  const shown = state?.display ?? 'view';
+  const shown = state ? shownIn(state) : 'view';
   rows += prow(
     'Display',
-    `<select class="inp" data-chg="walljoindisplay" data-key="wall-joins-display" aria-label="Display"${state ? '' : ' disabled'}>${[
+    `<select class="inp" data-chg="walljoindisplay" data-key="wall-joins-display" aria-label="Display in this view"${state && C.openView ? '' : ' disabled'}>${[
       ['view', 'Use view setting'],
       ['clean', 'Clean join'],
       ['dont-clean', 'Don’t clean join'],
@@ -244,7 +305,11 @@ function jointPanel() {
       .map(([value, words]) => `<option value="${value}"${shown === value ? ' selected' : ''}>${words}</option>`)
       .join('')}</select>`,
   );
-  const note = state ? '' : '<div class="pad faint" data-wall-joins-note>Three or more walls at one point: only Allow join and Disallow join here yet.</div>';
+  const note = !state
+    ? '<div class="pad faint" data-wall-joins-note>Three or more walls at one point: only Allow join and Disallow join here yet.</div>'
+    : C.openView
+      ? ''
+      : '<div class="pad faint" data-wall-joins-note>Display is kept for each of the model’s views: open one of its plans to set it.</div>';
   return `${head}<table class="props" data-wall-joins="${joint.at.map(n0).join(',')}">${rows}</table>${note}${problem(WHERE)}`;
 }
 
@@ -272,7 +337,7 @@ function geometryRibbon(config) {
 register.tools({ id: TOOL, discipline: 'architecture', order: 210, place, commands: ['wall.join', 'wall.join.end'] });
 register.ribbons({ id: TOOL, order: 1170, ribbon: geometryRibbon });
 register.palettes({ id: TOOL, order: 270, palette: jointPanel });
-register.layers({ id: TOOL, order: 92, over: (scale) => squares(scale) });
+register.layers({ id: TOOL, order: 92, over: (scale) => jointLines() + squares(scale) });
 register.hints({
   id: TOOL,
   order: 290,

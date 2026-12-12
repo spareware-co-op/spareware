@@ -994,12 +994,13 @@ fn strokes(joins: &Json) -> Vec<Json> {
 }
 
 /// Through the log (job 28.36, piece A215): an L of two walls of one type is cleaned in plan, no
-/// line between them; with Don't clean join kept for the joint (by W-1, the keeper), both walls'
-/// plans stroke every edge of their pieces along the other, and the joint itself is as made;
-/// Clean join is drawn as the view's setting draws it, and so is a display kept by the wall that
-/// is not the keeper (it is not read).
+/// line between them. With Don't clean join kept for the joint in view V-1 (by W-1, the keeper),
+/// each wall's filling also lists, under `lines.uncleaned` by the other wall, the strokes that view
+/// adds, none of them a stroke it draws cleaned; its joint, solids and cleaned lines are as they
+/// were, since another view still draws it clean. Clean join in every view lists nothing, and
+/// neither does a display kept by the wall that is not the keeper (it is not read).
 #[tokio::test]
-async fn a_joint_not_cleaned_strokes_both_walls_whole_in_plan() {
+async fn a_joint_not_cleaned_in_a_view_lists_the_strokes_it_adds() {
     let stack = Stack::new().await;
     let context = context();
     stack
@@ -1019,7 +1020,7 @@ async fn a_joint_not_cleaned_strokes_both_walls_whole_in_plan() {
             };
             holder.recipe.args.insert(
                 "joining".to_owned(),
-                json!({ "display": { other: display } }),
+                json!({ "display": { other: { "V-1": display } } }),
             );
         }
         (one, two)
@@ -1029,22 +1030,35 @@ async fn a_joint_not_cleaned_strokes_both_walls_whole_in_plan() {
     stack.put(&two).await;
     let clean = [stack.joins("W-1").await, stack.joins("W-2").await];
     assert_eq!(clean[0]["with"], json!(["W-2"]), "{}", clean[0]);
+    assert!(clean.iter().all(|j| j["lines"].get("uncleaned").is_none()));
 
     let (one, _) = shown(Some("dont-clean"), true);
     stack.put(&one).await;
     let whole = [stack.joins("W-1").await, stack.joins("W-2").await];
-    for (k, (was, now)) in clean.iter().zip(&whole).enumerate() {
+    for (k, ((was, now), other)) in clean.iter().zip(&whole).zip(["W-2", "W-1"]).enumerate() {
         assert_eq!(
             now["layers"], was["layers"],
             "wall {k}: the joint is as made"
         );
         assert_eq!(now["solid"], was["solid"], "wall {k}: its solids too");
-        let (was, now) = (strokes(was), strokes(now));
+        assert_eq!(
+            strokes(now),
+            strokes(was),
+            "wall {k}: its cleaned lines too"
+        );
+        let more = now["lines"]["uncleaned"][other]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let drawn = strokes(was);
         assert!(
-            now.len() > was.len() && was.iter().all(|s| now.contains(s)),
-            "wall {k}: every cleaned stroke and more ({} then {})",
-            was.len(),
-            now.len()
+            !more.is_empty() && more.iter().all(|s| !drawn.contains(s)),
+            "wall {k}: the strokes the view adds, none already drawn: {more:?}"
+        );
+        assert_eq!(
+            now["lines"]["uncleaned"].as_object().map(|m| m.len()),
+            Some(1),
+            "wall {k}: only that joint"
         );
     }
 
@@ -1053,7 +1067,7 @@ async fn a_joint_not_cleaned_strokes_both_walls_whole_in_plan() {
     assert_eq!(
         [stack.joins("W-1").await, stack.joins("W-2").await],
         clean,
-        "Clean join is the view's setting"
+        "Clean join in every view adds nothing"
     );
     let (one, two) = shown(Some("dont-clean"), false);
     stack.put(&one).await;
