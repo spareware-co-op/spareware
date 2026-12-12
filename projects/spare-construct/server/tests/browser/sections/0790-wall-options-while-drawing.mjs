@@ -148,10 +148,9 @@ await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="archi
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 await anna.locator('#pv-side [data-key="wall-offset"]').fill('300 mm');
 await anna.locator('#pv-side [data-key="wall-offset"]').press('Enter');
-check(
-  (await anna.locator('#pv-side select[data-key="wall-top"]').inputValue()) === woAbove.level,
-  'the top is the level above',
-);
+// The top kept from an earlier section may be a height: Anna picks the level above.
+await anna.selectOption('#pv-side select[data-key="wall-top"]', woAbove.level);
+await anna.waitForSelector('#pv-side [data-key="wall-top-offset"]');
 await anna.locator('#pv-side [data-key="wall-top-offset"]').fill('-200 mm');
 await anna.locator('#pv-side [data-key="wall-top-offset"]').press('Enter');
 await anna.selectOption('#pv-side [data-key="wall-line"]', 'exterior-finish-face');
