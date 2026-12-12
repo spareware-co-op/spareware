@@ -122,6 +122,9 @@ export const READS = [
   { by: `${CONSTRUCT}crates/construct-families/tests/content_library.rs`, reads: [`${CONSTRUCT}library/`] },
   // The page's and the demo's files, and the vendored libraries with their sums.
   { by: `${CONSTRUCT}server/tests/hosting.rs`, reads: [`${CONSTRUCT}app/`, `${CONSTRUCT}demo/`, 'design/vendor/'] },
+  // The starter templates' files, which the template tests list to know what the server should.
+  { by: `${CONSTRUCT}server/src/templates.rs`, reads: [`${CONSTRUCT}library/templates/`] },
+  { by: `${CONSTRUCT}server/tests/projects_and_models.rs`, reads: [`${CONSTRUCT}library/templates/`] },
   // The page's files, and the sources it holds the page's swaps to.
   {
     by: `${CONSTRUCT}server/tests/swap.rs`,

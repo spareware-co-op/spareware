@@ -67,7 +67,7 @@ impl<K: Kv> Commands<K> for DirectoryCommands<K> {
         if people::handles(&edit.cmd) {
             people::apply(txn, context, edit).await
         } else {
-            spaces::apply(txn, edit).await
+            spaces::apply(txn, context, edit).await
         }
     }
 }

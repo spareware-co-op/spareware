@@ -1,0 +1,6 @@
+{
+  "name": "No template",
+  "about": "An empty model: a level is made when something is first drawn on it, and the wall tool makes the standard wall types when it is first used.",
+  "order": 90,
+  "steps": []
+}

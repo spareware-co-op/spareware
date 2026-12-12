@@ -149,6 +149,16 @@ impl<K: Kv, D: Decider> Commands<K> for ProjectCommands<K, D> {
                 }
                 Err(reason) => return Ok(Err(reason)),
             },
+            // A model is renamed by whoever may edit it; it goes to the bin and back by its
+            // team's say (access.cedar).
+            "model.rename" => {
+                self.allowed(person, "model.edit", Target::Model(project, &edit.target))
+                    .await?
+            }
+            "model.delete" | "model.restore" => {
+                let model = Target::Model(project, &edit.target);
+                self.allowed(person, &edit.cmd, model).await?
+            }
             "package.publish" => match read::<Publish>(edit) {
                 Ok(args) => {
                     let team = Target::Team(project, &args.team);

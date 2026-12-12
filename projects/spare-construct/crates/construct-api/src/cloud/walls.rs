@@ -178,6 +178,15 @@ impl Tool for WallTool {
         construct_schedules::WALL_VOLUME,
     ];
 
+    /// construct-walls' default wall types, each through `wall.type.create`
+    /// ([`default_type_args`]).
+    fn starters() -> Result<Vec<(&'static str, serde_json::Value)>, String> {
+        Ok(default_type_args()?
+            .into_iter()
+            .map(|args| ("wall.type.create", args))
+            .collect())
+    }
+
     async fn apply<T: Txn>(
         txn: &mut T,
         project: &Id,

@@ -2,7 +2,7 @@
 namespace Spare {
   entity Directory;
   entity Hub { permits: Set<Hub> };
-  entity Project { hub: Hub };
+  entity Project { hub: Hub, binned: Bool };
   entity Team { project: Project };
   entity Folder { team: Team, kind: String };
   entity Model { folder: Folder };
@@ -14,7 +14,7 @@ namespace Spare {
   action "hub.open" appliesTo { principal: Person, resource: Hub };
   action "project.open" appliesTo { principal: Person, resource: Project };
   action "folder.open" appliesTo { principal: Person, resource: Folder };
-  action "model.read", "model.edit", "model.link", "document.checkpoint" appliesTo {
+  action "model.read", "model.edit", "model.link", "model.delete", "model.restore", "document.checkpoint" appliesTo {
     principal: Person,
     resource: Model
   };
