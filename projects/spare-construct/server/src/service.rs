@@ -7,7 +7,7 @@ use crate::directory::DirectoryCommands;
 use crate::plan::{
     Drawer, Held, HostedOn, Opened, PlanCrop, SectionAsk, Skipped, ToDraw, ViewLooks,
 };
-use crate::shapes::{self, fresh_client};
+use crate::shapes::{self, CHECKPOINT, fresh_client};
 use construct_api::cloud::spaces::folders;
 use construct_api::cloud::text::FontMetrics;
 use construct_api::cloud::{self, ProjectCommands, Target};
@@ -65,6 +65,33 @@ pub enum Refusal {
     /// The store failed.
     #[error(transparent)]
     Failed(#[from] StoreError),
+}
+
+/// How many log entries [`last_change`] reads at a time, walking back from the head.
+const LOG_STEP: u64 = 16;
+
+/// The newest entry at or before `head` that changes records: the head itself unless the last
+/// entries are the shape keeper's checkpoints (src/shapes.rs), which change none. A filling read
+/// after the checkpoint that covers its own edit is the same filling as one read before it, so it
+/// is reported at the edit: a page compares an element with a checkpoint only when its filling is
+/// from no later than the checkpoint's point (app/core/shapes.js), and one reported at the
+/// checkpoint's own number was compared with no checkpoint until another edit came (section 0080,
+/// Ben's page waited 15 s for a comparison: runs 47744253278, 48954763269).
+async fn last_change<R: Reader>(
+    reader: &mut R,
+    scope: &Scope,
+    head: u64,
+) -> Result<u64, StoreError> {
+    let mut to = head;
+    while to > 0 {
+        let from = to.saturating_sub(LOG_STEP);
+        let entries = read_log(reader, scope, from, to).await?;
+        if let Some(entry) = entries.iter().rev().find(|entry| entry.cmd != CHECKPOINT) {
+            return Ok(entry.seq);
+        }
+        to = from;
+    }
+    Ok(0)
 }
 
 const NO_ACCESS: &str = "You don't have access to this.";
@@ -1422,6 +1449,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         let head = read_row::<u64, _>(&mut snapshot, &scope.head())
             .await?
             .unwrap_or(0);
+        let head = last_change(&mut snapshot, &scope, head).await?;
         let Some((_, record)) =
             records::read_element(&mut snapshot, project, model, element).await?
         else {
@@ -2510,5 +2538,64 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         let mut snapshot = self.kv.snapshot().await?;
         let scope = Scope::Project(project.clone());
         Ok(read_log(&mut snapshot, &scope, from, to).await?)
+    }
+}
+
+#[cfg(test)]
+mod last_change_tests {
+    use super::{CHECKPOINT, LOG_STEP, last_change};
+    use kit_core::Id;
+    use kit_ops::{Edit, Entry};
+    use kit_store::memory::Memory;
+    use kit_store::{Kv, Scope, Txn};
+    use serde_json::json;
+
+    fn i(text: &str) -> Id {
+        Id::parse(text).unwrap()
+    }
+
+    /// A log whose entries are edits where `edit` says and checkpoints elsewhere, and the newest
+    /// change [`last_change`] finds from its head.
+    async fn found(entries: u64, edit: impl Fn(u64) -> bool) -> u64 {
+        let store = Memory::new();
+        let scope = Scope::Project(i("p"));
+        let mut txn = store.begin().await.unwrap();
+        for seq in 1..=entries {
+            let cmd = if edit(seq) { "wall.draw" } else { CHECKPOINT };
+            let made = Edit {
+                person: i("anna"),
+                client: i("tab-1"),
+                counter: seq,
+                base: 0,
+                target: i("model"),
+                cmd: cmd.to_owned(),
+                args: json!({}),
+                author_ms: 0,
+            };
+            let entry = Entry::new(seq, &made, 1, 0, Vec::new(), Vec::new(), None);
+            txn.put(scope.log(seq), entry.encode()).await.unwrap();
+        }
+        txn.commit().await.unwrap();
+        let mut snapshot = store.snapshot().await.unwrap();
+        last_change(&mut snapshot, &scope, entries).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_newest_change_is_found_behind_the_checkpoints() {
+        // An edit at the head is the head.
+        assert_eq!(found(3, |_| true).await, 3);
+        // Behind one checkpoint, and behind more checkpoints than one read takes.
+        assert_eq!(found(5, |seq| seq <= 4).await, 4);
+        let many = 2 * LOG_STEP + 7;
+        assert_eq!(found(many, |seq| seq == 1).await, 1);
+        // An edit at the edge of a read, and one just past it.
+        assert_eq!(found(2 * LOG_STEP, |seq| seq <= LOG_STEP).await, LOG_STEP);
+        assert_eq!(
+            found(2 * LOG_STEP, |seq| seq <= LOG_STEP + 1).await,
+            LOG_STEP + 1
+        );
+        // A log of checkpoints alone, and none.
+        assert_eq!(found(LOG_STEP + 3, |_| false).await, 0);
+        assert_eq!(found(0, |_| true).await, 0);
     }
 }

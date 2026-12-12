@@ -11,8 +11,8 @@
 //! | `modify.rotate` | `elements`, `about`, `angle`, or `from` and `to`; `copy` | Each turned about `about`; with `copy`, a turned copy of each instead |
 //! | `modify.mirror` | `elements`, `line`; `copy` | Each mirrored about `line`; with `copy`, a mirrored copy of each instead |
 //! | `modify.array` | `elements`, `copy`, `count`, and `spacing` or `span` (linear), or `about` with `angle` or `sweep` (radial) | `count - 1` copies of each, every one a plain element |
-//! | `modify.align` | `elements`, `reference`, `line` | Each moved square to `reference` by what takes `line` onto it |
-//! | `modify.offset` | `elements`, `line`, `distance`, `toward`; `copy` | Each moved square to `line` by `distance`, to the side `toward` is on; with `copy`, a copy of each there instead |
+//! | `modify.align` | `elements`, `reference`, `line`; or one wall, `reference`, `end` | Each moved square to `reference` by what takes `line` onto it; with `end` (`start` or `end`), that end of the wall alone, along its line onto `reference`, the walls joined there with it |
+//! | `modify.offset` | `elements`, `line`, `distance`, `toward`; `copy`; or `chain: true` and no line | Each moved square to `line` by `distance`, to the side `toward` is on; with `copy`, a copy of each there instead; with `chain`, the walls named (the picked one first) as one chain, each square to its own line, the corners where the moved lines meet |
 //!
 //! `elements` is a list of element IDs. A point (`by`, `about`, `spacing`, `span`, `from`, `to`)
 //! is `[x, y]` as typed lengths (`["1200 mm", "0"]`); `line` is two points; `angle` and `sweep`
@@ -61,7 +61,7 @@ use construct_model::element::Element;
 use construct_model::keys::Place as ModelPlace;
 use construct_model::rows::Model;
 use construct_modify::{Copies, Hand, Motion, Plan, Request, Sense, Steps, Turn, hands_of, plan};
-use construct_modify::{align, array};
+use construct_modify::{align, array, chain, ends};
 use construct_params::{Angle, Definition, Holder, Kind, Units, Value};
 use construct_regen::families::{self as placed, FamilySource, Instance};
 use construct_regen::hosting::{self as seated, Hosting};
@@ -134,6 +134,8 @@ struct Args {
     span: Option<[String; 2]>,
     sweep: Option<String>,
     reference: Option<[[String; 2]; 2]>,
+    end: Option<String>,
+    chain: Option<bool>,
     distance: Option<String>,
     toward: Option<[String; 2]>,
 }
@@ -396,6 +398,32 @@ pub async fn apply<T: Txn>(
         Ok(selection) => selection,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    if edit.cmd == ALIGN
+        && let Some(end) = &args.end
+    {
+        return align_end(
+            txn, project, context, edit, claim_ms, &args, &selection, end,
+        )
+        .await;
+    }
+    // `end` is the align's own: every other command refuses it, as it refused any field it does
+    // not take before the align of an end shared these arguments.
+    if args.end.is_some() {
+        return Ok(Err(format!(
+            "{} takes no end: only {ALIGN} moves a wall's end on its own.",
+            edit.cmd
+        )));
+    }
+    // `chain` is the offset's own, refused by every other command the same way.
+    if args.chain.is_some() && edit.cmd != OFFSET {
+        return Ok(Err(format!(
+            "{} takes no chain: only {OFFSET} offsets a chain of walls.",
+            edit.cmd
+        )));
+    }
+    if edit.cmd == OFFSET && args.chain == Some(true) {
+        return offset_chain(txn, project, context, edit, claim_ms, &args, &selection).await;
+    }
     let request = match request(&edit.cmd, &args) {
         Ok(request) => request,
         Err(refusal) => return Ok(Err(refusal)),
@@ -411,6 +439,120 @@ pub async fn apply<T: Txn>(
                 return Err(refusal);
             }
             plan(model, &selection, &request, sense).map_err(why)
+        },
+    )
+    .await
+}
+
+/// A wall's end aligned on its own (plan job 25.6, piece A212): `end` is `start` or `end` of the one
+/// wall named, moved along the wall's line until its end face lies on `reference`, the walls
+/// joined there with it (construct-modify's `ends::end_aligned`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "apply's own arguments, passed on, and the three this reads from them"
+)]
+async fn align_end<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    context: &Ordered<'_>,
+    edit: &Edit,
+    claim_ms: u64,
+    args: &Args,
+    selection: &[Id],
+    end: &str,
+) -> Answer {
+    let which = match end {
+        "start" => 0,
+        "end" => 1,
+        other => {
+            return Ok(Err(format!(
+                "A wall's end is its start or its end, not {other:?}."
+            )));
+        }
+    };
+    let [wall] = selection else {
+        return Ok(Err(format!(
+            "{ALIGN} aligns one wall's end at a time: name one wall."
+        )));
+    };
+    if args.line.is_some() || args.copy.is_some() {
+        return Ok(Err(format!(
+            "{ALIGN} of a wall's end aligns the end's own face and makes no copy: give no line and \
+             no copy."
+        )));
+    }
+    let reference = match line_of(args.reference.as_ref(), "a reference line") {
+        Ok(reference) => reference,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let wall = wall.clone();
+    apply_planned(
+        txn,
+        project,
+        edit,
+        context.now_ms,
+        claim_ms,
+        move |model, _| ends::end_aligned(model, &wall, which, reference).map_err(why),
+    )
+    .await
+}
+
+/// A chain of joined walls offset at once (plan job 25.6, piece A214): `elements` the walls of the
+/// chain, the one picked first, each square to its own line by `distance` to the side `toward` is
+/// on of the picked one, the corners where the moved lines meet; with `copy`, copies of them and of
+/// what they host (construct-modify's `chain::offset_chain`).
+async fn offset_chain<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    context: &Ordered<'_>,
+    edit: &Edit,
+    claim_ms: u64,
+    args: &Args,
+    selection: &[Id],
+) -> Answer {
+    let Some(picked) = selection.first().cloned() else {
+        return Ok(Err("Which walls? Name at least one.".to_owned()));
+    };
+    if args.line.is_some() {
+        return Ok(Err(format!(
+            "{OFFSET} of a chain offsets each wall from its own line: give no line."
+        )));
+    }
+    let given = (|| -> Result<(i64, Steps), String> {
+        let typed = args
+            .distance
+            .as_ref()
+            .ok_or_else(|| "This command needs a distance.".to_owned())?;
+        let distance = hosting::length("The distance", typed)?.steps();
+        let toward = point(args.toward.as_ref(), "a point on the side to offset to")?;
+        Ok((distance, toward))
+    })();
+    let (distance, toward) = match given {
+        Ok(given) => given,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if distance <= 0 {
+        return Ok(Err(why(construct_modify::ModifyError::NoDistance)));
+    }
+    let walls = selection.to_vec();
+    let copy = args.copy.clone();
+    apply_planned(
+        txn,
+        project,
+        edit,
+        context.now_ms,
+        claim_ms,
+        move |model, sense| {
+            chain::offset_chain(
+                model,
+                sense,
+                &picked,
+                &walls,
+                distance,
+                toward,
+                copy.as_deref(),
+            )
+            .map_err(why)
         },
     )
     .await

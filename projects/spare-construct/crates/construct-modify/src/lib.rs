@@ -44,6 +44,8 @@
 //! - **Align and offset** ([`align`], plan job 25.6): the move that takes a line of an element
 //!   square onto a parallel reference line, and the move square to a line by a distance to a
 //!   side, each a plain move rounded once to the nearest step, so what follows is as for a move.
+//! - **A chain of walls offset at once** ([`chain`], piece A214): each wall square to its own line,
+//!   the corners where the moved lines meet, moved or copied with what the walls host.
 //! - **Refused by name only what cannot be built**: a point past the model's limit (2^40 - 1 steps,
 //!   171.8 km), a block or an older box off the axes or off whole millimetres, an arc by a motion
 //!   whose angles are no whole number of angle units, a hosted element moved off its host.
@@ -61,6 +63,7 @@
 
 pub mod align;
 pub mod array;
+pub mod chain;
 pub mod ends;
 pub mod error;
 pub mod exact;
