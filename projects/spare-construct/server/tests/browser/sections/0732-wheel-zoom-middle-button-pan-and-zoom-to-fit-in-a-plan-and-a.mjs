@@ -416,8 +416,23 @@ const nvMag = () =>
   }, nvSvg);
 // As close as the zoom was judged before (1e-6 at about 5 times, the zooms these boxes give).
 const nvNear = (a, b) => Math.abs(a / b - 1) < 2e-7;
-// ZR to the box between two screen points: how near the plan will be, and the model point at its middle.
+// The plan settled: Anna has nothing unsent, every entry her page heard is applied, and no element
+// is being filled again. Earlier sections leave elements whose loads and asks again can still be
+// coming, and each that lands can change the plan's fit box, and with it the scale ZR zooms from
+// (a box measured before it and zoomed after it does not match).
+const nvSettled = (page) =>
+  page.waitForFunction(
+    () =>
+      window.spare.pending.length === 0 &&
+      [...window.spare.applying.values()].every((seqs) => seqs.size === 0) &&
+      ![...window.spare.elements.values()].some((piece) => piece.filling),
+    null,
+    { timeout: 30000 },
+  );
+// ZR to the box between two screen points: how near the plan will be, and the model point at its
+// middle, measured on a settled plan.
 const nvRegionOf = async ([first, second]) => {
+  await nvSettled(anna);
   const [a, b] = [await nvUnder(anna, first), await nvUnder(anna, second)];
   const now = await anna.evaluate((sel) => {
     const drawing = document.querySelector(sel).getBoundingClientRect();
@@ -429,7 +444,15 @@ const nvRegionOf = async ([first, second]) => {
   return { mag: (mag * zoom) / now.zoom, middle: [(a.x + b.x) / 2, (a.y + b.y) / 2] };
 };
 // Waits until the plan is shown as near as `region` says.
-const nvZoomedToRegion = (region) => until(nvMag, (mag) => nvNear(mag, region.mag), `the plan is zoomed to the box (${region.mag} px a mm)`);
+const nvZoomedToRegion = async (region) => {
+  let mag = null;
+  for (let tries = 0; tries < 60; tries += 1) {
+    mag = await nvMag();
+    if (nvNear(mag, region.mag)) return mag;
+    await ben.waitForTimeout(100);
+  }
+  throw new Error(`FAILED: the plan is zoomed to the box (${region.mag} px a mm; it shows ${mag} px a mm)`);
+};
 // Whether the plan shows a region: how near, and its viewBox's middle at the region's.
 const nvShowsRegion = async (region) => {
   const [x, y, w, h] = await nvBox(anna);
@@ -669,6 +692,7 @@ await nvType('zf');
 await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
 
 // ZR over a section mark: the presses pick no mark and open no section, a double click on it neither.
+await nvSettled(anna);
 const nvMarkHead = await boxOf(anna.locator(`g.secmark[data-section="${nvSection.view}"] [data-section-head]`), "the wheel section's head");
 const nvOnMark = [Math.round(nvMarkHead.x + nvMarkHead.width / 2), Math.round(nvMarkHead.y + nvMarkHead.height / 2)];
 const nvMarkRegion = await nvRegionOf([nvOnMark, [nvOnMark[0] + 90, nvOnMark[1] + 60]]);
@@ -706,7 +730,37 @@ await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForFunction(() => S.tool === 'wall');
 const nvWallsBefore = await anna.evaluate(() => [...window.spare.elements.keys()]);
-const nvWallFrom = await nvOnPlan(anna, 2500, 2500);
+// Where nothing is drawn: a 3 m run of Level 1 whose line, and 300 mm to each side of it, show the
+// paper alone, so neither click lands on what earlier sections left there (a door's outline took
+// the end click once, and the wall tool picks or snaps to what is under it).
+await nvSettled(anna);
+const nvFree = await anna.evaluate((sel) => {
+  const svg = document.querySelector(sel);
+  const ctm = svg.getScreenCTM();
+  const [bx, by, bw, bh] = VB[S.view];
+  const bare = (mx, my) => {
+    const at = new DOMPoint(mx, my).matrixTransform(ctm);
+    const under = document.elementFromPoint(at.x, at.y);
+    return under === svg || Boolean(under?.classList?.contains('paper'));
+  };
+  const step = (v) => Math.round(v / 100) * 100;
+  for (let fy = 0.2; fy <= 0.8; fy += 0.05) {
+    for (let fx = 0.05; fx <= 0.6; fx += 0.05) {
+      const y = step(by + bh * fy);
+      const x0 = step(bx + bw * fx);
+      const x1 = x0 + 3000;
+      let ok = x1 < bx + bw;
+      for (let t = 0; ok && t <= 1; t += 0.02) {
+        const x = x0 + (x1 - x0) * t;
+        ok = bare(x, y) && bare(x, y - 300) && bare(x, y + 300);
+      }
+      if (ok) return [[x0, y], [x1, y]];
+    }
+  }
+  return null;
+}, nvSvg);
+check(nvFree !== null, `Level 1 has a 3 m run where nothing is drawn for the wall (${JSON.stringify(nvFree)})`);
+const nvWallFrom = await nvOnPlan(anna, ...nvFree[0]);
 await anna.mouse.click(nvWallFrom.x, nvWallFrom.y);
 await anna.waitForFunction(() => Boolean(S.pend));
 const nvMidDraw = await nvBox(anna);
@@ -720,7 +774,7 @@ check(
   'a middle drag mid-draw pans the plan, and the wall being drawn waits for its end',
 );
 await nvFrame(anna);
-const nvWallTo = await nvOnPlan(anna, 5500, 2500);
+const nvWallTo = await nvOnPlan(anna, ...nvFree[1]);
 await anna.mouse.click(nvWallTo.x, nvWallTo.y);
 // What the wall tool holds once the click is heard: the wall is sent, or why not.
 let nvEnded = null;
@@ -750,7 +804,10 @@ const nvWallEnds = await anna.evaluate(
   nvWallId,
 );
 check(
-  Math.abs(nvWallEnds[0][0] - 2500) <= 5 && Math.abs(nvWallEnds[0][1] - 2500) <= 5 && Math.abs(nvWallEnds[1][0] - 5500) <= 5 && Math.abs(nvWallEnds[1][1] - 2500) <= 5,
+  Math.abs(nvWallEnds[0][0] - nvFree[0][0]) <= 5 &&
+    Math.abs(nvWallEnds[0][1] - nvFree[0][1]) <= 5 &&
+    Math.abs(nvWallEnds[1][0] - nvFree[1][0]) <= 5 &&
+    Math.abs(nvWallEnds[1][1] - nvFree[1][1]) <= 5,
   `the wall runs from the point clicked before the pan to the one clicked after it (${JSON.stringify(nvWallEnds)})`,
 );
 await anna.keyboard.press('Escape');
