@@ -19,6 +19,12 @@ pub enum SlabError {
         /// The layer's index from the top.
         layer: usize,
     },
+    /// A membrane is always 0 thick, as in the other program ("'Membrane Layer' Function
+    /// requires zero Thickness", read from its 2027 on 12 Dec 2026).
+    MembraneThick {
+        /// The layer's index from the top.
+        layer: usize,
+    },
     /// A layer's thickness is below 0.
     NegativeThickness {
         /// The layer's index from the top.
@@ -234,6 +240,27 @@ pub enum SlabError {
     Type(TypeError),
     /// A stored text or value is not one this crate writes; the text says why.
     Malformed(String),
+    /// A core boundary past the last layer.
+    CoreBoundary {
+        /// Where it was asked to lie: the count of layers above it.
+        at: usize,
+        /// How many layers the type has.
+        layers: usize,
+    },
+    /// The top core boundary is not above the bottom one, so the core holds no layer.
+    EmptyCore {
+        /// The top boundary.
+        top: usize,
+        /// The bottom boundary.
+        bottom: usize,
+    },
+    /// Every layer in the core is 0 thick.
+    CoreWithoutThickness {
+        /// The index of the first core layer.
+        first: usize,
+        /// The index of the last core layer.
+        last: usize,
+    },
     /// A layer that cannot be its floor type's variable layer (job 14.15).
     VariableLayer {
         /// The layer's index from the top.
@@ -274,6 +301,9 @@ impl fmt::Display for SlabError {
             Self::NoLayers => write!(f, "a floor type needs at least one layer"),
             Self::ZeroThickness { layer } => {
                 write!(f, "layer {layer} is 0 thick; only a membrane may be 0")
+            }
+            Self::MembraneThick { layer } => {
+                write!(f, "layer {layer} is a membrane, which is always 0 thick")
             }
             Self::NegativeThickness { layer } => write!(f, "layer {layer} is less than 0 thick"),
             Self::TooThick { layer } => {
@@ -366,6 +396,19 @@ impl fmt::Display for SlabError {
             Self::Material(error) => error.fmt(f),
             Self::Type(error) => error.fmt(f),
             Self::Malformed(why) => write!(f, "not a stored floor: {why}"),
+            Self::CoreBoundary { at, layers } => write!(
+                f,
+                "a core boundary below layer {at} lies past the last of the {layers} layers"
+            ),
+            Self::EmptyCore { top, bottom } => write!(
+                f,
+                "the core's top boundary ({top}) is not above its bottom boundary ({bottom}), \
+                 so the core holds no layer"
+            ),
+            Self::CoreWithoutThickness { first, last } => write!(
+                f,
+                "every core layer, {first} to {last}, is 0 thick: the core needs a thickness"
+            ),
             Self::VariableLayer { layer, why } => {
                 write!(f, "layer {layer} cannot be the variable layer: {why}")
             }

@@ -77,6 +77,14 @@ fn every_refusal_names_its_layer() {
         Layers::new(vec![layer(Function::Finish, 0, "screed-cement")]),
         Err(SlabError::ZeroThickness { layer: 0 })
     );
+    // A membrane with a thickness, as the other program refuses it.
+    assert_eq!(
+        Layers::new(vec![
+            layer(Function::Structure, 150, "concrete-regular"),
+            layer(Function::Membrane, 1, "membrane-polyethylene"),
+        ]),
+        Err(SlabError::MembraneThick { layer: 1 })
+    );
     assert_eq!(
         Layers::new(vec![
             layer(Function::Structure, 9_000, "concrete-regular"),
@@ -102,6 +110,10 @@ fn every_refusal_names_its_layer() {
         (
             SlabError::ZeroThickness { layer: 2 },
             "layer 2 is 0 thick; only a membrane may be 0",
+        ),
+        (
+            SlabError::MembraneThick { layer: 1 },
+            "layer 1 is a membrane, which is always 0 thick",
         ),
         (
             SlabError::NoThickness,

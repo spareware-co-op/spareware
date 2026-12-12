@@ -85,10 +85,11 @@ pub struct Curved {
 /// A wall of a level, straight or curved.
 #[derive(Clone, Debug)]
 pub enum Of {
-    /// A straight layered wall, as the rule reads it.
-    Straight(PlanWall),
-    /// A curved wall.
-    Curved(Curved),
+    /// A straight layered wall, as the rule reads it, boxed as a curved one is: its own choices
+    /// (construct-walls' `Joining`) make it far larger than a box.
+    Straight(Box<PlanWall>),
+    /// A curved wall, boxed: it is more than twice a straight one's size.
+    Curved(Box<Curved>),
 }
 
 impl Of {
@@ -232,11 +233,14 @@ impl Curved {
             .iter()
             .enumerate()
             .map(|(k, strip)| {
+                let function = serde_json::from_value::<Function>(serde_json::Value::String(
+                    strip.function.clone(),
+                ))
+                .ok()?;
                 Some(PlanLayer {
-                    function: serde_json::from_value::<Function>(serde_json::Value::String(
-                        strip.function.clone(),
-                    ))
-                    .ok()?,
+                    function,
+                    priority: strip.priority.or(function.priority()),
+                    material: strip.material.clone(),
                     exterior: scale(strip.exterior)?,
                     interior: scale(strip.interior)?,
                     wraps: self
@@ -255,13 +259,18 @@ impl Curved {
     /// as the wall's own choice says.
     fn stub_wall(&self, end: End, stub_line: Line, cos: i64) -> Option<PlanWall> {
         let layers = self.layers(cos)?;
-        let (core, wrap_ends) = match &self.wall.wrap {
-            Some(wrap) => ([wrap.core.0, wrap.core.1], wrap.ends),
-            None => ([0, layers.len()], AtEnds::None),
+        let (core, wrap_ends, [off_start, off_end]) = match &self.wall.wrap {
+            Some(wrap) => ([wrap.core.0, wrap.core.1], wrap.ends, wrap.off),
+            None => ([0, layers.len()], AtEnds::None, [false; 2]),
         };
         let [s, e] = stub_line;
         let mut plan = PlanWall::new(self.id.clone(), (s, e), (self.base, self.top), layers, core);
         plan.wrap_ends = wrap_ends;
+        // Its near end is the arc's own, switched off as the arc's is; its far end is not an end.
+        plan.wrap_off = match end {
+            End::Start => [off_start, false],
+            End::Finish => [false, off_end],
+        };
         let mut joining = self.joining.clone();
         let own = joining.allowed.get(end.index()).copied().unwrap_or(true);
         joining.allowed = match end {
@@ -384,7 +393,7 @@ pub fn meeting_of(a: &Of, b: &Of) -> Option<construct_walls::Meeting> {
     };
     let plain = |of: &Of, other: &[Line]| -> Option<PlanWall> {
         match of {
-            Of::Straight(w) => Some(w.clone()),
+            Of::Straight(w) => Some(PlanWall::clone(w)),
             Of::Curved(c) => {
                 let ends: Vec<End> = c
                     .end_lines()
@@ -408,7 +417,9 @@ pub fn meeting_of(a: &Of, b: &Of) -> Option<construct_walls::Meeting> {
 /// `probe`: a straight wall as it is, a curved one by its tangent stub at its end that meets it.
 fn plain_of(of: &Of, probe: Line) -> Option<PlanWall> {
     match of {
-        Of::Straight(wall) => lines_meet([wall.start, wall.end], probe).then(|| wall.clone()),
+        Of::Straight(wall) => {
+            lines_meet([wall.start, wall.end], probe).then(|| PlanWall::clone(wall))
+        }
         Of::Curved(c) => c
             .end_lines()
             .into_iter()
@@ -537,7 +548,7 @@ pub fn rule_walls(walls: &[Of], focus: Line, skip: Option<&str>) -> Vec<PlanWall
     let mut out = Vec::with_capacity(walls.len());
     for of in walls.iter().filter(|of| Some(of.id()) != skip) {
         match of {
-            Of::Straight(wall) => out.push(wall.clone()),
+            Of::Straight(wall) => out.push(PlanWall::clone(wall)),
             Of::Curved(c) => {
                 let lines = c.end_lines();
                 let pick = |hit: &dyn Fn(Line) -> bool| -> Option<End> {
@@ -821,7 +832,18 @@ pub fn curved_joins(walls: &[Of], c: &Curved) -> (Option<Joints>, Vec<String>, V
     if !pieces_ok {
         return failed(unjoined);
     }
-    (Some(Joints { layers, outline }), with, unjoined)
+    (
+        Some(Joints {
+            layers,
+            outline,
+            top: None,
+            solid: None,
+            lines: None,
+            bands: Vec::new(),
+        }),
+        with,
+        unjoined,
+    )
 }
 
 impl Curved {

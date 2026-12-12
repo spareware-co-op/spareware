@@ -15,7 +15,9 @@ use construct_openings::wall_layer;
 use construct_params::{Area, Length, Value, Volume};
 use construct_regen::inserts::Insert;
 use construct_regen::joins;
-use construct_regen::wall_measure::{AREA, LENGTH, MeasureError, VOLUME, quantities, read_only};
+use construct_regen::wall_measure::{
+    AREA, LENGTH, MeasureError, VOLUME, face, quantities, read_only,
+};
 use construct_regen::wall_plan::{Joints, Layered, OP, Strip};
 use kit_core::Id;
 use serde_json::json;
@@ -60,6 +62,7 @@ fn insert(who: &str, axis: usize, low: i64, high: i64, foot: i64, head: i64) -> 
         high: steps(high),
         foot: steps(foot),
         head: steps(head),
+        reach: [steps(low), steps(high)],
     }
 }
 
@@ -187,8 +190,8 @@ fn a_joint_is_counted_the_abutting_wall_stops_at_the_through_wall() {
     // (+60 to -60), runs from (4000, 0), a point on W-1's line, to (4000, 5000). Both are one structure layer, so W-2 stops at W-1's
     // near face, which is 125 mm from the line: W-2's piece is 120 mm wide and 5000 - 125 = 4875
     // mm long = 585,000 mm2, and its volume is x 2700 = 1,579,500,000 mm3. Its line is still 5000 mm
-    // long and its face area 5000 x 2700 = 13,500,000 mm2. W-1 is whole: 8000 x 250 = 2,000,000
-    // mm2, x 2700 = 5,400,000,000 mm3.
+    // long; its face is as built, as the other program reads a T's leg (piece A259): 4875 x 2700
+    // = 13,162,500 mm2. W-1 is whole: 8000 x 250 = 2,000,000 mm2, x 2700 = 5,400,000,000 mm3.
     let first = wall([0, 0], [8000, 0], 2700, &[("structure", 125, -125)]);
     let second = wall([4000, 0], [4000, 5000], 2700, &[("structure", 60, -60)]);
     let joined = joins::among(&[("W-1", &first), ("W-2", &second)]);
@@ -197,11 +200,41 @@ fn a_joint_is_counted_the_abutting_wall_stops_at_the_through_wall() {
     assert!(w2.joined.is_some());
     let q2 = quantities(&w2, [0, 0], &[]).unwrap();
     assert_eq!(q2.length, Length::checked_from_mm(5000).unwrap());
-    assert_eq!(q2.area, mm2(13_500_000));
+    assert_eq!(q2.area, mm2(13_162_500));
     assert_eq!(q2.volume, mm3(1_579_500_000));
     let q1 = quantities(&w1, [0, 0], &[]).unwrap();
     assert_eq!(q1.area, mm2(8000 * 2700));
     assert_eq!(q1.volume, mm3(5_400_000_000));
+}
+
+/// A joined wall's area is its larger face as built less the hole each opening makes in that face
+/// (piece A259): an opening that runs past the wall's joined end takes out what it cuts of the
+/// layers that run on past the end, and no more.
+#[test]
+fn an_opening_past_a_joined_end_comes_off_the_face_it_cuts() {
+    // W-1 runs 0 to 8000 mm along x, 250 thick (+125 to -125), 2700 high, and is there first: at
+    // its corner with W-2 (from (8000, 0) to (8000, 5000)) one face runs through to x 8125 and the
+    // other stops at W-2's face at x 7875. A window from 7600 to 8300 mm along, 0 to 2100 up: the
+    // long face 8125 x 2700 = 21,937,500 less 525 x 2100 = 1,102,500 is 20,835,000 mm2; the short
+    // 7875 x 2700 = 21,262,500 less 275 x 2100 = 577,500 is 20,685,000; the larger is read.
+    let first = wall([0, 0], [8000, 0], 2700, &[("structure", 125, -125)]);
+    let second = wall([8000, 0], [8000, 5000], 2700, &[("structure", 125, -125)]);
+    let joined = joins::among(&[("W-1", &first), ("W-2", &second)]);
+    let w1 = Layered::of(&joined[0]).unwrap();
+    let mut window = insert("Wn-1", 0, 7600, 8000, 0, 2100);
+    window.reach = [steps(7600), steps(8300)];
+    let (_, area) = face(&w1, [0, 0], std::slice::from_ref(&window)).unwrap();
+    assert_eq!(area, mm2(20_835_000));
+    // Placed away from the model's origin, the window's places are taken from the wall's.
+    let mut moved = window.clone();
+    moved.reach = [steps(10_600), steps(11_300)];
+    let (_, area) = face(&w1, [steps(3000), 0], &[moved]).unwrap();
+    assert_eq!(area, mm2(20_835_000));
+    // A window wholly inside the line comes off whole: 400 x 2100 = 840,000.
+    let mut inside = window;
+    inside.reach = [steps(7000), steps(7400)];
+    let (_, area) = face(&w1, [0, 0], &[inside]).unwrap();
+    assert_eq!(area, mm2(21_937_500 - 840_000));
 }
 
 #[test]
@@ -214,12 +247,18 @@ fn an_opening_that_reaches_into_a_joint_is_refused_not_guessed() {
     wall.joined = Some(Joints {
         layers: vec![vec![vec![p(0, 0), p(3000, 0), p(2900, 100), p(100, 100)]]],
         outline: vec![p(0, 0), p(3000, 0), p(2900, 100), p(100, 100)],
+        top: None,
+        solid: None,
+        lines: None,
+        bands: Vec::new(),
     });
     let strip = Strip {
         function: "structure".to_owned(),
         material: "m".to_owned(),
         exterior: 0,
         interior: -steps(100),
+        priority: None,
+        extends: construct_walls::Extends::None,
     };
     assert_eq!(wall.layers, [strip]);
     let refused = quantities(&wall, [0, 0], &[insert("WIN-1", 0, 0, 500, 900, 2100)]).unwrap_err();
@@ -235,4 +274,61 @@ fn an_opening_that_reaches_into_a_joint_is_refused_not_guessed() {
     // less 1000 x 100 x 1200 = 120,000,000 gives 663,000,000 mm3.
     let q = quantities(&wall, [0, 0], &[insert("WIN-1", 0, 1000, 2000, 900, 2100)]).unwrap();
     assert_eq!(q.volume, mm3(663_000_000));
+}
+
+/// `recipe` with its top attached where `outline` (mm, in the wall's frame) reaches over it, `at`
+/// mm up, as the regenerator fills it (job 28.4).
+fn with_top(mut recipe: Recipe, at: i64, outline: &[[i64; 2]]) -> Recipe {
+    let corners: Vec<_> = outline
+        .iter()
+        .map(|&[x, y]| json!([q0(x), q0(y)]))
+        .collect();
+    recipe.args.insert(
+        "tops".to_owned(),
+        json!([{ "at": q0(at), "outline": corners }]),
+    );
+    recipe
+}
+
+#[test]
+fn an_attached_walls_quantities_are_its_parts() {
+    // A 4000 mm wall of 200 mm about its line, 2700 mm high, its top cut down to 2000 mm where a
+    // floor reaches over x 1000 to 2000 mm: three parts, 1000 at 2700, 1000 at 2000, 2000 at 2700.
+    let layers = [("structure", 100, -100)];
+    let floor = [[1000, -1000], [2000, -1000], [2000, 1000], [1000, 1000]];
+    let recipe = with_top(wall([0, 0], [4000, 0], 2700, &layers), 2000, &floor);
+    let layered = Layered::of(&recipe).unwrap();
+    let q = quantities(&layered, [0, 0], &[]).unwrap();
+    assert_eq!(q.length, Length::checked_from_mm(4000).unwrap());
+    // Face: 1000 x 2700 + 1000 x 2000 + 2000 x 2700 = 10,100,000 mm2; volume that x 200.
+    assert_eq!(q.area, mm2(10_100_000));
+    assert_eq!(q.volume, mm3(2_020_000_000));
+    // A floor whose edge crosses at an angle (x = 3500 - y/2): the line on y = 0 leaves the
+    // 2700 mm part at x = 3500, so the face is 3500 x 2700 + 500 x 2000 = 10,450,000 mm2; the
+    // part beyond the edge is 100,000 mm2 in plan, so the volume is 700,000 x 2700 + 100,000 x
+    // 2000 = 2,090,000,000 mm3.
+    let angled = [[4000, -1000], [6000, -1000], [6000, 1000], [3000, 1000]];
+    let recipe = with_top(wall([0, 0], [4000, 0], 2700, &layers), 2000, &angled);
+    let q = quantities(&Layered::of(&recipe).unwrap(), [0, 0], &[]).unwrap();
+    assert_eq!(q.area, mm2(10_450_000));
+    assert_eq!(q.volume, mm3(2_090_000_000));
+    // The location line on the exterior face (y = 100): it leaves at x = 3450.
+    let exterior = [("structure", 200, 0)];
+    let recipe = with_top(wall([0, 0], [4000, 0], 2700, &exterior), 2000, &angled);
+    let q = quantities(&Layered::of(&recipe).unwrap(), [0, 0], &[]).unwrap();
+    // Across 0..200 the edge is at x = 3500 - y/2: on the line (y = 0) at 3500. The strip is the
+    // exterior's, so y runs 0 to 200 and the line is its interior side.
+    assert_eq!(q.area, mm2(3500 * 2700 + 500 * 2000));
+    // A door in the 2700 mm part is taken out; one whose head passes the 2000 mm top is refused.
+    let recipe = with_top(wall([0, 0], [4000, 0], 2700, &layers), 2000, &floor);
+    let layered = Layered::of(&recipe).unwrap();
+    let door = insert("D-1", 0, 2500, 3400, 0, 2100);
+    let q = quantities(&layered, [0, 0], &[door]).unwrap();
+    assert_eq!(q.area, mm2(10_100_000 - 900 * 2100));
+    assert_eq!(q.volume, mm3(200 * (10_100_000 - 900 * 2100)));
+    let past = insert("D-2", 0, 1200, 2100, 0, 2100);
+    assert_eq!(
+        quantities(&layered, [0, 0], &[past]).unwrap_err(),
+        MeasureError::OpeningPastAttached("window D-2".to_owned())
+    );
 }

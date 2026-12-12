@@ -793,6 +793,112 @@ async fn a_floors_boundary_is_changed_by_its_own_command() {
         .unwrap();
 }
 
+/// A line of sketch mode's sketch as the floor commands take it: its ID and its two ends, in
+/// millimetres as typed text.
+fn sketch_line(id: &str, from: (i64, i64), to: (i64, i64)) -> Value {
+    json!({ "id": id, "from": [from.0.to_string(), from.1.to_string()],
+            "to": [to.0.to_string(), to.1.to_string()] })
+}
+
+/// A floor drawn in sketch mode (piece A244): its loose lines in any order and either way round
+/// make its outline, each side face named by its line; a sketch that makes none is refused in the
+/// other program's own words alone, and so is a changed outline; nothing is written.
+#[tokio::test]
+async fn a_floor_is_made_and_changed_from_sketch_modes_loose_lines() {
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let square = json!([
+        sketch_line("s-top", (0, 3000), (4000, 3000)),
+        sketch_line("s-bottom", (0, 0), (4000, 0)),
+        sketch_line("s-left", (0, 0), (0, 3000)),
+        sketch_line("s-right", (4000, 3000), (4000, 0)),
+    ]);
+    let args = json!({ "element": "F-1", "type": CONCRETE, "level": "L-1", "lines": square });
+    stack.edit("floor.create", args).await.unwrap();
+    assert_eq!(
+        stack.bounds("F-1").await,
+        Ok(([0, 0, -200], [4000, 3000, 0]))
+    );
+    let BuiltResult::Shape { names, .. } = stack.built("F-1").await.result else {
+        panic!("F-1 builds");
+    };
+    let mut roles: Vec<&str> = names.iter().map(|n| n.role.as_str()).collect();
+    roles.sort_unstable();
+    assert_eq!(
+        roles,
+        [
+            "bottom",
+            "side.s-bottom",
+            "side.s-left",
+            "side.s-right",
+            "side.s-top",
+            "top"
+        ]
+    );
+
+    let before = stack.rows("piece").await;
+    let open = json!([
+        sketch_line("o-1", (0, 0), (2000, 0)),
+        sketch_line("o-2", (2000, 0), (2000, 2000)),
+        sketch_line("o-3", (2000, 2000), (0, 2000)),
+    ]);
+    for (args, words) in [
+        (
+            json!({ "element": "F-2", "type": CONCRETE, "level": "L-1", "lines": open }),
+            "Lines must be in closed loops. The highlighted lines are open on one end.",
+        ),
+        (
+            json!({ "element": "F-2", "type": CONCRETE, "level": "L-1", "lines": [] }),
+            "Sketch is empty.",
+        ),
+        (
+            json!({ "element": "F-2", "type": CONCRETE, "level": "L-1", "lines": square,
+                    "boundary": rectangle(1000, 1000) }),
+            "A floor's outline is its loops (`boundary`) or its sketch's lines (`lines`), not both.",
+        ),
+    ] {
+        let refused = stack.edit("floor.create", args).await.unwrap_err();
+        assert_eq!(refused, words);
+    }
+    let crossing = json!([
+        sketch_line("x-1", (0, 0), (2000, 2000)),
+        sketch_line("x-2", (2000, 0), (0, 2000)),
+        sketch_line("x-3", (0, 0), (2000, 0)),
+        sketch_line("x-4", (0, 2000), (2000, 2000)),
+    ]);
+    let refused = stack
+        .edit(
+            "floor.boundary",
+            json!({ "element": "F-1", "lines": crossing }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "Lines cannot intersect each other. The highlighted lines currently intersect."
+    );
+    assert_eq!(stack.rows("piece").await, before);
+
+    let smaller = json!([
+        sketch_line("t-1", (0, 0), (1000, 0)),
+        sketch_line("t-2", (1000, 0), (1000, 1000)),
+        sketch_line("t-3", (1000, 1000), (0, 1000)),
+        sketch_line("t-4", (0, 1000), (0, 0)),
+    ]);
+    stack
+        .edit(
+            "floor.boundary",
+            json!({ "element": "F-1", "lines": smaller }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.bounds("F-1").await,
+        Ok(([0, 0, -200], [1000, 1000, 0]))
+    );
+}
+
 /// Runs a command, undoes it and redoes it: the undo puts every piece back as it was before the
 /// command, and the redo as it was after.
 async fn undone_and_redone(stack: &Stack, cmd: &str, args: Value) {
@@ -1330,4 +1436,331 @@ async fn a_sketched_outline_is_made_from_a_sketch_and_changed_by_its_dimension()
         .unwrap_err();
     assert!(refused.starts_with("F-2's boundary: "), "{refused}");
     assert!(stack.record("F-2").await.is_none());
+}
+
+/// A slope arrow drawn in sketch mode (piece A247; construct-standard 04, F): sent with the
+/// sketch's lines, `floor.create` makes the floor sloped in its one step, and `floor.boundary`
+/// takes the sketch's arrow as the floor's slope, or clears it when the sketch has none; a slope
+/// with loops rather than lines is refused; nothing refused is written.
+#[tokio::test]
+async fn a_sketchs_slope_arrow_slopes_the_floor_it_makes_or_edits() {
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let square = json!([
+        sketch_line("s-1", (0, 0), (4000, 0)),
+        sketch_line("s-2", (4000, 0), (4000, 3000)),
+        sketch_line("s-3", (4000, 3000), (0, 3000)),
+        sketch_line("s-4", (0, 3000), (0, 0)),
+    ]);
+    let fall =
+        json!({ "tail": ["0", "0"], "head": ["4000", "0"], "at_tail": "0", "at_head": "-40 mm" });
+    let args = json!({ "element": "F-1", "type": CONCRETE, "level": "L-1", "lines": square,
+                       "slope": fall });
+    stack.edit("floor.create", args).await.unwrap();
+    let sloped = stack.record("F-1").await.unwrap();
+    assert!(sloped.recipe.args.contains_key("slope"));
+    assert_eq!(
+        stack.bounds("F-1").await,
+        Ok(([0, 0, -241], [4000, 3000, 0]))
+    );
+
+    // Edit Boundary with the arrow kept: still sloped; without it: flat.
+    let kept = json!({ "element": "F-1", "lines": square, "slope": fall });
+    stack.edit("floor.boundary", kept).await.unwrap();
+    assert!(
+        stack
+            .record("F-1")
+            .await
+            .unwrap()
+            .recipe
+            .args
+            .contains_key("slope")
+    );
+    stack
+        .edit(
+            "floor.boundary",
+            json!({ "element": "F-1", "lines": square }),
+        )
+        .await
+        .unwrap();
+    assert!(
+        !stack
+            .record("F-1")
+            .await
+            .unwrap()
+            .recipe
+            .args
+            .contains_key("slope")
+    );
+    assert_eq!(
+        stack.bounds("F-1").await,
+        Ok(([0, 0, -200], [4000, 3000, 0]))
+    );
+
+    let before = stack.rows("piece").await;
+    let refused = stack
+        .edit(
+            "floor.boundary",
+            json!({ "element": "F-1", "boundary": rectangle(4000, 3000), "slope": fall }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "A slope comes with a sketch's lines (`lines`), or by floor.slope."
+    );
+    let both = json!({ "tail": ["0", "0"], "head": ["4000", "0"], "at_tail": "0",
+                       "at_head": "-40 mm", "gradient": { "rise": -1, "run": 100 } });
+    let refused = stack
+        .edit(
+            "floor.create",
+            json!({ "element": "F-2", "type": CONCRETE, "level": "L-1", "lines": square,
+                    "slope": both }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "F-2's slope: A slope is its height at the head or a rise over a run, not both."
+    );
+    assert_eq!(stack.rows("piece").await, before);
+}
+
+/// Floors whose solids share some volume are each pair a `floor.overlap` warning, in the other
+/// program's words, whatever their levels (piece A249; construct-standard 04, K, its cases read
+/// 12 Dec 2026): overlapping in plan at one height, 1 mm of shared thickness, and on another
+/// level at the same height are; heights apart, a top touching an underside, and sharing only an
+/// edge are not; a floor sloped down into the one below becomes one, and so does one whose middle
+/// is lowered into it by shape editing; a floor whose type has a variable screed keeps its
+/// underside flat where its top is raised, so it is one while that underside is in the other.
+#[tokio::test]
+async fn floors_whose_solids_share_volume_are_a_warning() {
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let rect = |x0: i64, y0: i64, x1: i64, y1: i64| json!({ "outer": [at("r0", x0, y0), at("r1", x1, y0), at("r2", x1, y1), at("r3", x0, y1)] });
+    let floor = |id: &str, level: &str, offset: &str, boundary: Value| json!({ "element": id, "type": CONCRETE, "level": level, "offset": offset, "boundary": boundary });
+    // Concrete 200: a floor at offset 0 runs from 0 down to -200 below its level.
+    let pairs = [
+        ("F-a", "L-1", "0", 0, true),
+        ("F-b", "L-1", "3000 mm", 20_000, false),
+        ("F-c", "L-1", "-200 mm", 40_000, false),
+        ("F-d", "L-1", "-199 mm", 60_000, true),
+        ("F-e", "L-g", "3 m", 80_000, true),
+    ];
+    for (id, level, offset, x, _) in pairs {
+        let first = floor(&format!("{id}1"), "L-1", "0", rect(x, 0, x + 4000, 3000));
+        stack.edit("floor.create", first).await.unwrap();
+        let second = floor(
+            &format!("{id}2"),
+            level,
+            offset,
+            rect(x + 2000, 1000, x + 6000, 4000),
+        );
+        stack.edit("floor.create", second).await.unwrap();
+    }
+    // Side by side, sharing the edge at x 104000.
+    stack
+        .edit(
+            "floor.create",
+            floor("F-f1", "L-1", "0", rect(100_000, 0, 104_000, 3000)),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "floor.create",
+            floor("F-f2", "L-1", "0", rect(104_000, 0, 106_000, 3000)),
+        )
+        .await
+        .unwrap();
+    // Over one another 1 m apart, then the upper sloped down 1 m along x.
+    stack
+        .edit(
+            "floor.create",
+            floor("F-g1", "L-1", "0", rect(120_000, 0, 124_000, 3000)),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "floor.create",
+            floor("F-g2", "L-1", "1000 mm", rect(120_000, 0, 124_000, 3000)),
+        )
+        .await
+        .unwrap();
+
+    let warnings = |stack: &Stack| {
+        let store = stack.store.clone();
+        async move {
+            let mut snapshot = store.snapshot().await.unwrap();
+            construct_api::cloud::warnings::read_warnings(&mut snapshot, &i("p"), &i(DOCUMENT))
+                .await
+                .unwrap()
+                .warnings
+                .into_iter()
+                .filter(|w| w.kind == "floor.overlap")
+                .map(|w| (w.identity, w.severity, w.words))
+                .collect::<Vec<_>>()
+        }
+    };
+    let expected = |ids: &[&str]| {
+        ids.iter()
+            .map(|id| {
+                (
+                    format!("floor.overlap|{id}1|{id}2"),
+                    "warning",
+                    "Highlighted floors overlap.".to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let warned: Vec<&str> = pairs.iter().filter(|p| p.4).map(|p| p.0).collect();
+    assert_eq!(warnings(&stack).await, expected(&warned));
+
+    let slope = json!({ "element": "F-g2", "slope": { "tail": ["120000", "0"], "head": ["124000", "0"],
+                                                       "at_tail": "0", "at_head": "-1000 mm" } });
+    stack.edit("floor.slope", slope).await.unwrap();
+    let mut now = warned.clone();
+    now.push("F-g");
+    assert_eq!(warnings(&stack).await, expected(&now));
+
+    // Shape-edited, every layer following the top: the upper's middle lowered 1 m into the lower.
+    stack
+        .edit(
+            "floor.create",
+            floor("F-h1", "L-1", "0", rect(140_000, 0, 144_000, 3000)),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "floor.create",
+            floor("F-h2", "L-1", "1000 mm", rect(140_000, 0, 144_000, 3000)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(warnings(&stack).await, expected(&now));
+    let lowered =
+        json!({ "element": "F-h2", "point": "m", "at": ["142000", "1500"], "height": "-1000 mm" });
+    stack.edit("floor.shape.point", lowered).await.unwrap();
+    now.push("F-h");
+    assert_eq!(warnings(&stack).await, expected(&now));
+
+    // Its screed variable, a floor 350 above raised 300 in its middle: its underside stays 150 +
+    // 50 below its tied height, 3150, under the lower one's top at 3300 (offset 300).
+    let screed = "floor-concrete-150-screed-50";
+    let floors = default_floors().unwrap();
+    let ty = floors.iter().find(|floor| floor.id == screed).unwrap();
+    let layers: Vec<Value> = ty
+        .layers
+        .layers()
+        .iter()
+        .enumerate()
+        .map(|(at, layer)| {
+            let mut sent = json!({ "function": layer.function, "thickness": layer.thickness.to_string(),
+                                   "material": layer.material.as_str() });
+            if at == 0 {
+                sent["variable"] = json!(true);
+            }
+            sent
+        })
+        .collect();
+    stack
+        .edit(
+            "floor.type.layers",
+            json!({ "type": screed, "layers": layers }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "floor.create",
+            floor("F-i1", "L-1", "300 mm", rect(160_000, 0, 164_000, 3000)),
+        )
+        .await
+        .unwrap();
+    let upper = json!({ "element": "F-i2", "type": screed, "level": "L-1", "offset": "350 mm",
+                        "boundary": rect(160_000, 0, 164_000, 3000) });
+    stack.edit("floor.create", upper).await.unwrap();
+    let raised =
+        json!({ "element": "F-i2", "point": "m", "at": ["162000", "1500"], "height": "300 mm" });
+    stack.edit("floor.shape.point", raised).await.unwrap();
+    now.push("F-i");
+    assert_eq!(warnings(&stack).await, expected(&now));
+}
+
+/// A floor type's core (piece A250): the floor types read it as `{"top","bottom"}`, its structure
+/// layers' unless the type says otherwise; `floor.type.layers` moves it with `core`, one undo
+/// step, and refuses a core with no layer or past the last layer in construct-slabs' words.
+#[tokio::test]
+async fn a_floor_types_core_is_read_and_moved() {
+    let stack = Stack::new().await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let core_of = |stack: &Stack, id: &'static str| {
+        let store = stack.store.clone();
+        async move {
+            let mut snapshot = store.snapshot().await.unwrap();
+            construct_api::cloud::floors::read_floor_types(&mut snapshot, &i("p"), &i(DOCUMENT))
+                .await
+                .unwrap()
+                .unwrap()
+                .types
+                .into_iter()
+                .find(|ty| ty.id == id)
+                .unwrap()
+                .core
+        }
+    };
+    let screed = "floor-concrete-150-screed-50";
+    assert_eq!(
+        core_of(&stack, CONCRETE).await,
+        json!({ "top": 0, "bottom": 1 })
+    );
+    assert_eq!(
+        core_of(&stack, screed).await,
+        json!({ "top": 1, "bottom": 2 })
+    );
+    let layers = json!([
+        { "function": "finish", "thickness": "50 mm", "material": "screed-cement" },
+        { "function": "structure", "thickness": "150 mm", "material": "concrete-regular" }
+    ]);
+    undone_and_redone(
+        &stack,
+        "floor.type.layers",
+        json!({ "type": screed, "layers": layers, "core": { "top": 0, "bottom": 2 } }),
+    )
+    .await;
+    assert_eq!(
+        core_of(&stack, screed).await,
+        json!({ "top": 0, "bottom": 2 })
+    );
+    let refused = |core: Value| json!({ "type": screed, "layers": layers, "core": core });
+    assert_eq!(
+        stack
+            .edit(
+                "floor.type.layers",
+                refused(json!({ "top": 1, "bottom": 1 }))
+            )
+            .await
+            .unwrap_err(),
+        "the core's top boundary (1) is not above its bottom boundary (1), so the core holds no layer"
+    );
+    assert_eq!(
+        stack
+            .edit(
+                "floor.type.layers",
+                refused(json!({ "top": 0, "bottom": 3 }))
+            )
+            .await
+            .unwrap_err(),
+        "a core boundary below layer 3 lies past the last of the 2 layers"
+    );
+    assert!(
+        stack
+            .edit("floor.type.layers", refused(json!({ "top": 0 })))
+            .await
+            .is_err()
+    );
 }

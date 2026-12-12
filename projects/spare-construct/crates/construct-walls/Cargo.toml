@@ -8,6 +8,9 @@ license.workspace = true
 [dependencies]
 # The walls category. Same workspace.
 construct-categories = { path = "../construct-categories" }
+# A slanted wall's faces at a height (src/joins/sections.rs, job 28.32): its trigonometry's
+# `slant`, a length over the angle's cosine and times its tangent. Same workspace.
+construct-dimensions = { path = "../construct-dimensions" }
 # A layer's material ID, and the library a type's materials are checked against. Same workspace.
 construct-materials = { path = "../construct-materials" }
 # The wall instance parameters' definitions and values. Same workspace.
@@ -17,10 +20,12 @@ construct-types = { path = "../construct-types" }
 kit-core = { path = "../../../kit/crates/kit-core" }
 # Joins at any angle (src/joins/exact.rs): where two layer faces cross, worked exactly in whole
 # numbers that pass 128 bits, then rounded once to the grid. num-bigint's integers, with
-# num-integer and num-traits for their traits; all MIT OR Apache-2.0, the versions the workspace
-# already locks (construct-drawing pins the same).
+# num-integer and num-traits for their traits, and num-rational's fractions for a sloped attached
+# top's heights (src/attach/height.rs); all MIT OR Apache-2.0, the versions the workspace already
+# locks (construct-drawing and construct-regen pin the same).
 num-bigint = "=0.4.8"
 num-integer = "=0.1.47"
+num-rational = "=0.4.2"
 num-traits = "=0.2.19"
 # The stored text is JSON. MIT OR Apache-2.0.
 serde = { version = "1.0.229", features = ["derive"] }

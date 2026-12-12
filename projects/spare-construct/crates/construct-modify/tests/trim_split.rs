@@ -18,7 +18,7 @@ use construct_modify::split::{Cut, split};
 use construct_modify::trim::{Pick, to_corner, to_line};
 use construct_modify::{ModifyError, Plan};
 use construct_regen::hosting::{self, Hosting};
-use construct_walls::{Choice, JOINING, JoinKind, Joining};
+use construct_walls::{Choice, JOINING, JoinDisplay, JoinKind, Joining};
 use fixtures::*;
 use kit_core::Id;
 use serde_json::json;
@@ -382,6 +382,11 @@ fn the_joining_is_split_with_the_wall() {
                 first: Some("W-1".to_owned()),
             },
         )]),
+        arrived: [3, 9],
+        display: BTreeMap::from([(
+            "W-2".to_owned(),
+            BTreeMap::from([("V-1".to_owned(), JoinDisplay::DontClean)]),
+        )]),
     };
     record
         .recipe
@@ -395,6 +400,13 @@ fn the_joining_is_split_with_the_wall() {
     assert_eq!(kept.with, joining_was.with);
     assert_eq!(made.allowed, [true, false]);
     assert_eq!(made.with["W-2"].first.as_deref(), Some("W-9"));
+    // When each end came to its joint: the cut's two ends are new, stamped by the server.
+    assert_eq!((kept.arrived, made.arrived), ([3, 0], [0, 9]));
+    // How each joint is drawn goes with both pieces, as the choices do (piece A215).
+    assert_eq!(
+        (&kept.display, &made.display),
+        (&joining_was.display, &joining_was.display)
+    );
 }
 
 /// A wall is read and written in its own frame: the cut is a point of the model.

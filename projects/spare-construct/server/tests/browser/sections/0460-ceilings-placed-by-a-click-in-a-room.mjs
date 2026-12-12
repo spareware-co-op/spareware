@@ -104,7 +104,7 @@ await anna.locator(ceilingAngle).fill('90');
 await anna.locator(ceilingAngle).press('Enter');
 await ben.waitForFunction((id) => window.spare.elements.get(id)?.el.recipe.args.grid?.angle === 90, ceilingId);
 pass("Anna turns the grid to 90 degrees, and Ben's browser has it");
-const ceilingHeight = '#pv-side input[data-key="ceiling-height"]';
+const ceilingHeight = '#pv-side input[aria-label="Height Offset From Level"]';
 await anna.locator(ceilingHeight).fill('1800 mm');
 await anna.locator(ceilingHeight).press('Enter');
 await ben.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@level.offset'] === `length:q0:${1800 * 6400}`, ceilingId);

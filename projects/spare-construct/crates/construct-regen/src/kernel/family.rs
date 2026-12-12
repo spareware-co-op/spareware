@@ -129,6 +129,7 @@ pub(super) fn build<E: Engine>(
             material: solid.material.as_str().to_owned(),
             function: solid.step.as_str().to_owned(),
             triangles,
+            top: Vec::new(),
             outline: plan_box(units, own),
         });
         asked.solids.push(AskedSolid {
@@ -154,7 +155,10 @@ pub(super) fn build<E: Engine>(
             deviation: i64::from(rounded),
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     Ok(Built {

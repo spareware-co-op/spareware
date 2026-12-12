@@ -13,7 +13,9 @@
 )]
 
 use construct_dimensions::nearest;
-use construct_dimensions::trig::{FULL_TURN, HALF_TURN, arc_length, between, point_at, turned};
+use construct_dimensions::trig::{
+    FULL_TURN, HALF_TURN, arc_length, between, point_at, slant, turned,
+};
 use construct_params::Ratio;
 use num_bigint::BigInt;
 
@@ -214,4 +216,38 @@ fn a_turned_point_is_worked_to_its_bound_and_says_whether_it_is_true() {
         turned([7, 8], [0, 0], 30 * UNITS_PER_DEGREE),
         exactly([7, 8])
     );
+}
+
+/// A slanted wall's widened thickness and lean (job 28.32), against the other program's 2027 (read
+/// 12 Dec 2026: a 265 wall slanted 10 degrees cuts 269.1 wide level across, and 3000 of height
+/// leans 529.0) and values worked out in double precision away from any half (6,400 steps a
+/// millimetre).
+#[test]
+fn a_slanted_walls_lengths_are_the_nearest_steps() {
+    let deg = |d: i64| d * UNITS_PER_DEGREE;
+    // 265 mm at 10 degrees: 1,722,163.53 and 299,050.56 steps (269.088 mm and 46.73 mm).
+    assert_eq!(slant(1_696_000, deg(10)), Some((1_722_164, 299_051)));
+    assert_eq!(slant(1_696_000, deg(-10)), Some((1_722_164, -299_051)));
+    assert_eq!(slant(-1_696_000, deg(10)), Some((-1_722_164, -299_051)));
+    // 3000 mm: 19,496,190.95 and 3,385,478.03 steps; the lean is the other program's 529.0 mm.
+    assert_eq!(slant(19_200_000, deg(10)), Some((19_496_191, 3_385_478)));
+    assert_eq!(3_385_478 / 6_400, 528);
+    // 5000 mm at 30 degrees: 36,950,417.23 and 18,475,208.61.
+    assert_eq!(slant(32_000_000, deg(30)), Some((36_950_417, 18_475_209)));
+    // 45 degrees: the tangent is one, so the lean is the length itself.
+    assert_eq!(slant(1_280_000, deg(45)), Some((1_810_193, 1_280_000)));
+    // 1 mm at 89 degrees: 366,711.61 and 366,655.75.
+    assert_eq!(slant(6_400, deg(89)), Some((366_712, 366_656)));
+    // Upright: the length and no lean.
+    assert_eq!(slant(1_696_000, 0), Some((1_696_000, 0)));
+    // A quarter turn or more either way has no cosine to divide by.
+    assert_eq!(slant(1, HALF_TURN / 2), None);
+    assert_eq!(slant(1, -HALF_TURN / 2), None);
+    assert_eq!(
+        slant(1, HALF_TURN / 2 - 1).map(|(_, lean)| lean > 0),
+        Some(true)
+    );
+    // Past 64 bits.
+    assert_eq!(slant(i64::MAX, deg(60)), None);
+    assert_eq!(slant(i64::MIN, 0), None);
 }

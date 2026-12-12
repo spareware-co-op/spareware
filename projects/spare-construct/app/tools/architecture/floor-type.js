@@ -1,0 +1,268 @@
+// Tool: a floor type's Type Properties box and its layers editor, Edit Assembly, as the other
+// program has them (read from its 2027, 12 Dec 2026; construct-standard 04, Floor, E). "Edit Type"
+// under a selected floor's type opens Type Properties; its Structure row's "Edit..." opens Edit
+// Assembly. Nothing is written until Type Properties' OK or Apply, which send the type's layers and
+// core as one `floor.type.layers` step (one undo).
+//
+// Edit Assembly works on rows as the other program shows them: the layers from the top face down,
+// with the two core boundary rows among them ("Core Boundary", "Layers Above Wrap" and "Layers
+// Below Wrap"), and no side words above or below the table (a wall's has its exterior and interior
+// sides). Insert puts a new layer above the chosen row; Up and Down move the chosen row one place,
+// a boundary row too, so the core is moved as the type's two boundaries. OK checks the rows; a
+// refusal is shown in the box and nothing changes; the server checks the same again.
+//
+// Not yet (construct-standard 04): a floor layer's own priority, wraps and structural material are
+// not stored, so those columns show what they read on a new layer (its function's priority; not
+// wrapping; the first core structure layer giving the structural material) and cannot be changed;
+// the type's Function, Graphics, analytical and identity values are not kept.
+
+import { register } from '../../core/registry.js';
+import { manage, problem } from '../../core/problems.js';
+import { C, api, modelUrl, openKey } from '../../core/state.js';
+import { floorTypes } from './floor.js';
+
+/** The six functions, in the other program's order and words, with their stored names and priorities. */
+const FUNCTIONS = [
+  ['structure', 'Structure', 1],
+  ['substrate', 'Substrate', 2],
+  ['thermal', 'Thermal/Air Layer', 3],
+  ['finish', 'Finish 1', 4],
+  ['finish_2', 'Finish 2', 5],
+  ['membrane', 'Membrane Layer', null],
+];
+const priorityOf = (fn) => FUNCTIONS.find(([key]) => key === fn)?.[2] ?? null;
+const WHERE = 'floor-type-properties';
+
+/** The open box: null when shut. */
+let box = null;
+
+/** A stored thickness ("12.5 mm") as millimetres. */
+const mmOf = (text) => Number.parseFloat(String(text));
+/** Millimetres as the other program shows them: one decimal. */
+const shown = (mm) => (Number.isFinite(mm) ? mm.toFixed(1) : '');
+
+/** A type's layers and core as rows: its layers with the two boundary rows among them. */
+function rowsOf(type) {
+  const rows = [];
+  const { top, bottom } = type.core;
+  type.layers.forEach((layer, at) => {
+    if (at === top) rows.push({ core: 'top' });
+    if (at === bottom) rows.push({ core: 'bottom' });
+    rows.push({ function: layer.function, thickness: mmOf(layer.thickness), material: layer.material, variable: Boolean(layer.variable) });
+  });
+  if (bottom === type.layers.length) rows.push({ core: 'bottom' });
+  return rows;
+}
+
+/** Rows back to what `floor.type.layers` takes: the layers and the core. */
+function layersOf(rows) {
+  const layers = [];
+  const core = {};
+  for (const row of rows) {
+    if (row.core) core[row.core] = layers.length;
+    else {
+      const layer = { function: row.function, thickness: `${row.thickness} mm`, material: row.material };
+      if (row.variable) layer.variable = true;
+      layers.push(layer);
+    }
+  }
+  return { core, layers };
+}
+
+const boundary = (rows, side) => rows.findIndex((row) => row.core === side);
+/** Whether row `at` lies in the core. */
+const inCore = (rows, at) => at > boundary(rows, 'top') && at < boundary(rows, 'bottom');
+
+/** The first broken rule of the rows, in words: the other program's where read, else construct-slabs' rule in ours. */
+function refusal(rows) {
+  const number = (at) => String(at + 1).padStart(3);
+  for (const [at, row] of rows.entries()) {
+    if (row.core) continue;
+    if (!(row.thickness >= 0)) return `Error: Row ${number(at)}: the thickness must be a number of millimetres, 0 or more`;
+    if (row.thickness === 0 && row.function !== 'membrane') {
+      return `Error: Row ${number(at)}: Zero Thickness Layer must have 'Membrane Layer' Function or be deleted`;
+    }
+    if (row.thickness > 0 && row.function === 'membrane') {
+      return `Error: Row ${number(at)}: 'Membrane Layer' Function requires zero Thickness`;
+    }
+    if (row.variable && row.function === 'membrane') return `Error: Row ${number(at)}: a membrane keeps its thickness, so it cannot vary`;
+  }
+  if (!rows.some((row) => !row.core)) return 'Error: the type needs at least one layer';
+  if (boundary(rows, 'top') > boundary(rows, 'bottom')) return 'Error: the core boundary above the core must come before the one below it';
+  if (!rows.some((row, at) => !row.core && inCore(rows, at) && row.thickness > 0)) return 'Error: the core needs a layer thicker than 0';
+  return null;
+}
+
+/** Opens Type Properties on the floor type `typeId`, as the server has it now (not a view kept from before an edit). */
+async function openTypeProperties(typeId) {
+  if (!C.model) return;
+  const open = openKey();
+  const view = await api(`${modelUrl(C.model.id)}/floor-types`);
+  if (openKey() !== open) return; // the model was left while they came
+  const type = view?.types.find((one) => one.id === typeId);
+  if (!type) return;
+  box = { view, type, rows: rowsOf(type), changed: false, editing: null };
+  render();
+}
+
+const selectHtml = (chg, options, current, extra = '') =>
+  `<select class="inp" data-chg="${chg}"${extra}>${options.map(([key, words]) => `<option value="${key}"${key === current ? ' selected' : ''}>${esc(words)}</option>`).join('')}</select>`;
+
+const thicknessOf = (rows) => rows.reduce((sum, row) => sum + (row.core ? 0 : row.thickness || 0), 0);
+
+function typePropertiesHtml() {
+  const { type, rows } = box;
+  const row = (name, value, faint = false) => `<tr${faint ? ' class="faint"' : ''}><th>${esc(name)}</th><td>${value}</td></tr>`;
+  return `<div class="wall-tp">
+<table class="props"><tr><th>Family:</th><td>System Family: Floor</td></tr><tr><th>Type:</th><td>${esc(type.name)}</td></tr></table>
+<p class="small"><b>Type Parameters</b></p>
+<table class="props wall-tp-params"><tr><th>Parameter</th><th>Value</th></tr>
+<tr class="grp"><th colspan="2">Construction</th></tr>
+${row('Structure', '<button class="btn sm" data-act="stackfloortpstructure">Edit...</button>')}
+${row('Default Thickness', `<span data-key="floortp-thickness">${shown(thicknessOf(rows))}</span>`, true)}
+</table>${problem(WHERE)}</div>`;
+}
+
+/** The core layer that gives the type its structural material: its first structure layer, as a new type's. */
+function structuralAt(rows) {
+  return rows.findIndex((row, at) => !row.core && row.function === 'structure' && inCore(rows, at));
+}
+
+function editAssemblyHtml() {
+  const { type } = box;
+  const { rows, chosen, error } = box.editing;
+  const materials = box.view.materials.map((m) => [m.id, m.name ?? m.id]);
+  const structural = structuralAt(rows);
+  const body = rows.map((row, at) => {
+    const pick = ` data-act="stackfloorearow" data-a="${at}"`;
+    const head = `<td class="num"${pick}>${at + 1}</td>`;
+    const on = at === chosen ? ' class="on"' : '';
+    if (row.core) {
+      return `<tr${on} data-core="${row.core}">${head}<td${pick}><b>Core Boundary</b></td><td></td><td${pick}><b>${row.core === 'top' ? 'Layers Above Wrap' : 'Layers Below Wrap'}</b></td><td><b>0.0</b></td><td></td><td></td><td></td></tr>`;
+    }
+    const tick = (checked, label) => `<input type="checkbox" aria-label="${label}"${checked ? ' checked' : ''} disabled>`;
+    return `<tr${on}>${head}<td>${selectHtml('flooreafunction', FUNCTIONS.map(([key, words]) => [key, words]), row.function, ` data-a="${at}" aria-label="Function"`)}</td>`
+      + `<td class="faint">${priorityOf(row.function) ?? ''}</td>`
+      + `<td>${selectHtml('flooreamaterial', materials, row.material, ` data-a="${at}" aria-label="Material"`)}</td>`
+      + `<td><input class="inp" data-chg="flooreathickness" data-a="${at}" aria-label="Thickness" value="${shown(row.thickness)}"></td>`
+      + `<td>${tick(false, 'Wraps')}</td>`
+      + `<td>${tick(at === structural, 'Structural Material')}</td>`
+      + `<td><input type="checkbox" data-chg="flooreavariable" data-a="${at}" aria-label="Variable"${row.variable ? ' checked' : ''}></td></tr>`;
+  }).join('');
+  const chosenRow = rows[chosen];
+  const swap = (step) => {
+    const other = rows[chosen + step];
+    return !chosenRow || !other || (chosenRow.core && other.core);
+  };
+  const dis = (off) => (off ? ' disabled' : '');
+  return `<div class="wall-ea" data-floor-assembly>
+${error ? `<div class="wall-ea-error" role="alertdialog" aria-label="Revit"><p>${esc(error)}</p><button class="btn sm" data-act="stackflooreaclose">Close</button></div>` : ''}
+<table class="props"><tr><th>Family:</th><td>Floor</td></tr><tr><th>Type:</th><td>${esc(type.name)}</td></tr>
+<tr><th>Total thickness:</th><td data-key="floorea-total">${shown(thicknessOf(rows))} (Default)</td></tr></table>
+<fieldset><legend>Layers</legend>
+<table class="props wall-ea-layers"><tr><th></th><th>Function</th><th>Priority</th><th>Material</th><th>Thickness</th><th>Wraps</th><th>Structural Material</th><th>Variable</th></tr>${body}</table>
+<div class="pad"><button class="btn sm" data-act="stackflooreainsert"${dis(!chosenRow)}>Insert</button> <button class="btn sm" data-act="stackflooreaduplicate"${dis(!chosenRow || chosenRow.core)}>Duplicate</button> <button class="btn sm" data-act="stackflooreadelete"${dis(!chosenRow || chosenRow.core)}>Delete</button> <button class="btn sm" data-act="stackflooreaup"${dis(swap(-1))}>Up</button> <button class="btn sm" data-act="stackflooreadown"${dis(swap(1))}>Down</button></div></fieldset></div>`;
+}
+
+function render() {
+  if (!box) return;
+  if (box.editing) {
+    openDlg('Edit Assembly', editAssemblyHtml(), '<button class="btn" data-act="stackflooreacancel">Cancel</button><button class="btn pri" data-act="stackflooreaok">OK</button>');
+  } else {
+    openDlg('Type Properties', typePropertiesHtml(),
+      `<button class="btn" data-act="stackfloortpcancel">Cancel</button><button class="btn" data-act="stackfloortpapply"${box.changed ? '' : ' disabled'}>Apply</button><button class="btn pri" data-act="stackfloortpok">OK</button>`);
+  }
+}
+
+/** Sends what Type Properties holds as one step. */
+function apply() {
+  if (!box?.changed) return;
+  manage('floor.type.layers', { type: box.type.id, ...layersOf(box.rows) }, WHERE);
+  box.changed = false;
+}
+
+ACT.stackfloortpstructure = () => {
+  box.editing = { rows: structuredClone(box.rows), chosen: null, error: null };
+  render();
+};
+ACT.stackfloortpapply = () => { apply(); render(); };
+ACT.stackfloortpok = () => { apply(); box = null; closeDlg(); };
+ACT.stackfloortpcancel = () => { box = null; closeDlg(); };
+
+const editing = () => box?.editing;
+const redraw = () => render();
+ACT.stackfloorearow = (cell) => { editing().chosen = Number(cell.dataset.a); redraw(); };
+CHG.flooreafunction = (select) => {
+  const row = editing().rows[Number(select.dataset.a)];
+  row.function = select.value;
+  if (row.function === 'membrane') row.variable = false;
+  editing().chosen = Number(select.dataset.a);
+  redraw();
+};
+CHG.flooreamaterial = (select) => { editing().rows[Number(select.dataset.a)].material = select.value; redraw(); };
+CHG.flooreathickness = (input) => {
+  const typed = input.value.trim() === '' ? Number.NaN : Number(input.value);
+  editing().rows[Number(input.dataset.a)].thickness = typed;
+  redraw();
+};
+CHG.flooreavariable = (input) => {
+  const { rows } = editing();
+  // One layer at most varies: ticking one clears the others.
+  if (input.checked) for (const row of rows) if (!row.core) row.variable = false;
+  rows[Number(input.dataset.a)].variable = input.checked;
+  redraw();
+};
+ACT.stackflooreainsert = () => {
+  const ea = editing();
+  const at = ea.chosen;
+  const beside = ea.rows[at]?.core ? ea.rows.find((row) => !row.core) : ea.rows[at];
+  // As read: Structure, <the material beside it>, 0.0, nothing ticked, above the chosen row, chosen.
+  ea.rows.splice(at, 0, { function: 'structure', thickness: 0, material: beside?.material ?? box.view.materials[0]?.id, variable: false });
+  redraw();
+};
+ACT.stackflooreaduplicate = () => {
+  const ea = editing();
+  ea.rows.splice(ea.chosen, 0, { ...ea.rows[ea.chosen], variable: false });
+  redraw();
+};
+ACT.stackflooreadelete = () => {
+  const ea = editing();
+  ea.rows.splice(ea.chosen, 1);
+  ea.chosen = Math.min(ea.chosen, ea.rows.length - 1);
+  redraw();
+};
+const move = (step) => {
+  const ea = editing();
+  const from = ea.chosen;
+  const to = from + step;
+  [ea.rows[from], ea.rows[to]] = [ea.rows[to], ea.rows[from]];
+  ea.chosen = to;
+  redraw();
+};
+ACT.stackflooreaup = () => move(-1);
+ACT.stackflooreadown = () => move(1);
+ACT.stackflooreaclose = () => { editing().error = null; redraw(); };
+ACT.stackflooreacancel = () => { box.editing = null; render(); };
+ACT.stackflooreaok = () => {
+  const ea = editing();
+  const error = refusal(ea.rows);
+  if (error) {
+    ea.error = error;
+    redraw();
+    return;
+  }
+  box.rows = ea.rows;
+  box.changed = true;
+  box.editing = null;
+  render();
+};
+
+register.typeEditors({
+  id: 'floor-type',
+  // A floor type: one the floor types' view lists (its id); asking reads them in the background,
+  // and the side panel is drawn again when they come.
+  edits: (view) => Boolean(floorTypes()?.types.some((type) => type.id === view.type?.id)),
+  open: (typeId) => { openTypeProperties(typeId); },
+});
+
+export { layersOf, refusal, rowsOf };

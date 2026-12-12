@@ -18,7 +18,7 @@ pub(super) const LIMIT: i64 = 1_099_511_627_775;
 const FAR: u128 = 9_223_372_036_854_775_808;
 
 /// A point or a vector of the plan, in steps.
-pub(super) type P = [i64; 2];
+pub(crate) type P = [i64; 2];
 
 /// `a + b`.
 pub(super) fn add(a: i64, b: i64) -> Option<i64> {
@@ -31,7 +31,7 @@ pub(super) fn signed(a: i64, s: i64) -> Option<i64> {
 }
 
 /// `a - b`, as vectors.
-pub(super) fn less(a: P, b: P) -> Option<P> {
+pub(crate) fn less(a: P, b: P) -> Option<P> {
     let ([ax, ay], [bx, by]) = (a, b);
     Some([ax.checked_sub(bx)?, ay.checked_sub(by)?])
 }
@@ -57,7 +57,7 @@ pub(super) fn dot(a: P, b: P) -> i128 {
 }
 
 /// `a x b`, wide.
-pub(super) fn cross(a: P, b: P) -> i128 {
+pub(crate) fn cross(a: P, b: P) -> i128 {
     let ([ax, ay], [bx, by]) = (a, b);
     i128::from(ax)
         .wrapping_mul(i128::from(by))
@@ -152,7 +152,7 @@ pub(super) fn crosses(a0: P, a1: P, b0: P, b1: P) -> bool {
 }
 
 /// Twice the signed area of a polygon, positive when it runs counter-clockwise seen from above.
-pub(super) fn twice_area(corners: &[P]) -> Option<i128> {
+pub(crate) fn twice_area(corners: &[P]) -> Option<i128> {
     let mut sum = 0_i128;
     for (at, &a) in corners.iter().enumerate() {
         let b = *corners.get(at.checked_add(1)?.checked_rem(corners.len())?)?;

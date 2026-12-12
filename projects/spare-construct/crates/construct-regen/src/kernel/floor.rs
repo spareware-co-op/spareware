@@ -593,6 +593,7 @@ impl<E: Engine> Kernel<E> {
                         material: layer.material.clone(),
                         function: layer.function.clone(),
                         triangles: appended.triangles,
+                        top: Vec::new(),
                         outline: outline.clone(),
                     });
                     continue;
@@ -641,6 +642,7 @@ impl<E: Engine> Kernel<E> {
                     material: layer.material.clone(),
                     function: layer.function.clone(),
                     triangles: appended.triangles,
+                    top: Vec::new(),
                     outline: outline.clone(),
                 });
             }
@@ -658,7 +660,10 @@ impl<E: Engine> Kernel<E> {
                 deviation,
                 mesh: mesh.clone(),
                 outline: outline.clone(),
+                top: Vec::new(),
                 parts: parts.clone(),
+                plan: Vec::new(),
+                lines: Vec::new(),
             })
             .collect();
         let mut faces = names(op, &plan)?;

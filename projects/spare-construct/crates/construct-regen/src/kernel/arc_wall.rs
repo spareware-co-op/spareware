@@ -1,7 +1,9 @@
 //! A curved wall on the engine (piece A102, CON-A4-F2-P3): each piece of each layer of a filled
 //! `wall.arc` recipe ([`crate::arc::ArcWall::pieces`]: its facets, interim, and its joints)
 //! extruded from the wall's base straight up to its top, as a solid of its own, with the openings
-//! of every door, window and plain opening hosted in it taken out without a subtraction.
+//! of every door, window and plain opening hosted in it taken out without a subtraction. An
+//! extending layer (job 28.35) stands from its own base to its own top
+//! ([`layered::span_of`]); one whose top comes to or below its base is gone.
 //!
 //! - **Openings.** Each hosted element comes seated in its frame, the tangent to the arc at its
 //!   middle (construct-regen's `arc::seat`): a straight wall at an angle, rebuilt here from the
@@ -150,6 +152,11 @@ fn frame_of(wall: &ArcWall, hosted: &Hosted<'_>, units: Units) -> Result<Layered
         layers: wall.layers.clone(),
         joined: None,
         wrap: None,
+        attached: None,
+        extension: wall.extension,
+        slant: 0,
+        lift: 0,
+        regions: Vec::new(),
     })
 }
 
@@ -369,6 +376,7 @@ fn add_cell<E: Engine>(
         material: layer.material.clone(),
         function: layer.function.clone(),
         triangles,
+        top: Vec::new(),
         outline: outline_of_steps(&cell.corners, units),
     });
     Ok(asked)
@@ -402,15 +410,18 @@ pub(super) fn build<E: Engine>(
         if layer.thickness() == 0 {
             continue;
         }
+        let Some((low, high)) = layered::span_of(wall.extension, layer, height, units)? else {
+            continue;
+        };
         let mut cells_asked = Vec::new();
-        for cell in cells::cells(pieces, &openings, height) {
+        for cell in cells::cells_between(pieces, &openings, low, high) {
             cells_asked.push(add_cell(engine, &cell, layer, &mut fine, units)?);
         }
         for piece in pieces {
             let whole = Cell {
                 corners: piece.clone(),
-                foot: 0,
-                head: height,
+                foot: low,
+                head: high,
             };
             add_cell(engine, &whole, layer, &mut coarse, units)?;
         }
@@ -428,8 +439,9 @@ pub(super) fn build<E: Engine>(
         max: hi.map(|s| units.ceil_mm(s)),
     };
     let mut names = own_names(op, wall)?;
+    let spans = layered::layer_spans(wall.extension, &wall.layers, height, units)?;
     for (cut, _) in &found {
-        names.extend(cut.names(op)?);
+        names.extend(cut.names_within(op, &spans, band)?);
     }
     names.sort_by(|a, b| a.name.cmp(&b.name));
     let whole = outline(&wall.pieces()?.outline, units)?;
@@ -440,7 +452,10 @@ pub(super) fn build<E: Engine>(
             deviation: i64::from(fine.rounded),
             mesh: fine.mesh,
             outline: whole.clone(),
+            top: Vec::new(),
             parts: fine.parts,
+            plan: Vec::new(),
+            lines: Vec::new(),
         },
         Display {
             lod: 1,
@@ -448,7 +463,10 @@ pub(super) fn build<E: Engine>(
                 .saturating_add(i64::from(coarse.rounded)),
             mesh: coarse.mesh,
             outline: whole,
+            top: Vec::new(),
             parts: coarse.parts,
+            plan: Vec::new(),
+            lines: Vec::new(),
         },
     ];
     Ok(Built {
@@ -492,13 +510,16 @@ pub(super) fn solids<E: Engine>(
         } else {
             format!("face.{}", k.saturating_add(1))
         };
+        let Some((low, high)) = layered::span_of(wall.extension, layer, height, units)? else {
+            continue;
+        };
         let rho = |offset: i64| wall.arc.rho(offset);
         let (rho_out, rho_in) = (rho(layer.exterior)?, rho(layer.interior)?);
         let count = pieces.len();
         for (at, piece) in pieces.iter().enumerate() {
             let outer = piece
                 .iter()
-                .map(|&xy| point(xy, 0))
+                .map(|&xy| point(xy, low))
                 .collect::<Result<Vec<P3>, _>>()?;
             let solid = engine
                 .extrude(
@@ -506,16 +527,19 @@ pub(super) fn solids<E: Engine>(
                         outer,
                         holes: Vec::new(),
                     },
-                    [0, 0, height],
+                    [0, 0, high.checked_sub(low).ok_or_else(super::too_big)?],
                 )
                 .map_err(from_engine)?;
             let mut faces = vec![
                 NamedFace {
-                    plane: carrier([0, 0, -1], 0)?,
+                    plane: carrier(
+                        [0, 0, -1],
+                        i128::from(low).checked_neg().ok_or_else(super::too_big)?,
+                    )?,
                     name: name(op, "base")?,
                 },
                 NamedFace {
-                    plane: carrier([0, 0, 1], i128::from(height))?,
+                    plane: carrier([0, 0, 1], i128::from(high))?,
                     name: name(op, "top")?,
                 },
             ];

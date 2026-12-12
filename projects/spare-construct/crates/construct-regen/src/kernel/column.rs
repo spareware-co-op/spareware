@@ -113,6 +113,7 @@ impl<E: Engine> Kernel<E> {
             material: plan.material.clone(),
             function: "structure".to_owned(),
             triangles,
+            top: Vec::new(),
             outline: outline.clone(),
         };
         let displays = (0..2)
@@ -121,7 +122,10 @@ impl<E: Engine> Kernel<E> {
                 deviation,
                 mesh: mesh.clone(),
                 outline: outline.clone(),
+                top: Vec::new(),
                 parts: vec![part.clone()],
+                plan: Vec::new(),
+                lines: Vec::new(),
             })
             .collect();
         Ok(Built {

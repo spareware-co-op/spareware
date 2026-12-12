@@ -90,6 +90,7 @@ pub fn build(recipe: &Recipe) -> Result<Built, GeometryError> {
                 material: layer.material.clone(),
                 function: layer.function.clone(),
                 triangles: [first, many],
+                top: Vec::new(),
                 outline: shape,
             });
         }
@@ -129,7 +130,10 @@ pub fn build(recipe: &Recipe) -> Result<Built, GeometryError> {
                 indices: indices.clone(),
             },
             outline: outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
+            plan: Vec::new(),
+            lines: Vec::new(),
         })
         .collect();
     Ok(Built {

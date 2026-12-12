@@ -20,8 +20,9 @@
 //! element still fits its piece (one standing across the cut, or in a gap) is the builder's rule:
 //! the server's command asks each piece and refuses in its words.
 //!
-//! A wall's joining (its ends' joins allowed or disallowed, and its choices for its joints) is
-//! split with it: the wall keeps its start's, the new piece takes its end's, and the two ends at
+//! A wall's joining (its ends' joins allowed or disallowed, when each came to its joint, and its
+//! choices for its joints) is split with it: the wall keeps its start's, the new piece takes its
+//! end's, and the two ends at
 //! the cut are allowed (a plain split, or a piece cut out) or disallowed (a gap). The new piece
 //! has the wall's choices for its joints, the wall's own ID in a choice naming it as the first
 //! wall of a joint changed to the new piece's.
@@ -100,12 +101,18 @@ pub fn split(
             why: e.to_string(),
         })?;
     let [start_allowed, end_allowed] = joining.allowed;
+    let [start_arrived, end_arrived] = joining.arrived;
     let mut kept = with_ends(record, [s, to])?;
     write_joining(
         &mut kept,
         &Joining {
             allowed: [start_allowed, !gap],
             with: joining.with.clone(),
+            // Its start came where it was; its end, new at the cut, is stamped with the split's
+            // entry (construct-api's arrivals).
+            arrived: [start_arrived, 0],
+            // Each piece keeps the displays as it keeps the choices: read where it meets.
+            display: joining.display.clone(),
         },
     );
     let mut made = with_ends(record, [from, e])?;
@@ -122,6 +129,10 @@ pub fn split(
         &Joining {
             allowed: [!gap, end_allowed],
             with,
+            // Its end is the wall's own, so it came there when the wall's did; its start, new at
+            // the cut, is stamped with the split's entry (construct-api's arrivals).
+            arrived: [0, end_arrived],
+            display: joining.display,
         },
     );
 

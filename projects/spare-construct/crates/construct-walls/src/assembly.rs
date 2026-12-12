@@ -21,9 +21,10 @@
 //! positive toward the exterior side; a flipped wall negates every offset.
 
 use crate::error::WallError;
-use crate::layer::Layer;
+use crate::layer::{Extends, Layer};
 use crate::length::{ZERO, difference, half, negated, sum};
 use crate::offsets::{LocationLine, Offsets};
+use crate::vertical::{self, Piece, Region};
 use crate::wrap::Wrapping;
 use construct_materials::Materials;
 use construct_params::Length;
@@ -31,6 +32,28 @@ use construct_params::Length;
 /// The most a wall type's layers may add up to: 10 m. No real wall comes near it, and it keeps
 /// every depth and offset well inside the range of a length.
 pub const MOST_TOTAL: Length = Length::from_mm(10_000);
+
+/// Refuses the first layer of one shell, read from the core out (`out`), whose own priority number
+/// is lower than a layer's nearer the core: [`WallError::ShellOrder`]. Membranes have no number and
+/// are passed over. With each layer at its function's priority, a finish 2 outside a finish 1 is in
+/// order and a substrate outside a finish 1 is not; a substrate set to priority 1 may lie outside a
+/// structure layer (the other program's own check, read 11 Dec 2026).
+fn shell_order(layers: &[Layer], out: impl Iterator<Item = usize>) -> Result<(), WallError> {
+    let mut highest: Option<(u8, usize)> = None;
+    for at in out {
+        let Some(priority) = layers.get(at).and_then(|layer| layer.priority) else {
+            continue;
+        };
+        match highest {
+            Some((number, inner)) if priority < number => {
+                return Err(WallError::ShellOrder { layer: at, inner });
+            }
+            Some((number, _)) if priority == number => {}
+            _ => highest = Some((priority, at)),
+        }
+    }
+    Ok(())
+}
 
 /// One of the two core boundaries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -73,6 +96,13 @@ pub struct Assembly {
     wrapping: Wrapping,
     /// The depth of every layer face from the exterior finish face: `n + 1` of them.
     depths: Vec<Length>,
+    /// Its section's regions when its layers change up its height (job 28.35,
+    /// [`crate::vertical`]); none for the plain type.
+    regions: Vec<Region>,
+    /// The height its Edit Assembly's section preview draws it at.
+    sample: Length,
+    /// Its cut-off height in the section preview ([`Assembly::cutoff`]).
+    cutoff: Length,
 }
 
 impl Assembly {
@@ -81,10 +111,14 @@ impl Assembly {
     /// # Errors
     /// Checked in this order, the first broken rule refused: [`WallError::NoLayers`]; then layer
     /// by layer from the exterior, [`WallError::NegativeThickness`],
-    /// [`WallError::ZeroThickness`] (a layer other than a membrane at 0) and
+    /// [`WallError::ZeroThickness`] (a layer other than a membrane at 0),
+    /// [`WallError::MembraneThick`] (a membrane above 0) and
     /// [`WallError::TooThick`]; [`WallError::BoundaryOutOfRange`] (exterior first);
     /// [`WallError::EmptyCore`]; [`WallError::CoreWithoutThickness`];
-    /// [`WallError::CoreLayerWraps`] for the first core layer that wraps.
+    /// [`WallError::CoreLayerWraps`] for the first core layer that wraps; [`WallError::ShellOrder`]
+    /// (the exterior shell, then the interior, each from the core out);
+    /// [`WallError::StructuralInShell`], [`WallError::TwoStructural`], [`WallError::TwoVariable`]
+    /// and [`WallError::VariableZero`], from the exterior.
     pub fn new(layers: Vec<Layer>, exterior: usize, interior: usize) -> Result<Self, WallError> {
         if layers.is_empty() {
             return Err(WallError::NoLayers);
@@ -98,6 +132,18 @@ impl Assembly {
             }
             if layer.thickness == ZERO && !layer.function.may_be_zero() {
                 return Err(WallError::ZeroThickness { layer: at });
+            }
+            if layer.thickness > ZERO && layer.function.may_be_zero() {
+                return Err(WallError::MembraneThick { layer: at });
+            }
+            let membrane = layer.function == crate::layer::Function::Membrane;
+            if membrane != layer.priority.is_none()
+                || layer.priority.is_some_and(|p| !(1..=5).contains(&p))
+            {
+                return Err(WallError::BadPriority {
+                    layer: at,
+                    priority: layer.priority,
+                });
             }
             depth = sum(depth, layer.thickness)
                 .filter(|total| *total <= MOST_TOTAL)
@@ -129,13 +175,238 @@ impl Assembly {
                 layer: exterior.saturating_add(at),
             });
         }
+        shell_order(&layers, (0..exterior).rev())?;
+        shell_order(&layers, interior..count)?;
+        let mut structural = None;
+        let mut variable = None;
+        for (at, layer) in layers.iter().enumerate() {
+            if layer.structural {
+                if !(exterior..interior).contains(&at) {
+                    return Err(WallError::StructuralInShell { layer: at });
+                }
+                if let Some(first) = structural.replace(at) {
+                    return Err(WallError::TwoStructural { first, second: at });
+                }
+            }
+            if !layer.extends.is_none() && layer.thickness == ZERO {
+                return Err(WallError::ExtendsZero { layer: at });
+            }
+            if layer.variable {
+                if layer.thickness == ZERO {
+                    return Err(WallError::VariableZero { layer: at });
+                }
+                if let Some(first) = variable.replace(at) {
+                    return Err(WallError::TwoVariable { first, second: at });
+                }
+            }
+        }
         Ok(Self {
             layers,
             exterior,
             interior,
             wrapping: Wrapping::default(),
             depths,
+            regions: Vec::new(),
+            sample: vertical::SAMPLE,
+            cutoff: vertical::CUTOFF,
         })
+    }
+
+    /// The same type with its section cut into `regions` (job 28.35, [`crate::vertical`]): none,
+    /// or the plain type's (each layer's own thickness from base to top, which gives each layer
+    /// its region's extension), is the plain type.
+    ///
+    /// # Errors
+    /// [`WallError::BadRegions`] naming the layer and the rule broken, or
+    /// [`WallError::NoSuchLayer`]; [`WallError::BadRegions`] too for a type with regions whose
+    /// layers themselves extend (its regions say where it extends).
+    pub fn with_regions(&self, regions: Vec<Region>) -> Result<Self, WallError> {
+        if regions.is_empty() {
+            return Ok(Self {
+                regions,
+                ..self.clone()
+            });
+        }
+        vertical::check(&self.layers, &self.depths, &regions)?;
+        if vertical::plain(&self.layers, &self.depths, &regions) {
+            let mut layers = self.layers.clone();
+            for region in &regions {
+                if let Some(layer) = layers.get_mut(region.layer) {
+                    layer.extends = region.extends;
+                }
+            }
+            return Ok(Self {
+                layers,
+                regions: Vec::new(),
+                ..self.clone()
+            });
+        }
+        if let Some(at) = self.layers.iter().position(|l| !l.extends.is_none()) {
+            return Err(WallError::BadRegions {
+                layer: at,
+                rule: "a type whose layers change up its height extends its regions, not its layers",
+            });
+        }
+        let made = Self {
+            regions: vertical::sorted(regions),
+            ..self.clone()
+        };
+        let least = made.least_height();
+        if made.sample <= least {
+            return Err(WallError::SampleBelowType {
+                sample: made.sample,
+                least,
+            });
+        }
+        made.check_cutoff()?;
+        Ok(made)
+    }
+
+    /// Its section's regions (job 28.35): none for the plain type, whose layers each run from the
+    /// wall's base to its top.
+    #[must_use]
+    pub fn regions(&self) -> &[Region] {
+        &self.regions
+    }
+
+    /// The height its section preview draws it at (the other program's Sample Height).
+    #[must_use]
+    pub fn sample(&self) -> Length {
+        self.sample
+    }
+
+    /// The height in its section preview that sorts a boundary drawn across a region (the other
+    /// program's cut-off height, read 12 Dec 2026 by its programming interface): one below it is
+    /// kept at its distance from the wall's base, one at it or above at its distance from the top.
+    /// Half the Sample Height on a new type and after its layers are set anew; after the Sample
+    /// Height changes, the lowest boundary that moved with it ([`Assembly::with_sample`]).
+    #[must_use]
+    pub fn cutoff(&self) -> Length {
+        self.cutoff
+    }
+
+    /// The same type drawn at `sample` in its section preview. Its boundaries kept from the top
+    /// move with its top, and the cut-off height becomes the lowest boundary that moved: the
+    /// lowest kept from the top, or the top itself (read 12 Dec 2026: 6000 to 8000 moved a
+    /// boundary 1500 from the top to 6500 and the cut-off from 3000 to it; a type with none took
+    /// the new top). The same Sample Height again changes nothing. (The other program's
+    /// programming interface, given the same height again, made the cut-off 0, every boundary then
+    /// kept from the top: not followed, as nothing moved.)
+    ///
+    /// # Errors
+    /// [`WallError::BadSample`] for a height not above 0 or above [`crate::MOST_FIXED`];
+    /// [`WallError::SampleBelowType`] for one no taller than [`Assembly::least_height`] (the
+    /// other program refused 2000 and took 2001 for a boundary 2000 up; refused 1500 and took 1600
+    /// for one 1500 down).
+    pub fn with_sample(&self, sample: Length) -> Result<Self, WallError> {
+        if sample <= ZERO || sample > crate::MOST_FIXED {
+            return Err(WallError::BadSample { sample });
+        }
+        if sample == self.sample {
+            return Ok(self.clone());
+        }
+        let least = self.least_height();
+        if sample <= least {
+            return Err(WallError::SampleBelowType { sample, least });
+        }
+        let farthest = vertical::farthest_from_top(&self.regions);
+        let cutoff = sample
+            .checked_sub(farthest)
+            .ok_or(WallError::SampleBelowType { sample, least })?;
+        Ok(Self {
+            sample,
+            cutoff,
+            ..self.clone()
+        })
+    }
+
+    /// The same type with its cut-off height `cutoff`: what a stored type or a person's Edit
+    /// Assembly says it is.
+    ///
+    /// # Errors
+    /// [`WallError::BadCutoff`] for one below 0 or above the Sample Height, or one its regions'
+    /// boundaries do not keep.
+    pub fn with_cutoff(&self, cutoff: Length) -> Result<Self, WallError> {
+        let made = Self {
+            cutoff,
+            ..self.clone()
+        };
+        made.check_cutoff()?;
+        Ok(made)
+    }
+
+    /// [`WallError::BadCutoff`] unless the cut-off height lies from 0 to the Sample Height and
+    /// sorts the regions' boundaries as they are kept.
+    fn check_cutoff(&self) -> Result<(), WallError> {
+        let broken = WallError::BadCutoff {
+            cutoff: self.cutoff,
+            sample: self.sample,
+        };
+        if self.cutoff < ZERO || self.cutoff > self.sample {
+            return Err(broken);
+        }
+        if vertical::sorted_by(&self.regions, self.sample, self.cutoff) {
+            Ok(())
+        } else {
+            Err(broken)
+        }
+    }
+
+    /// How tall a wall of this type must be, more than this: its regions' farthest rise from the
+    /// base and farthest from the top, added (0 for the plain type).
+    #[must_use]
+    pub fn least_height(&self) -> Length {
+        vertical::least(&self.regions).unwrap_or(ZERO)
+    }
+
+    /// Whether some layer or region runs past the wall's top (`top`) or below its base: what makes
+    /// the wall's Top or Base Extension Distance editable (piece A252).
+    #[must_use]
+    pub fn extends_at(&self, top: bool) -> bool {
+        let at = |extends: Extends| if top { extends.top() } else { extends.bottom() };
+        self.layers.iter().any(|layer| at(layer.extends))
+            || self.regions.iter().any(|region| at(region.extends))
+    }
+
+    /// The regions of a wall of this type `height` tall, from the exterior face and up: the plain
+    /// type's one per layer with a thickness, its own thickness from 0 to `height`.
+    ///
+    /// # Errors
+    /// [`WallError::ShorterThanType`] for a wall no taller than [`Assembly::least_height`].
+    pub fn pieces(&self, height: Length) -> Result<Vec<Piece>, WallError> {
+        if self.regions.is_empty() {
+            return Ok(self
+                .layers
+                .iter()
+                .enumerate()
+                .filter(|(_, layer)| layer.thickness != ZERO)
+                .map(|(at, layer)| Piece {
+                    layer: at,
+                    across: [self.face_depth(at), self.face_depth(at.saturating_add(1))],
+                    up: [ZERO, height],
+                    extends: layer.extends,
+                })
+                .collect());
+        }
+        let least = self.least_height();
+        if height <= least {
+            return Err(WallError::ShorterThanType { height, least });
+        }
+        self.regions
+            .iter()
+            .map(|region| {
+                let [bottom, top] = region.up;
+                match (bottom.at(height), top.at(height)) {
+                    (Some(low), Some(high)) => Ok(Piece {
+                        layer: region.layer,
+                        across: region.across,
+                        up: [low, high],
+                        extends: region.extends,
+                    }),
+                    _ => Err(WallError::ShorterThanType { height, least }),
+                }
+            })
+            .collect()
     }
 
     /// The same type wrapping as `wrapping` says at its free ends and its inserts. Every choice
@@ -154,14 +425,43 @@ impl Assembly {
         self.wrapping
     }
 
-    /// [`Assembly::new`] keeping this type's wrapping: what every edit of the layers gives.
+    /// [`Assembly::new`] keeping this type's wrapping, Sample Height and regions: what every
+    /// edit of the layers gives. A type with regions keeps them through an edit that leaves every
+    /// layer face where it was (a material, a flag, a core boundary).
+    ///
+    /// # Errors
+    /// [`Assembly::new`]'s and [`Assembly::with_regions`]'s, and [`WallError::BadRegions`] for an
+    /// edit that moves a layer face of a type with regions: its layers and regions are sent
+    /// together.
     fn rebuilt(
         &self,
         layers: Vec<Layer>,
         exterior: usize,
         interior: usize,
     ) -> Result<Self, WallError> {
-        Self::new(layers, exterior, interior).map(|made| made.with_wrapping(self.wrapping))
+        let made = Self::new(layers, exterior, interior)?.with_wrapping(self.wrapping);
+        // Layers set anew on a plain type put the cut-off at half the Sample Height, as the other
+        // program's do (read 12 Dec 2026: a type at 6000 with its cut-off at 6000 took 3000);
+        // a type with regions keeps its own, which its regions are sorted by.
+        let made = Self {
+            sample: self.sample,
+            cutoff: if self.regions.is_empty() {
+                vertical::half(self.sample)
+            } else {
+                self.cutoff
+            },
+            ..made
+        };
+        if self.regions.is_empty() {
+            return Ok(made);
+        }
+        if made.depths != self.depths {
+            return Err(WallError::BadRegions {
+                layer: 0,
+                rule: "a type whose layers change up its height takes a change of its layers' thicknesses with its regions",
+            });
+        }
+        made.with_regions(self.regions.clone())
     }
 
     /// The layers, from the exterior face to the interior face.

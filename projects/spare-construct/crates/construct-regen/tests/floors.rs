@@ -482,3 +482,48 @@ fn a_stored_floor_with_a_thin_variable_layer_still_builds() {
     let flat = slab_filled(&floor_recipe(&boundary), &thin).unwrap();
     assert_eq!(Boxes.build(&flat).unwrap().bounds.min, [0, 0, -251]);
 }
+
+/// A floor's four elevations (piece A250), in the other program's names and order: Elevation at
+/// Top, at Bottom, at Top Core and at Bottom Core, from its top face's height down through its
+/// layers; a 50 mm screed over 150 mm of concrete with its top at 3000 reads 3000, 2800, 2950 and
+/// 2800; its core moved to the whole stack, 3000 and 2800 for the core too. Not a floor, or one
+/// without a type: none.
+#[test]
+fn a_floors_elevations_are_its_faces_heights() {
+    use construct_params::{Length, Units};
+    let units = Units::default();
+    let element = floor("F-2", SLAB, "1", 0);
+    let shown = |ty: &ElementType| {
+        slabs::elevations_view(&element, Some(ty), Length::from_mm(3000), &units)
+            .into_iter()
+            .map(|row| (row.name, row.shown, row.from))
+            .collect::<Vec<_>>()
+    };
+    let row = |name: &str, mm: &str| (name.to_owned(), Some(format!("{mm} mm")), slabs::READ_ONLY);
+    assert_eq!(
+        shown(&floor_type(SLAB)),
+        [
+            row("Elevation at Top", "3000"),
+            row("Elevation at Bottom", "2800"),
+            row("Elevation at Top Core", "2950"),
+            row("Elevation at Bottom Core", "2800"),
+        ]
+    );
+    let layers = construct_slabs::layers_of(&floor_type(SLAB))
+        .unwrap()
+        .with_core(0, 2)
+        .unwrap();
+    let whole = construct_slabs::with_layers(floor_type(SLAB), &layers).unwrap();
+    assert_eq!(shown(&whole)[2], row("Elevation at Top Core", "3000"));
+    assert_eq!(shown(&whole)[3], row("Elevation at Bottom Core", "2800"));
+    assert_eq!(
+        slabs::elevations_view(&element, None, Length::from_mm(3000), &units).len(),
+        0
+    );
+    let level = Level::new(i("L-1"), "First floor", mm(3200), true).unwrap();
+    let level = level.to_record(&i(DOCUMENT));
+    assert_eq!(
+        slabs::elevations_view(&level, None, Length::from_mm(3000), &units).len(),
+        0
+    );
+}

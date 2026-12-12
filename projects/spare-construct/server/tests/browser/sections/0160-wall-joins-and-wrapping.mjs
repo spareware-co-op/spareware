@@ -5,25 +5,26 @@ console.log('\n   Wall joins and wrapping');
 //   crates/construct-regen/src/joins.rs app/core/undo.js crates/construct-api/src/cloud/undo.rs
 //   app/core/shapes.js crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs
 //   server/src/geometry.rs crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   app/tools/modify/wall-end-marks.js
 //   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
-// Anna's undo of the move puts the corner wall back at the first wall's end. A joint's choice is
-// kept by the wall of the lower ID, so she picks that wall and makes the joint a butt in its
-// palette: both pages take the server's new filling of both walls. She lets go of it by clicking
-// off, and Ben picks the same wall, gives it its own wrapping at its ends and switches which wall
-// runs through: Anna's page takes each. Every body both pages built matches the server's, and a
+// Anna's undo of the drag puts the corner wall back, and the first wall's end with it. A corner with
+// no choice is a butt, the wall there first running through (piece A259, the other program's
+// default join), and a joint's choice is kept by the wall of the lower ID: she picks that wall, its
+// palette shows the butt and the first wall running through, and she makes the joint a mitre: both
+// pages take the server's new filling of both walls. She lets go of it by clicking off, and Ben
+// picks the same wall: he sees the mitre, and its type wrapping nothing at its ends, it has no
+// wrapping of its own to show, in the palette or by its ends (the marks are 0145's). He makes it a
+// butt again, then switches which wall runs through: Anna's page takes each. Every body both pages built matches the server's, and a
 // fresh load holds what the server has. Nobody changes what the other touched in the last 30 s.
-await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'element.move');
+await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'wall.drag');
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 await bothTake(layeredId, cornered, 'her undo puts the corner wall back, and both pages take the first wall at the corner again');
-// One drag is one step, however many moves it sent: both pages draw the corner wall where it stood
-// before the drag, and her next undo is the drawing of that wall, not another part of the drag.
+// The drag is one step: both pages hold the corner wall where it stood before the drag, and her next
+// undo is the drawing of that wall, not another part of the drag.
 for (const page of [anna, ben]) {
   await page.waitForFunction(
-    ([id, x, y]) => {
-      const g = document.querySelector(`g.element[data-id="${id}"]`);
-      return g && Number(g.dataset.x) === x && Number(g.dataset.y) === y;
-    },
-    [cornerId, ...cornerBeforeDrag],
+    ([id, was]) => JSON.stringify([[window.spare.elements.get(id)?.el.recipe.args.start, window.spare.elements.get(id)?.el.recipe.args.end]]) === was,
+    [cornerId, cornerBeforeDrag],
   );
 }
 await anna.waitForFunction(() => window.spare.steps.redo?.cmd === 'edit.undo');
@@ -64,18 +65,27 @@ const pickWall = async (page, id) => {
 };
 await anna.keyboard.press('Escape');
 await pickWall(anna, keeperWall);
+const throughAtCorner = JSON.parse(await filledByServer(keeperWall)).args.joins?.through?.[otherWall];
+const throughShown = anna.locator(`#pv-side [data-joins="${keeperWall}"] [data-through]`);
 check(
-  (await anna.locator(`#pv-side select[data-joint="${otherWall}"]`).inputValue()) === 'mitre',
-  `Anna's palette lists the joint with the other wall, a mitre as the rule makes it (the ${keeperWall === layeredId ? 'first' : 'corner'} wall keeps it)`,
+  (await anna.locator(`#pv-side select[data-joint="${otherWall}"]`).inputValue()) === 'butt' &&
+    throughAtCorner === layeredId &&
+    (await throughShown.getAttribute('data-through')) === layeredId &&
+    (await throughShown.textContent()) === `${await anna.evaluate((id) => window.spare.elements.get(id)?.el.name, layeredId)} runs through`,
+  `Anna's palette shows the joint as the rule makes it: a butt, the first wall (there first) running through, as the server works it (the ${keeperWall === layeredId ? 'first' : 'corner'} wall keeps it)`,
 );
-await anna.locator(`#pv-side select[data-joint="${otherWall}"]`).selectOption('butt');
-await bothHold(JSON.stringify({ first: keeperWall, kind: 'butt' }), 'Anna makes the joint a butt, and both pages hold it on the wall that keeps it');
-const butted = await until(
+await anna.locator(`#pv-side select[data-joint="${otherWall}"]`).selectOption('mitre');
+await bothHold(JSON.stringify({ kind: 'mitre' }), 'Anna makes the joint a mitre, and both pages hold it on the wall that keeps it');
+const mitred = await until(
   async () => await filledByServer(layeredId),
   (text) => text !== cornered,
-  'the server works the butt',
+  'the server works the mitre',
 );
-await bothTake(layeredId, butted, "both pages take the server's filling of the first wall at the butt");
+check(
+  JSON.parse(mitred).args.joins?.through?.[cornerId] === undefined,
+  "the mitre has no wall running through in the server's filling",
+);
+await bothTake(layeredId, mitred, "both pages take the server's filling of the first wall at the mitre");
 await bothTake(cornerId, await filledByServer(cornerId), 'and of the corner wall');
 await ben.waitForFunction((id) => window.spare.claims.get(id)?.person === 'anna', keeperWall);
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
@@ -85,17 +95,25 @@ pass('Anna lets go of the wall, and Ben sees it free');
 await ben.keyboard.press('Escape');
 await pickWall(ben, keeperWall);
 check(
-  (await ben.locator(`#pv-side select[data-joint="${otherWall}"]`).inputValue()) === 'butt',
-  "Ben's palette shows the joint as Anna made it",
+  (await ben.locator(`#pv-side select[data-joint="${otherWall}"]`).inputValue()) === 'mitre' &&
+    (await ben.locator(`#pv-side [data-joins="${keeperWall}"] [data-through]`).count()) === 0,
+  "Ben's palette shows the joint as Anna made it: a mitre, no wall running through",
 );
-await ben.locator('#pv-side [data-wall-wrap] select[data-wrap="ends"]').selectOption('exterior');
-for (const page of [anna, ben]) {
-  await page.waitForFunction(
-    (w) => window.spare.elements.get(w)?.el.recipe.args.wrapping?.ends === 'exterior' && window.spare.elements.get(w)?.fill?.recipe?.args?.wrap?.ends === 'exterior',
-    keeperWall,
-  );
-}
-pass("Ben gives the wall its own wrapping at its ends, and both pages take it, filled by the server");
+await ben.waitForSelector(`#pv-canvas g.wall-grips[data-grips="${keeperWall}"] [data-wall-end="1"]`);
+check(
+  (await ben.locator('#pv-side [data-wall-wrap]').count()) === 0 &&
+    (await ben.locator('#pv-canvas g.wall-marks [data-wall-wrap-end]').count()) === 0,
+  "its type wrapping nothing at its ends, Ben's page shows no wrapping of the wall's own: none in its palette, no mark by its ends",
+);
+await ben.locator(`#pv-side select[data-joint="${otherWall}"]`).selectOption('butt');
+await bothHold(JSON.stringify({ first: keeperWall, kind: 'butt' }), 'Ben makes the joint a butt, the wall he picked running through, and both pages hold it on the wall that keeps it');
+const butted = await until(
+  async () => await filledByServer(layeredId),
+  (text) => text !== mitred,
+  'the server works the butt',
+);
+await bothTake(layeredId, butted, "both pages take the server's filling of the first wall at the butt");
+await bothTake(cornerId, await filledByServer(cornerId), 'and of the corner wall');
 await ben.locator(`#pv-side [data-act="stackjointswitch"][data-joint="${otherWall}"]`).click();
 await bothHold(JSON.stringify({ first: otherWall, kind: 'butt' }), 'Ben switches which wall runs through, and both pages hold it');
 const switched = await until(

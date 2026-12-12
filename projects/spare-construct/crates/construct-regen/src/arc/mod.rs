@@ -570,6 +570,9 @@ pub struct ArcWall {
     pub joined: Option<Joints>,
     /// Its wrapping, when it wraps anything.
     pub wrap: Option<Wrap>,
+    /// How far its extending layers run past its top and its base
+    /// ([`crate::wall_plan::Extension`]).
+    pub extension: crate::wall_plan::Extension,
 }
 
 impl ArcWall {
@@ -585,13 +588,30 @@ impl ArcWall {
             layers,
             joined,
             wrap,
+            extension,
+            slant,
         } = Body::of(recipe)?;
+        if recipe.args.contains_key(crate::wall_regions::REGIONS) {
+            return Err(fault(
+                "RegionsNotYet",
+                "a curved wall whose type's layers change up its height is not built yet (job \
+                 28.35)",
+            ));
+        }
+        if slant != 0 {
+            // The other program slants a curved wall too (read 12 Dec 2026); built in piece A257.
+            return Err(fault(
+                "BadSlant",
+                "a curved wall cannot be slanted yet (job 28.32, piece A257)",
+            ));
+        }
         let wall = ArcWall {
             arc,
             height,
             layers,
             joined,
             wrap,
+            extension,
         };
         let (exterior, interior) = wall.outer();
         wall.arc.rho(exterior)?;
@@ -673,7 +693,14 @@ impl ArcWall {
         if cells::area_twice(&outline) < 0 {
             outline.reverse();
         }
-        Ok(Joints { layers, outline })
+        Ok(Joints {
+            layers,
+            outline,
+            top: None,
+            solid: None,
+            lines: None,
+            bands: Vec::new(),
+        })
     }
 
     /// The straight wall a hosted element's frame is (piece A83's frame at any angle): the tangent
@@ -708,6 +735,11 @@ impl ArcWall {
             layers: self.layers.clone(),
             joined: None,
             wrap: None,
+            attached: None,
+            extension: self.extension,
+            slant: 0,
+            lift: 0,
+            regions: Vec::new(),
         })
     }
 }
