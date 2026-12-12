@@ -90,6 +90,7 @@ pub mod modify;
 pub mod openings;
 pub mod params;
 pub mod profiles;
+pub mod property;
 pub mod railings;
 pub mod roofs;
 pub mod rooms;
@@ -153,4 +154,5 @@ tool::tools! {
     dimensions::AutoDimensionTool,
     deleting::DeleteTool,
     trimming::TrimTool,
+    property::PropertyTool,
 }

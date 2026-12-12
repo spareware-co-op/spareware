@@ -10,8 +10,8 @@
 use crate::{
     AREAS, CEILINGS, COLUMNS, CURTAIN_WALLS, CategoryError, CategoryId, DETAIL_COMPONENTS,
     DETAIL_LINES, DIMENSIONS, DOORS, FILLED_REGIONS, FLOORS, GENERIC_MODELS, GRIDS, LEVELS,
-    MASKING_REGIONS, OPENINGS, RAILINGS, REFERENCE_PLANES, ROOFS, ROOMS, SCHEDULES, SHEETS,
-    SPOT_DIMENSIONS, STAIRS, TEXT_NOTES, TOPOGRAPHY, VIEWPORTS, VIEWS, WALLS,
+    MASKING_REGIONS, OPENINGS, PROPERTY_LINES, RAILINGS, REFERENCE_PLANES, ROOFS, ROOMS, SCHEDULES,
+    SHEETS, SPOT_DIMENSIONS, STAIRS, TEXT_NOTES, TOPOGRAPHY, VIEWPORTS, VIEWS, WALLS,
 };
 
 /// Every element kind that exists, with its category, sorted by kind name.
@@ -45,6 +45,8 @@ const KINDS: &[(&str, CategoryId)] = &[
     ("level", LEVELS),
     ("opening.floor", OPENINGS),
     ("opening.wall", OPENINGS),
+    // A property line, the boundary of a lot (job 28.31).
+    ("property.line", PROPERTY_LINES),
     ("refplane.horizontal", REFERENCE_PLANES),
     ("refplane.vertical", REFERENCE_PLANES),
     ("shaft", OPENINGS),

@@ -99,6 +99,9 @@ construct-text = { path = "../construct-text", optional = true }
 # curved wall's angles and points in whole numbers with a proved bound (src/arc), which both
 # builders read, so it is not optional. Same workspace.
 construct-dimensions = { path = "../construct-dimensions" }
+# A property line is drawn in plan from its sides (src/property_plan.rs), on the server and in the
+# browser alike. Same workspace.
+construct-property = { path = "../construct-property" }
 # Curtain walls (job 14.1): their layout, solids and quantities, which both builders read
 # (src/curtain_plan.rs), so it is not optional. Same workspace.
 construct-curtain = { path = "../construct-curtain" }
