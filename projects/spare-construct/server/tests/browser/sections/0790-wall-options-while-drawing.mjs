@@ -1,7 +1,7 @@
 console.log('\n   Wall options while drawing');
 // Covers: app/tools/architecture/wall.js crates/construct-api/src/cloud/walls.rs
 // The Wall tool's options while drawing (piece A243, construct-standard 02-walls.md part B). Anna
-// makes two levels of her own and opens the lower one's plan, on bare paper. Chain is on at first:
+// makes two levels of her own and opens the lower one's plan, on bare paper. With Chain ticked,
 // three clicks draw two walls that meet, and join, at their corner; Esc ends the chain and keeps
 // the tool, a second Esc ends the tool. Then, before the first click, a base offset of 300 mm, a
 // top offset of -200 mm from the level above, the exterior finish face as the location line, Join
@@ -118,10 +118,13 @@ const woWait = async (ok, label) => {
 };
 const woAt = (ends, want) => ends.every((p, j) => p.every((v, i) => Math.abs(v - want[j][i]) < 0.01));
 
-// Chain, on at first: three clicks, two walls meeting and joined at their corner.
+// Chain: three clicks, two walls meeting and joined at their corner.
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
-check(await anna.locator('#pv-side [data-key="wall-chain"]').isChecked(), 'the Wall tool starts with Chain on');
+// Chain is on when the page opens; the earlier sections, which draw their walls one at a time,
+// turned it off, so Anna ticks it.
+await anna.locator('#pv-side [data-key="wall-chain"]').check();
+check(await anna.evaluate(() => window.spare.wallTool.chain === true), 'Anna ticks Chain');
 await woClick(anna, woX, woY);
 await woClick(anna, woX + 3000, woY);
 await woClick(anna, woX + 3000, woY + 2000);

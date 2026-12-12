@@ -32,7 +32,14 @@ await anna.waitForFunction(() => window.spare.elements.get('D-103')?.el.props['P
 pass('his Redo button puts it back, for her too');
 await ben.waitForSelector('#qat [data-tl="Redo"][aria-disabled="true"]');
 pass('and then there is nothing to redo');
-// A second change, taken back with the quick bar's Undo button this time.
+// A second change, taken back with the quick bar's Undo button this time. The door is Ben's
+// selection from the section before; a run that starts here, on that section's saved state, has
+// no selection kept, so he picks the door again, as that section does.
+if ((await ben.locator(sill).count()) === 0) {
+  const doorAgain = await box(ben, 'D-103');
+  await ben.mouse.click(doorAgain.x + doorAgain.width / 2, doorAgain.y + doorAgain.height / 2);
+  await ben.waitForSelector(sill);
+}
 await setSill('0.2 m');
 await anna.waitForFunction(() => {
   const value = window.spare.elements.get('D-103')?.el.props['P-sill'];

@@ -705,6 +705,8 @@ check(
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForFunction(() => S.tool === 'wall');
+// This section draws its wall alone: Chain, on by default (piece A243), is turned off.
+await anna.evaluate(() => { window.spare.wallTool.chain = false; });
 const nvWallsBefore = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const nvWallFrom = await nvOnPlan(anna, 2500, 2500);
 await anna.mouse.click(nvWallFrom.x, nvWallFrom.y);
