@@ -389,10 +389,12 @@ await mdPick(anna, mdMirror, 0.92);
 await mdTool(anna, 'array');
 await anna.locator(mdField('mode')).selectOption('linear');
 await anna.locator(mdField('count')).fill('3');
-// On bare ground (clear of the seed's walls W-102 and W-104): the second click is a step of the
-// increments straight down from the first, 600 mm exactly, wherever the first lands.
-await mdClick(anna, 15000, 8800);
-await mdClick(anna, 15000, 8200);
+// On bare ground (clear of the seed's walls W-102 and W-104), each pick zoomed in about it (so no snap
+// is in reach): the second is a step of the increments straight down from the first, 600 mm exactly.
+for (const pick of [[15000, 8800], [15000, 8200]]) await cwClickZoomed(pick);
+await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForTimeout(300);
+await mdZoomTo(anna);
 const mdRowLines = [1, 2].map((k) => [mdMovedLine[0], mdMovedLine[1] - 600 * k, mdMovedLine[2], mdMovedLine[3] - 600 * k]);
 const mdKnownAll = [...mdKnownCopy, mdMirror, mdMirrorDoor];
 const mdRowWalls = [];
