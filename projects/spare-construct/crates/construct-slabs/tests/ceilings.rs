@@ -231,8 +231,12 @@ fn a_ceiling_recipe_of_version_two_without_a_slope_or_with_slab_edges_is_refused
     recipe.op_version = construct_slabs::SHAPED_VERSION;
     assert!(shape_of(&recipe).is_err());
     let edges = serde_json::json!([{ "edge": "e1", "kind": "downturn", "width": "length:q0:1920000", "depth": "length:q0:2560000" }]);
-    recipe.args.insert(construct_slabs::EDGES_ARG.to_owned(), edges);
-    assert!(matches!(shape_of(&recipe), Err(SlabError::NotAFloor(why)) if why == "a ceiling has no slab edges"));
+    recipe
+        .args
+        .insert(construct_slabs::EDGES_ARG.to_owned(), edges);
+    assert!(
+        matches!(shape_of(&recipe), Err(SlabError::NotAFloor(why)) if why == "a ceiling has no slab edges")
+    );
 }
 
 /// The L outline with its opening is 48 m2 less 4 m2 = 44 m2; 13 mm of plaster over it is
