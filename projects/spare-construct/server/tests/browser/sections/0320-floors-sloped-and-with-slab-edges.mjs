@@ -33,12 +33,23 @@ const slFloorWith = (page, x) =>
       )?.el.id,
     [x * 6400, sfPixel],
   );
-for (const corners of [slFloorA, slFloorB]) {
-  await floorClicks(anna, [...corners, corners[0]]);
-  await anna.waitForSelector('#pv-side [data-floor-sketch="closed"]');
-  await anna.keyboard.press('Enter');
-  await anna.waitForSelector('#pv-side [data-floor-sketch="empty"]');
-}
+// The two floors are made by the command the floor tool sends, at their corners exactly: the slope
+// put on the first is exact only when its corners are on grid steps (the server refuses a slope that
+// puts a corner between two), and drawing a floor by clicks is the floors section's (0190), not this.
+await anna.evaluate(
+  ([floors]) => {
+    for (const [element, corners] of floors) {
+      window.spare.edit('floor.create', {
+        element,
+        level: window.spare.level,
+        type: 'floor-concrete-200',
+        boundary: { outer: corners.map(([x, y]) => ({ at: [`${x} mm`, `${y} mm`] })), holes: [] },
+      });
+    }
+  },
+  [[['F-slA', slFloorA], ['F-slB', slFloorB]]],
+);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
 // Ben's page can build the second floor before the first: wait until it holds both, then read them.
 await ben.waitForFunction(
   ([xs, pixel]) =>
