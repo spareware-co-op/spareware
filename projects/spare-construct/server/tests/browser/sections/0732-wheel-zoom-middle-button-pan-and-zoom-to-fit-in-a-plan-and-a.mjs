@@ -717,11 +717,50 @@ await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
 await nvSettled(anna);
 const nvMarkHead = await boxOf(anna.locator(`g.secmark[data-section="${nvSection.view}"] [data-section-head]`), "the wheel section's head");
 const nvOnMark = [Math.round(nvMarkHead.x + nvMarkHead.width / 2), Math.round(nvMarkHead.y + nvMarkHead.height / 2)];
-const nvMarkRegion = await nvRegionOf([nvOnMark, [nvOnMark[0] + 90, nvOnMark[1] + 60]]);
+// The second corner where nothing is drawn (no element, mark or datum under it, inside the drawing),
+// below and to the right of the head, so only the first corner is on a mark (an elevation an earlier
+// section left can run anywhere on Level 1).
+const nvMarkCorner = await anna.evaluate(
+  ({ sel, from }) => {
+    const box = document.querySelector(sel).getBoundingClientRect();
+    const bare = (x, y) =>
+      x < box.right - 8 && y < box.bottom - 8 && !document.elementsFromPoint(x, y).some((el) => el.closest?.('g.secmark, [data-datum], [data-id]'));
+    for (let dy = 60; dy <= 240; dy += 10) {
+      for (let dx = 90; dx <= 300; dx += 10) {
+        const [x, y] = [from[0] + dx, from[1] + dy];
+        if ([0, 6, -6].every((ox) => [0, 6, -6].every((oy) => bare(x + ox, y + oy)))) return [x, y];
+      }
+    }
+    return null;
+  },
+  { sel: nvSvg, from: nvOnMark },
+);
+check(nvMarkCorner !== null, `Level 1 has a place with nothing drawn below and right of the section's head for ZR's second corner (${JSON.stringify(nvMarkCorner)})`);
+const nvMarkRegion = await nvRegionOf([nvOnMark, nvMarkCorner]);
 await nvType('zr');
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+// What of ZR's presses reaches the page past it: heard on the window after ZR's own listeners, which
+// stop every press they take, so this hears only presses ZR let through.
+await anna.evaluate(() => {
+  window.nvThrough = [];
+  for (const kind of ['pointerdown', 'mousedown', 'click', 'dblclick']) {
+    window.addEventListener(
+      kind,
+      (event) => {
+        const el = event.target;
+        window.nvThrough?.push(`${kind} on ${el?.localName ?? '?'}${el?.closest?.('g.secmark') ? ` in mark ${el.closest('g.secmark').dataset.section}` : ''}`);
+      },
+      true,
+    );
+  }
+});
 await anna.mouse.click(...nvOnMark);
-await anna.mouse.click(nvOnMark[0] + 90, nvOnMark[1] + 60);
+await anna.mouse.click(...nvMarkCorner);
+const nvAfterCorners = await anna.evaluate(() => ({ view: S.view, through: window.nvThrough }));
+check(
+  nvAfterCorners.view === 'l1' && nvAfterCorners.through.length === 0,
+  `ZR takes both corners clicked, the first on the section's mark: none reaches the plan, and Level 1 is still shown (${JSON.stringify(nvAfterCorners)})`,
+);
 await nvZoomedToRegion(nvMarkRegion);
 check(
   (await nvShowsRegion(nvMarkRegion)) && (await anna.evaluate((v) => S.sel === null && S.view === v, 'l1')),
@@ -739,6 +778,34 @@ check(
   (await anna.evaluate((v) => S.sel === null && S.view === v && S.zoom === 1, 'l1')) && (await anna.locator('#vtabs button[data-act="vtab"]').count()) === nvTabsBefore,
   'a double click on the section mark while ZR waits for its corners opens no section and picks nothing',
 );
+// The same with its second press held longer than a double click takes: the browser still counts the
+// two clicks as one double click (it counts from the presses), and it is ZR's all the same.
+await nvType('zr');
+await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+await anna.evaluate(() => {
+  window.nvThrough = [];
+});
+await anna.mouse.move(...nvOnMark);
+await anna.mouse.down();
+await anna.mouse.up();
+await anna.mouse.down({ clickCount: 2 });
+await anna.waitForTimeout(800); // the press held, as a person's slow second press is
+await anna.mouse.up({ clickCount: 2 });
+const nvHeldThrough = await anna.evaluate(() => window.nvThrough);
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => !document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+const nvAfterHeld = await anna.evaluate(() => ({ sel: S.sel, view: S.view, zoom: S.zoom }));
+check(
+  nvAfterHeld.sel === null &&
+    nvAfterHeld.view === 'l1' &&
+    nvAfterHeld.zoom === 1 &&
+    nvHeldThrough.length === 0 &&
+    (await anna.locator('#vtabs button[data-act="vtab"]').count()) === nvTabsBefore,
+  `a double click on the section mark whose second press is held while ZR waits opens no section and picks nothing (${JSON.stringify({ ...nvAfterHeld, through: nvHeldThrough })})`,
+);
+await anna.evaluate(() => {
+  window.nvThrough = null;
+});
 
 // Zooming never changes the view's scale: the plan's scale is what it was before all of the above.
 check(
