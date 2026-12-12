@@ -1,12 +1,14 @@
 //! What a recipe means, checked beyond its shape: every definition and value as construct-params
 //! takes them; every formula read by construct-formulas, naming only number parameters, with
 //! units that agree and no loop; every key a sketch, step, symbol or type names present, of the
-//! right sort, and a step's inputs earlier than it; every profile one closed loop of lines; every
+//! right sort, and a step's inputs earlier than it; every profile one closed loop of lines (a
+//! step's, an opening's and a void's alike, and a void's two heights length formulas); every
 //! category, subcategory and material known to the project; every type value one its type holds,
 //! and every type table row one such value per column; and no two things with one key (built-in
 //! types and table rows share one set of keys and one of names). Each problem names its place as a JSON Pointer, and every
 //! problem is reported, in document order.
 
+use crate::evaluate::simple::{CROSSES, crosses_itself};
 use crate::model::{
     Base, Constraint, Hosting, Key, MaterialRef, Operation, Parameter, ParameterValue, Recipe,
     Sketch, View,
@@ -15,6 +17,7 @@ use construct_categories::{CategoryId, CategoryTable};
 use construct_formulas::{Entry, Expr, FormulaError, evaluate, parse, value_of};
 use construct_materials::{MaterialId, Materials};
 use construct_params::{Definition, Holder, Kind, ParamError, Value};
+use construct_solver::COORD_LIMIT;
 use kit_core::Id;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -135,6 +138,8 @@ pub enum ProblemKind {
     /// A profile is not one closed loop of three or more lines, each sharing a point with the
     /// next and the last with the first.
     NotALoop,
+    /// A profile's loop, as its sketch is drawn, crosses or touches itself (piece A213).
+    CrossesItself,
     /// The sketch is not on a plane of the base this needs (a plan symbol on xy, an elevation
     /// symbol or an opening on xz).
     WrongPlane {
@@ -203,6 +208,7 @@ impl fmt::Display for ProblemKind {
             Self::Formula(e) => write!(f, "{e}"),
             Self::Cycle { keys } => write!(f, "{} are worked out from each other", keys.join(", ")),
             Self::NotALoop => f.write_str("the lines are not one closed loop"),
+            Self::CrossesItself => f.write_str(CROSSES),
             Self::WrongPlane { wanted } => {
                 write!(
                     f,
@@ -697,7 +703,24 @@ impl<'r> Checker<'r, '_> {
         {
             self.profile(sketch, &opening.profile, "/hosting/opening/profile");
         }
+        self.voids();
         self.types();
+    }
+
+    /// Each void: its key once among the voids, its sketch there, its profile one closed loop of
+    /// the sketch's lines, and its two heights length formulas.
+    fn voids(&mut self) {
+        let recipe = self.recipe;
+        let mut seen = BTreeSet::new();
+        for (n, void) in recipe.voids.iter().enumerate() {
+            let at = format!("/voids/{n}");
+            self.unique(&mut seen, &void.key, format!("{at}/key"));
+            if let Some(found) = self.sketch_on(&void.sketch, None, &format!("{at}/sketch")) {
+                self.profile(found, &void.profile, &format!("{at}/profile"));
+            }
+            self.length_formula(&void.start, format!("{at}/start"));
+            self.length_formula(&void.end, format!("{at}/end"));
+        }
     }
 
     /// Records a duplicate if `key` is already in `seen`.
@@ -961,6 +984,10 @@ impl<'r> Checker<'r, '_> {
         }
         if all_lines && !closed(&items, edges) {
             self.push(at.to_owned(), ProblemKind::NotALoop);
+        } else if all_lines
+            && drawn_loop(sketch, &items, edges).is_some_and(|ring| crosses_itself(&ring))
+        {
+            self.push(at.to_owned(), ProblemKind::CrossesItself);
         }
     }
 
@@ -1230,6 +1257,37 @@ impl<'r> Checker<'r, '_> {
             Some(def)
         }
     }
+}
+
+/// The corners of the closed loop `edges` as its sketch is drawn, in loop order, in grid steps;
+/// None when a point's coordinate is not a stored length, or lies beyond the solver's range
+/// ([`COORD_LIMIT`] steps from the origin either way): each is refused by name elsewhere (the
+/// latter when the family is evaluated, as out of range), and the loop test's exact arithmetic
+/// holds only within that range.
+fn drawn_loop(sketch: &Sketch, items: &Items<'_>, edges: &[Key]) -> Option<Vec<[i64; 2]>> {
+    let ends: Vec<(&str, &str)> = edges
+        .iter()
+        .map(|key| items.lines.get(key.as_str()).copied())
+        .collect::<Option<_>>()?;
+    let ((first_start, first_end), rest) = ends.split_first()?;
+    let mut order = vec![*first_start, *first_end];
+    for (start, end) in rest.iter().take(rest.len().saturating_sub(1)) {
+        let at = *order.last()?;
+        order.push(if *start == at { end } else { start });
+    }
+    let step = |text: &str| match Value::from_stored(text) {
+        Some(Value::Length(length)) => {
+            Some(length.steps()).filter(|s| (-COORD_LIMIT..=COORD_LIMIT).contains(s))
+        }
+        _ => None,
+    };
+    order
+        .iter()
+        .map(|key| {
+            let p = sketch.points.iter().find(|p| p.key.as_str() == *key)?;
+            Some([step(&p.x)?, step(&p.y)?])
+        })
+        .collect()
 }
 
 /// Whether the lines make one closed loop: three or more, each sharing a point with the next,

@@ -419,6 +419,11 @@ impl Drawn {
         self.base
     }
 
+    /// How far the sketch's plane lies along its normal from the family plane it is parallel to.
+    pub(crate) fn offset(&self) -> Length {
+        self.offset
+    }
+
     /// The corners of a loop of the sketch's lines, in loop order, in the sketch's own two
     /// coordinates (an opening's outline: along x and up z on an `xz` plane).
     pub(crate) fn outline(&self, lines: &[Key]) -> Result<Vec<Point2>, Reason> {
@@ -455,6 +460,15 @@ impl Drawn {
             ends.push((line.start, line.end));
         }
         let order = in_loop(&ends).ok_or(Reason::NotALoop)?;
+        // A loop that crosses or touches itself has no inside to build or cut (piece A213).
+        let mut ring = Vec::with_capacity(order.len());
+        for &id in &order {
+            let p = self.sketch.point(id).ok_or(Reason::NotALoop)?;
+            ring.push([p.x, p.y]);
+        }
+        if super::simple::crosses_itself(&ring) {
+            return Err(Reason::CrossesItself);
+        }
         let level = self
             .offset
             .checked_add(height)
