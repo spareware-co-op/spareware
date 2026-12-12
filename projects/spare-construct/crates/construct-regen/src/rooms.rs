@@ -82,11 +82,12 @@
 //!   height where it is lower than the room's own upper limit, so its volume is its area times
 //!   the height to the ceiling. A ceiling made, changed or deleted, or its Room Bounding changed,
 //!   builds the rooms of its level again ([`is_spatial`]). A ceiling above the room's own limit
-//!   changes nothing. A ceiling whose shape is edited (piece A121) is judged by its underside's
+//!   changes nothing. A ceiling whose shape is edited (piece A121), or that slopes by a slope
+//!   arrow (piece A172), is judged by its underside's
 //!   exact range over the whole ceiling: wholly at or above the room's top it caps nothing; flat
 //!   at one height below it, it caps at that height; otherwise the room is refused by name
 //!   ([`RoomError::SlopedCeiling`]) until a room can be bounded by a sloped underside, rather
-//!   than capped at the height its tie gives the ceiling. An edited ceiling that does not read
+//!   than capped at the height its tie gives the ceiling. Such a ceiling that does not read
 //!   (its place, its type's layers) refuses the room by name
 //!   ([`RoomError::UnreadableCeiling`]), never builds it uncapped.
 //!
@@ -113,7 +114,8 @@ use construct_model::keys::list;
 use construct_params::{Definition, Holder, Kind, Length, Units, Value};
 use construct_rooms::{
     AREA_KIND, AREA_LINE_KIND, Bound, Bounds, Flat, Found, HEIGHT_ARG, LIMIT, LOOPS_ARG, Measures,
-    Neighbour, Outcome, Outline, ROOM_KIND, ROOM_LINE_KIND, RoomError, Setting, Span, area_at_of,
+    Neighbour, Outcome, Outline, ROOM_KIND, ROOM_LINE_KIND, RoomError, Setting, Sloping, Span,
+    area_at_of,
     assess, assess_flat, at_of, ends_of, find, own_of, reads_lines, reads_walls, scheme_of,
 };
 use construct_slabs::{Boundary, CEILING_KIND, ceiling_shape_of, contains};
@@ -1137,7 +1139,14 @@ pub async fn ceiling_height<R: Reader>(
         // room's point; one that is not edited, or whose outline does not read either, is passed
         // over.
         let shape = ceiling_shape_of(&ceiling.recipe);
-        let edited = ceiling.recipe.op_version == construct_slabs::EDITED_VERSION;
+        // A ceiling whose shape is edited (piece A121) or that slopes by an arrow (piece A172), by
+        // its recipe's version, has no one height.
+        let sloping = match ceiling.recipe.op_version {
+            construct_slabs::EDITED_VERSION => Some(Sloping::Edited),
+            construct_slabs::SHAPED_VERSION => Some(Sloping::Arrow),
+            _ => None,
+        };
+        let edited = sloping.is_some();
         let outline;
         let boundary = match (&shape, edited) {
             (Ok(shape), _) => shape.boundary(),
@@ -1165,7 +1174,7 @@ pub async fn ceiling_height<R: Reader>(
             continue;
         }
         let placed = levels::placed(reader, project, document, &ceiling, at).await?;
-        // A ceiling whose shape is edited (piece A121, its recipe's version) has no one height.
+        // Such a ceiling has no one height.
         // Over the whole ceiling (the room's outline is found after this cap, so it is not known
         // here) its underside runs from `lowest` to `highest`: wholly at or above the room's top it
         // caps nothing and the room builds as it did; wholly at or below the room's base it is not
@@ -1175,7 +1184,7 @@ pub async fn ceiling_height<R: Reader>(
         // (its place or its type's layers) is refused by name too: a room never builds
         // uncapped under an edited ceiling that could not be read. A ceiling that is not edited
         // and does not read is passed over, as a wall that does not build is.
-        let height = if edited {
+        let height = if let Some(by) = sloping {
             let range = match (&shape, &placed) {
                 (Err(_), _) => Err("its shape edits".to_owned()),
                 (Ok(shape), Ok(placed)) => levels::ceiling_underside(
@@ -1190,6 +1199,7 @@ pub async fn ceiling_height<R: Reader>(
                 Err(what) => {
                     return Ok(Err(RoomError::UnreadableCeiling {
                         ceiling: ceiling.name.clone(),
+                        by,
                         what,
                     }));
                 }
@@ -1201,6 +1211,7 @@ pub async fn ceiling_height<R: Reader>(
             if lowest != highest {
                 return Ok(Err(RoomError::SlopedCeiling {
                     ceiling: ceiling.name.clone(),
+                    by,
                 }));
             }
             // Flat, and above the room's base and below its top here (a ceiling at or above the top,

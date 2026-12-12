@@ -287,7 +287,10 @@ pub async fn ceiling_underside<R: Reader>(
 
 /// A ceiling's tie is its exposed face, and the builders put a slab's upper face at its element's
 /// elevation: lift `placed.elevation` by the total thickness of the ceiling's type, kept in
-/// `placed.rise`. A type that does not read leaves it where it is; building says why.
+/// `placed.rise`. A ceiling sloped by an arrow (piece A172) is lifted by its layers' depth square
+/// to the slope instead (construct-slabs' `square`, the bottom face's depth plumb under the top),
+/// so its exposed face is the plane through its tie plus the arrow's heights. A type that does not
+/// read leaves it where it is; building says why.
 async fn lift_ceiling<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -299,7 +302,14 @@ async fn lift_ceiling<R: Reader>(
     let Some(layers) = ceiling_layers(reader, project, document, element, at).await? else {
         return Ok(());
     };
-    let rise = layers.total();
+    let sloped = construct_slabs::ceiling_shape_of(&element.recipe)
+        .ok()
+        .filter(|shape| shape.slope().is_some())
+        .and_then(|shape| match shape.depths(&layers) {
+            Ok(construct_slabs::Depths::Sloped(depths)) => depths.last().copied(),
+            _ => None,
+        });
+    let rise = sloped.unwrap_or_else(|| layers.total());
     placed.elevation = placed
         .elevation
         .and_then(|up| up.steps().checked_add(rise.steps()))

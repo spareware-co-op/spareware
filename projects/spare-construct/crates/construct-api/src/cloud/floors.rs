@@ -782,7 +782,7 @@ async fn set_boundary<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
 /// rise over a run along the arrow.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SlopeArgs {
+pub(super) struct SlopeArgs {
     tail: [String; 2],
     head: [String; 2],
     at_tail: String,
@@ -814,7 +814,7 @@ struct ProfileArgs {
 }
 
 /// A slope arrow from what a person sent.
-fn slope_arrow(sent: SlopeArgs) -> Result<SlopeArrow, String> {
+pub(super) fn slope_arrow(sent: SlopeArgs) -> Result<SlopeArrow, String> {
     let point = |at: &[String; 2]| -> Result<Point, String> {
         Ok(Point {
             x: length(&at[0])?.steps(),

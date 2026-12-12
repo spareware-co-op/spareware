@@ -7,8 +7,14 @@
 //! ([`construct_categories::CEILINGS`]), its recipe version [`crate::OP_VERSION`] with the
 //! boundary in its stored form ([`crate::BOUNDARY_ARG`]), the argument that reads its type's
 //! layers ([`crate::LAYERS_ARG`]) and, when it has a pattern, [`GRID_ARG`] (the stored
-//! [`Grid`]). A ceiling does not slope by an arrow and has no slab edges: its recipe is never
-//! version 2, and one that is is refused.
+//! [`Grid`]). A ceiling has no slab edges.
+//!
+//! A ceiling slopes by a slope arrow as a floor does (piece A172, [`with_ceiling_slope`]): its
+//! recipe version [`crate::SHAPED_VERSION`] with [`crate::SLOPE_ARG`] beside the boundary, the
+//! layers and the grid. The arrow's heights are the exposed face's, from where its tie puts it: the
+//! builders lift a sloped ceiling's top by its layers' depth square to the slope (construct-regen's
+//! `levels`), so its underside at the tail is its tie's height plus the height at the tail. A slope
+//! and shape edits are not held together, as on a floor.
 //!
 //! A ceiling's top can be shape-edited as a floor's is (piece A121, [`crate::top`]): points with
 //! heights and split lines make a sloped or warped ceiling, held as the floor's edits are, its
@@ -29,7 +35,7 @@
 use crate::boundary::Boundary;
 use crate::error::SlabError;
 use crate::floor::{edited, shape_of, shaped_recipe};
-use crate::shape::Shape;
+use crate::shape::{Shape, SlopeArrow};
 use crate::tiles::Grid;
 use crate::top::Edits;
 use construct_categories::CEILINGS;
@@ -149,13 +155,14 @@ pub fn grid_of(recipe: &Recipe) -> Result<Option<Grid>, SlabError> {
 }
 
 /// A ceiling's record with `boundary` in place of its own: its recipe changes, nothing else. Its
-/// grid is kept as it is, and its shape edits (piece A121) are kept, checked again on the new
-/// boundary.
+/// grid is kept as it is, its slope arrow (piece A172) is kept, checked again on the new
+/// boundary, and its shape edits (piece A121) are kept, checked again on the new boundary.
 ///
 /// # Errors
 /// [`SlabError::NotACeiling`] for a record that is not a ceiling's; any refusal of [`grid_of`];
-/// any refusal of [`Shape::with_edits`] of the kept edits on the new boundary, such as a point
-/// the new boundary leaves outside.
+/// any refusal of [`Shape::new`] with the kept slope on the new boundary (a corner off the grid on
+/// the sloped plane) and of [`Shape::with_edits`] of the kept edits on it, such as a point the new
+/// boundary leaves outside.
 pub fn with_ceiling_boundary(
     mut record: Element,
     boundary: &Boundary,
@@ -164,10 +171,10 @@ pub fn with_ceiling_boundary(
         return Err(not_a_ceiling(&record));
     }
     let grid = grid_of(&record.recipe)?;
-    let kept = ceiling_shape_of(&record.recipe)
-        .ok()
-        .and_then(|shape| shape.edits().cloned());
-    let shape = Shape::flat(boundary.clone()).with_edits(kept)?;
+    let old = ceiling_shape_of(&record.recipe).ok();
+    let slope = old.as_ref().and_then(|shape| shape.slope().copied());
+    let kept = old.and_then(|shape| shape.edits().cloned());
+    let shape = Shape::new(boundary.clone(), slope, Vec::new())?.with_edits(kept)?;
     record.recipe = ceiling_shaped_recipe(&shape, grid.as_ref());
     Ok(record)
 }
@@ -184,6 +191,30 @@ pub fn with_grid(mut record: Element, grid: Option<&Grid>) -> Result<Element, Sl
     }
     let shape = ceiling_shape_of(&record.recipe)?;
     record.recipe = ceiling_shaped_recipe(&shape, grid);
+    Ok(record)
+}
+
+/// A ceiling's record with its slope arrow set, or taken away with `None` (piece A172): its recipe
+/// changes, nothing else (its grid is kept).
+///
+/// # Errors
+/// [`SlabError::NotACeiling`] for a record that is not a ceiling's; any refusal of
+/// [`ceiling_shape_of`] of its recipe and of [`grid_of`]; every refusal of [`Shape::new`] with the
+/// slope (no direction, a corner off the grid on the sloped plane, a gradient on an arrow whose
+/// length is not whole) and of [`Shape::with_edits`] of the ceiling's shape edits with it (a slope
+/// and shape edits are not held together).
+pub fn with_ceiling_slope(
+    mut record: Element,
+    slope: Option<SlopeArrow>,
+) -> Result<Element, SlabError> {
+    if !is_ceiling(&record) {
+        return Err(not_a_ceiling(&record));
+    }
+    let old = ceiling_shape_of(&record.recipe)?;
+    let grid = grid_of(&record.recipe)?;
+    let shape = Shape::new(old.boundary().clone(), slope, Vec::new())?
+        .with_edits(old.edits().cloned())?;
+    record.recipe = ceiling_shaped_recipe(&shape, grid.as_ref());
     Ok(record)
 }
 
