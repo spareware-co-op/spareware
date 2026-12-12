@@ -20,6 +20,12 @@ kit-core = { path = "../../../kit/crates/kit-core" }
 # An arc's area and length in whole numbers of any size, as construct-dimensions works them. MIT OR
 # Apache-2.0.
 num-bigint = "0.4.8"
+# The setback outline (src/setback.rs): each side's band by its Buffer, taken from the lot by
+# its BooleanOps (over i_overlay), in doubles, for the drawing only. Pinned; no default features
+# (no threads, no triangulators). MIT OR Apache-2.0.
+geo = { version = "=0.34.0", default-features = false }
+# A double rounded to a whole number of grid steps with no lossy cast. MIT OR Apache-2.0.
+num-traits = "0.2.19"
 # The stored text is JSON. MIT OR Apache-2.0.
 serde_json = "1.0.154"
 

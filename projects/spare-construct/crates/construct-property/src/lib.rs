@@ -45,7 +45,8 @@
 //! Depends on construct-model (records and recipes), construct-params (lengths, angles, areas),
 //! construct-dimensions (its whole-number trigonometry), construct-grids (the grid's reach),
 //! construct-categories (the category), kit-core and num-bigint: light enough for the browser's
-//! build, so the page works out a table's corners as the server does. A recipe not in its one spelling is refused, never repaired.
+//! build, so the page works out a table's corners as the server does. The setback outline
+//! ([`setback`]) is drawn with the geo crate's buffers and booleans. A recipe not in its one spelling is refused, never repaired.
 
 #![allow(
     clippy::arithmetic_side_effects,
@@ -63,6 +64,9 @@ use num_bigint::BigInt;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fmt;
+
+pub mod setback;
+pub use setback::Buildable;
 
 /// The key of a record's category in its props.
 const CATEGORY_KEY: &str = "@category";
@@ -681,7 +685,7 @@ impl PropertyLine {
 }
 
 /// The points strictly between an arc's ends, `from` to `to`, chords at most [`CHORD`] from it.
-fn arc_points(from: Point, to: Point, arc: Arc) -> Vec<Point> {
+pub(crate) fn arc_points(from: Point, to: Point, arc: Arc) -> Vec<Point> {
     let c2 = chord2(from, to);
     let big = |v: i64| BigInt::from(v);
     let r = big(arc.radius.steps());
