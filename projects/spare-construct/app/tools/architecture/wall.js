@@ -340,7 +340,10 @@ async function placeWall(at, anyAngle = false) {
     if (!S.pend) S.pend = point;
     C.wallTool.points.push(point);
     $('#hint').innerHTML = hint();
-    // From the first click the top, the offsets and the location line are greyed.
+    // From the first click the top, the offsets and the location line are greyed. A click in the
+    // plan does not take the focus, so a palette field still holding it (a tick box just ticked) is
+    // let go of first: the palette does not redraw round a field in use.
+    if (document.activeElement?.closest?.('#pv-side')) document.activeElement.blur();
     refreshSide();
     return;
   }
