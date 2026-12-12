@@ -538,6 +538,52 @@ async fn a_family_on_a_face_its_floor_lacks_is_refused_naming_the_face() {
     assert_eq!(stack.record("P-1").await.unwrap(), family);
 }
 
+/// A family put at a point on a host that is in the model but is not a floor or a ceiling (a
+/// wall) is refused as the seat refuses such a host, naming what it is, not as a host that is not
+/// in the model; the family's record stays as it was.
+#[tokio::test]
+async fn a_family_at_a_point_on_a_wall_is_refused_as_no_floor_or_ceiling() {
+    let stack = a_waste_in_a_floor(CONCRETE, 500).await;
+    stack
+        .edit(
+            "wall.type.create",
+            json!({ "type": "wt", "name": "Partition", "assembly": { "core": { "exterior": 1, "interior": 2 },
+                "layers": [
+                    { "function": "finish", "thickness": "12.5 mm", "material": "plasterboard-gypsum", "wraps": true },
+                    { "function": "structure", "thickness": "90 mm", "material": "concrete-regular", "wraps": false },
+                    { "function": "finish", "thickness": "12.5 mm", "material": "plasterboard-gypsum", "wraps": true }] } }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "wall.draw",
+            json!({ "element": "W-1", "type": "wt", "start": ["0", "0"], "end": ["4 m", "0"], "level": "L-1", "top": "L-2" }),
+        )
+        .await
+        .unwrap();
+    let mut family = stack.record("P-1").await.unwrap();
+    let top = FaceName {
+        name: "box.top".to_owned(),
+        role: "top".to_owned(),
+    };
+    hosting::write_at_point(&mut family, &i("W-1"), &top, mm(2000), mm(0));
+    stack.put(&family).await;
+    let refused = stack
+        .edit(
+            "modify.move",
+            json!({ "elements": ["P-1"], "by": ["100 mm", "0"] }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused.contains("W-1 is a wall.layered, not a floor, or a ceiling"),
+        "{refused}"
+    );
+    assert!(!refused.contains("not in this model"), "{refused}");
+    assert_eq!(stack.record("P-1").await.unwrap(), family);
+}
+
 /// A floor schedule lists a floor's quantities net of the voids of the families on it: a waste 100
 /// mm square cut 100 mm into a 50 mm screed on 150 mm of concrete takes 50 mm of each layer's
 /// volume and mass under it, and its square from the area; the perimeter and the thickness stay.

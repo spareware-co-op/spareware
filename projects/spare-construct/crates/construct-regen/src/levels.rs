@@ -29,7 +29,7 @@
 //! changes with the kernel's recipes (job 1.1), and nothing else here knows the stand-in's units.
 
 use crate::hosting::{self, Hosting};
-use crate::parameters::{At, read_at, read_document};
+use crate::parameters::{At, read_at, read_document, read_element};
 use crate::wall_plan;
 use construct_levels::{
     LEVEL_KIND, Length, Level, LevelError, Levels, Tie, base_of, height_of, implied_number, show,
@@ -241,6 +241,14 @@ async fn placed_on<R: Reader>(
         if record.is_some() {
             break;
         }
+    }
+    // A host of another kind (a wall, say) is read under its own kind, which its current record
+    // names (a record never changes kind), so the seat refuses it for what it is rather than as
+    // missing.
+    if record.is_none()
+        && let Some((_, now)) = read_element(reader, project, document, host).await?
+    {
+        record = read_at(reader, project, document, &now.kind, host, at).await?;
     }
     let Some(record) = record else {
         return Ok(Err(failure(
