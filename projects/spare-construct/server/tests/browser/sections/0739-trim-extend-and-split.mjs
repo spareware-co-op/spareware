@@ -293,7 +293,11 @@ await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => S.tool === 'select');
 
 // The walls drawn here are deleted again, by the page's own Delete.
+// The boundary wall first: the walls trimmed to it end on its face, and a wall that runs through such
+// a join changes when one ending on it goes (the page has been seen to rebuild it a step late, on
+// the kernel); each wall that ends on it changes by its own end's join instead.
 const tsDrawn = await anna.evaluate((level) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'wall' && p.el.props['@level'] === level).map((p) => p.el.id), tsLevel);
+tsDrawn.sort((a, b) => (b === 'W-tsb') - (a === 'W-tsb'));
 for (const id of tsDrawn) {
   await anna.evaluate((one) => select(one), id);
   await anna.waitForFunction((one) => S.sel === one, id);
