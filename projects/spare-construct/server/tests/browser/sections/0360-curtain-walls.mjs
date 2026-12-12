@@ -288,6 +288,10 @@ await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const cwWallKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 // Each point clicked as the pointer comes to it, once the page marks the snap there; what each click
 // did is said if the wall does not come.
+// The zoomed clicks above leave the plan where the last pan put it: zoom to fit first, by the plan's
+// own button, so every point this part clicks is on the plan.
+await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForTimeout(300);
 const cwWallSaid = [];
 for (const [x, y] of [[7000, 10300], [11000, 10300]]) {
   const at = await onPlan(anna, x, y);
