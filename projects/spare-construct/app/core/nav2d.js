@@ -589,6 +589,9 @@ function watch(host) {
     const view = viewOn(host);
     if (!view) return;
     event.preventDefault();
+    // A middle press over the view is a move to the view: a field typed in last lets go of the focus,
+    // so the browser's middle-button paste of the selection (Linux) never lands in it.
+    if (document.activeElement?.matches?.('input, textarea, [contenteditable]')) document.activeElement.blur();
     if (event.shiftKey) {
       // Shift and the middle button turn a 3D view; in a 2D view they do nothing.
       lastClick = null;

@@ -71,6 +71,8 @@ const cwMiddleDrag = async (from, to) => {
   await anna.mouse.up({ button: 'middle' });
 };
 const cwClickZoomed = async ([x, y]) => {
+  // Off the field typed in last (the height), as a person's move to the plan is.
+  await anna.evaluate(() => document.activeElement?.blur());
   const pane = await anna.locator('#pv-canvas').boundingBox();
   const middle = { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 };
   const from = await onPlan(anna, x, y);
