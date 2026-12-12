@@ -889,7 +889,9 @@ await anna.evaluate(() => {
   };
 });
 await anna.mouse.click(nvWallTo.x, nvWallTo.y);
-// What the wall tool holds once the click is heard: the wall is sent, or why not.
+// What the wall tool holds once the click is heard: the wall is sent, or why not. With Chain ticked
+// (the options bar's default) the wall's end is held as the next wall's start; without, nothing is.
+const nvDone = (held) => !held.pend || (Math.abs(held.pend[0] - nvFree[1][0]) <= 5 && Math.abs(held.pend[1] - nvFree[1][1]) <= 5);
 let nvEnded = null;
 for (let tries = 0; tries < 40; tries += 1) {
   nvEnded = await anna.evaluate(([x, y]) => {
@@ -903,15 +905,20 @@ for (let tries = 0; tries < 40; tries += 1) {
       under: under ? `${under.localName}#${under.id}.${String(under.className?.baseVal ?? under.className)}` : null,
     };
   }, [nvWallTo.x, nvWallTo.y]);
-  if (!nvEnded.pend && nvEnded.pending === 0) break;
+  if (nvDone(nvEnded) && nvEnded.pending === 0) break;
   await anna.waitForTimeout(250);
 }
-check(!nvEnded.pend && nvEnded.problem === '', `the click after the pan ends the wall, and the server takes it (${JSON.stringify(nvEnded)})`);
-const nvWallId = await until(
-  () => anna.evaluate((before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && window.spare.elements.get(id).el.kind === 'wall') ?? null, nvWallsBefore),
-  (id) => id !== null,
-  'the wall finished after the pan is made',
-);
+check(nvDone(nvEnded) && nvEnded.problem === '', `the click after the pan ends the wall, and the server takes it (${JSON.stringify(nvEnded)})`);
+// The wall is sent once the wall types are in hand and comes back through the log; on a loaded
+// runner that has taken longer than the shared until() waits, so this waits up to 30 s and, if it
+// never comes, says what the page shows instead.
+const nvNewWall = (before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && window.spare.elements.get(id).el.kind === 'wall') ?? null;
+const nvCame = await anna.waitForFunction(nvNewWall, nvWallsBefore, { timeout: 30000 }).then(() => true, () => false);
+if (!nvCame) {
+  const said = await anna.evaluate(() => ({ problem: document.querySelector('[data-problem="wall-draw"]')?.textContent ?? '', toast: document.querySelector('#toast-m')?.textContent ?? '', pending: window.spare.pending.length, pend: S.pend }));
+  throw new Error(`FAILED: the wall finished after the pan is made (${JSON.stringify(said)})`);
+}
+const nvWallId = await anna.evaluate(nvNewWall, nvWallsBefore);
 // A wall drawn has every wall that reads records filled again (fifty in this model), and the browser
 // sends a few asks at a time: the new wall's own filling is asked first, so it does not wait behind
 // them (it reached the page about 6 s after the server took it on a shared runner).
