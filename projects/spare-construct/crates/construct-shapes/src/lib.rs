@@ -2,11 +2,15 @@
 //! with, compiled to WebAssembly, so the two can't differ by construction, and the server's
 //! checkpoints catch it if they ever do. JSON in, JSON out. `app/pkg` holds the built output;
 //! `server/scripts/build-shapes.sh` makes it.
+//!
+//! [`snap`]: object snaps, construct-snap's questions and answers, for the page's snap service.
 
 use construct_model::geometry::{Bounds, Built, Display, FaceName, Recipe};
 use serde::Serialize;
 use serde_json::{json, to_string};
 use wasm_bindgen::prelude::wasm_bindgen;
+
+pub mod snap;
 
 /// What builds shapes here: the edition, as JSON.
 #[wasm_bindgen]

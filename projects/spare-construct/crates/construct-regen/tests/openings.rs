@@ -66,7 +66,10 @@ impl Geometry for Seen {
         let mut built = Boxes.build_hosting(host, hosted)?;
         for h in hosted {
             built.names.push(FaceName {
-                name: format!("{}@{},{}", h.key, h.at.x, h.at.y),
+                name: match h.at.whole_mm() {
+                    Some([x, y, _]) => format!("{}@{x},{y}", h.key),
+                    None => format!("{}@{:?}", h.key, h.at),
+                },
                 role: HANDED.to_owned(),
             });
         }
@@ -259,11 +262,7 @@ fn square(from: [i64; 2], size: i64) -> Outline {
 /// Shaft `id`, a 1 m square placed at `at` millimetres, from `base` up to `top`.
 fn shaft(id: &str, at: [i64; 2], base: &Tie, top: &Tie) -> Element {
     let mut made = shaft_record(&i(id), &i(DOCUMENT), id, &square([0, 0], 1000), base, top);
-    made.placement = Placement {
-        x: at[0],
-        y: at[1],
-        z: 0,
-    };
+    made.placement = Placement::from_mm(at[0], at[1], 0);
     made
 }
 
@@ -362,7 +361,7 @@ async fn a_shaft_cuts_every_floor_it_passes_through() {
     stack.put(&opening).await;
     assert_eq!(stack.handed("F-0").await, Ok(vec!["O-1@0,0".to_owned()]));
     let mut moved = floor("F-0", "L-0", 0);
-    moved.placement = Placement { x: 100, y: 0, z: 0 };
+    moved.placement = Placement::from_mm(100, 0, 0);
     stack.put(&moved).await;
     assert_eq!(stack.handed("F-0").await, Ok(vec!["O-1@0,0".to_owned()]));
     match stack.built("O-1").await.result {

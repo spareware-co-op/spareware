@@ -562,7 +562,9 @@ async fn move_along<T: Txn>(
         )),
         (None, Hosting::ByPosition { .. }) => {
             match frame_at(txn, project, document, &host, &before, &hosting).await? {
-                Ok((_, at)) => Length::checked_from_mm(at.z)
+                Ok((_, at)) => at
+                    .z()
+                    .map(Length::from_steps)
                     .ok_or_else(|| format!("{} is too far from its host.", before.name)),
                 Err(why) => Err(why),
             }

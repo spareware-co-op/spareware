@@ -57,7 +57,7 @@ pub const LOOK_KEY: &str = "@view.look";
 pub const FAR_KEY: &str = "@view.far";
 
 /// Where a view record sits: a view has no shape, so nowhere.
-const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+const NO_PLACEMENT: Placement = Placement::ORIGIN;
 
 /// The recipe of a view record: Spare Construct's own operation `view`, version 1, with no
 /// arguments. It builds no shape. Its version is the view record's format version.

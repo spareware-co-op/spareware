@@ -319,7 +319,13 @@ async fn an_element_of_a_kind_with_no_category_is_kept_but_never_made_anew() {
     of_kind(&stack, "W-1", "beam").await;
     stack.edit("element.move", at("W-1", 500)).await.unwrap();
     let moved = stack.record("W-1").await;
-    assert_eq!((moved.recipe.op.as_str(), moved.placement.x), ("beam", 500));
+    assert_eq!(
+        (
+            moved.recipe.op.as_str(),
+            moved.placement.whole_mm().unwrap()[0]
+        ),
+        ("beam", 500)
+    );
     stack
         .edit("element.delete", json!({ "element": "W-1" }))
         .await
@@ -499,14 +505,23 @@ async fn one_step_is_one_change_as_a_person_thinks_of_it() {
         stack.edit("element.move", at("W-1", x)).await.unwrap();
     }
     stack.undo("anna").await.unwrap();
-    assert_eq!(stack.record("W-1").await.placement.x, 250);
+    assert_eq!(
+        stack.record("W-1").await.placement.whole_mm().unwrap()[0],
+        250
+    );
     stack.undo("anna").await.unwrap();
-    assert_eq!(stack.record("W-1").await.placement.x, 0);
+    assert_eq!(
+        stack.record("W-1").await.placement.whole_mm().unwrap()[0],
+        0
+    );
     stack.undo("anna").await.unwrap();
     assert!(!stack.exists("W-1").await, "then the wall itself");
     stack.redo("anna").await.unwrap();
     stack.redo("anna").await.unwrap();
-    assert_eq!(stack.record("W-1").await.placement.x, 250);
+    assert_eq!(
+        stack.record("W-1").await.placement.whole_mm().unwrap()[0],
+        250
+    );
 }
 
 #[tokio::test]
@@ -641,7 +656,10 @@ async fn a_value_changed_since_by_someone_else_turns_the_whole_undo_back() {
     stack.later();
     stack.undo("anna").await.unwrap();
     let w1 = stack.record("W-1").await;
-    assert_eq!((w1.name.as_str(), w1.placement.x), ("W-1", 900));
+    assert_eq!(
+        (w1.name.as_str(), w1.placement.whole_mm().unwrap()[0]),
+        ("W-1", 900)
+    );
     // And a piece someone else deleted since can't be changed back.
     stack.redo("anna").await.unwrap();
     stack.later();

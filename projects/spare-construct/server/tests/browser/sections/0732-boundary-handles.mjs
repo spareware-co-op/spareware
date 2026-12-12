@@ -42,16 +42,23 @@ const bhCorners = (page, id) =>
     }));
   }, id);
 const bhHolds = (page, id, want) =>
-  page.waitForFunction(([w, text]) => {
-    const stored = window.spare.elements.get(w)?.el.recipe.args.boundary;
-    const sketch = stored?.sketch;
-    if (!sketch) return false;
-    const now = (stored.outer ?? []).map((edge) => {
-      const point = sketch.points[sketch.lines[edge.line].start];
-      return [edge.id, point.x, point.y];
+  page
+    .waitForFunction(([w, text]) => {
+      const stored = window.spare.elements.get(w)?.el.recipe.args.boundary;
+      const sketch = stored?.sketch;
+      if (!sketch) return false;
+      const now = (stored.outer ?? []).map((edge) => {
+        const point = sketch.points[sketch.lines[edge.line].start];
+        return [edge.id, point.x, point.y];
+      });
+      return JSON.stringify(now) === text;
+    }, [id, want])
+    .catch(async (error) => {
+      // What the element holds instead, in millimetres (diagnostics only).
+      const mm = (text) => JSON.parse(text).map(([edge, x, y]) => [edge, x / 6400, y / 6400]);
+      const now = await bhCorners(page, id).catch(() => '[]');
+      throw new Error(`FAILED: ${id} holds the corners wanted (${error.message.split(String.fromCharCode(10))[0]}; wanted ${JSON.stringify(mm(want))}, holds ${JSON.stringify(mm(now))})`);
     });
-    return JSON.stringify(now) === text;
-  }, [id, want]);
 const bhSteps = (mm) => mm * 6400;
 const bhGrips = (id) => `#pv-canvas g.bound-grips[data-grips="${id}"]`;
 // A click on the first of `points` (model millimetres) where the element `id` is what is drawn on top.
@@ -84,6 +91,22 @@ const bhInside = [[bhX - 1200, bhY - 900], [bhX + 1200, bhY + 900], [bhX - 1200,
 const bhBefore = await bhCorners(anna, bhFloor);
 const bhRecord = await recordOn(anna, bhFloor);
 await bhPick(anna, bhFloor, bhInside);
+// Anna's plan zoomed in about the floor, to 15 mm a pixel or nearer: a handle dragged lands where the
+// snaps put it, and on the plan fitted to the level their reach of ten pixels takes in what is drawn
+// hundreds of millimetres off. At 15 mm a pixel everything dragged to, 3 m round the floor's middle,
+// is still on the plan. It is zoomed to fit again at the end of the section.
+await anna.evaluate(() => document.activeElement?.blur());
+const bhPixel = () => anna.evaluate(() => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a));
+{
+  const [cx, cy] = await onScreen(anna, bhX, bhY);
+  await anna.mouse.move(cx, cy);
+  for (let notches = 0; notches < 40 && (await bhPixel()) > 15; notches += 1) {
+    const was = await bhPixel();
+    await anna.mouse.wheel(0, -100);
+    await anna.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) < before, was);
+  }
+  await anna.waitForSelector(`${bhGrips(bhFloor)} [data-corner="0"]`);
+}
 check(
   (await anna.locator(`${bhGrips(bhFloor)} [data-corner]`).count()) === 4 && (await anna.locator(`${bhGrips(bhFloor)} [data-edge]`).count()) === 4,
   'Anna picks the floor: a dot at each corner, and a bar on each edge',
@@ -187,3 +210,6 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.waitForFunction((id) => !window.spare.claims.has(id), bhOpening);
 pass('Anna lets go of the opening, and Ben sees it free');
+// Anna's plan zoomed to fit again, as it was before the handles.
+await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.evaluate(() => document.activeElement?.blur());

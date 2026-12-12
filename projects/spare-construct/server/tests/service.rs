@@ -778,7 +778,13 @@ async fn undo_and_redo_go_through_the_log_and_are_each_persons_own() {
     s.edit(&ben, &project, &model, "edit.redo", json!({}))
         .await
         .unwrap();
-    assert_eq!(placed(s, &project, &model, "W-101").await.x, 1000);
+    assert_eq!(
+        placed(s, &project, &model, "W-101")
+            .await
+            .whole_mm()
+            .unwrap()[0],
+        1000
+    );
 
     // Dan can't read this model, so he can't ask, and he can't undo in it.
     assert!(refused(s.undo(&dan, &project, &model).await));
@@ -2722,13 +2728,13 @@ async fn a_plan_is_the_drawers_picture_of_what_the_views_plane_cuts() {
             "the layers are read from the wall's type: {:?}",
             wall.recipe.args
         );
-        assert_eq!(wall.placement.z, 0);
+        assert_eq!(wall.placement.whole_mm().unwrap()[2], 0);
         // Level 2 is cut 1200 mm above its own level, which stands at 3000 mm, and what stands on it
         // is drawn from that base.
         let (cut, _, elements) = &asked[1];
         assert_eq!(*cut, Length::from_mm(4200));
         let wall = elements.iter().find(|e| e.id.as_str() == "W-201").unwrap();
-        assert_eq!(wall.placement.z, 3000);
+        assert_eq!(wall.placement.whole_mm().unwrap()[2], 3000);
     }
 
     // A view with no crop passes none; a crop is passed with its view, switches and corners.

@@ -472,8 +472,8 @@ pub async fn read_only_view<R: Reader>(
     };
     let inserts = crate::inserts::of_wall(reader, project, document, wall).await?;
     let (Some(x), Some(y)) = (
-        Length::checked_from_mm(wall.placement.x),
-        Length::checked_from_mm(wall.placement.y),
+        wall.placement.x().map(Length::from_steps),
+        wall.placement.y().map(Length::from_steps),
     ) else {
         return Ok(Vec::new());
     };

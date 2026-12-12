@@ -100,12 +100,8 @@ pub fn plan<E: Engine + Send + 'static>(
     let mut lines = Vec::new();
     let mut regions = Vec::new();
     for element in elements {
-        let Placement { x, y, z } = element.placement;
-        let by = [
-            units.steps(x).map_err(geometry)?,
-            units.steps(y).map_err(geometry)?,
-            units.steps(z).map_err(geometry)?,
-        ];
+        let at = units.placed(element.placement).map_err(geometry)?;
+        let by = [at.x.get(), at.y.get(), at.z.get()];
         let cut = kernel
             .section(&element.shape.solid, &moved(&plane, by)?)
             .map_err(geometry)?;

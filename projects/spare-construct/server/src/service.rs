@@ -18,7 +18,7 @@ use construct_model::rows::{
     BuiltElement, BuiltResult, Hub, HubRole, Incoming, Item, Link, LinkKind, Model, Project,
     Stored, Team,
 };
-use construct_params::{Length, Units, Value as StoredValue};
+use construct_params::{Units, Value as StoredValue};
 use construct_regen::catalog::{self, Catalog, TableView, TypesView};
 use construct_regen::hosting::{self, Hosting};
 use construct_regen::levels::{self as levels, LevelView};
@@ -284,23 +284,15 @@ async fn to_draw<R: Reader>(
         placement = seat.placement;
         curtain_seated = true;
     }
+    // Its base above the project's zero, exactly: a placement holds grid steps.
     let base = match one.elevation.as_deref().map(StoredValue::from_stored) {
         None => 0,
-        Some(Some(StoredValue::Length(length)))
-            if length.steps().rem_euclid(Length::STEPS_PER_MM) == 0 =>
-        {
-            length.steps().div_euclid(Length::STEPS_PER_MM)
-        }
-        Some(_) => {
-            return Ok(Err(
-                "its base is not a length on a whole millimetre".to_owned()
-            ));
-        }
+        Some(Some(StoredValue::Length(length))) => length.steps(),
+        Some(_) => return Ok(Err("its base is not a length".to_owned())),
     };
-    let Some(z) = placement.z.checked_add(base) else {
+    let Some(placement) = placement.moved([0, 0, base]) else {
         return Ok(Err("it stands too high to be drawn".to_owned()));
     };
-    placement.z = z;
     // An embedded curtain wall is seated by its own commands' rule above: the plan's seat in an
     // angled wall (piece A83) is for doors, windows and openings.
     let hosted_on = if curtain_seated {

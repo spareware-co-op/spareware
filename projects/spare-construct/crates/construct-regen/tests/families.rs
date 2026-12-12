@@ -80,7 +80,7 @@ impl Geometry for Cutter {
             .map(|h| {
                 json!({
                     "key": h.key,
-                    "at": [h.at.x, h.at.y, h.at.z],
+                    "at": h.at.whole_mm(),
                     "turn": h.recipe.args.get(families::TURN_ARG).cloned().unwrap_or(json!(0)),
                 })
             })
@@ -347,7 +347,7 @@ fn wall(id: &str, ty: &str, start: [i64; 2], end: [i64; 2]) -> Element {
         kind: "wall".to_owned(),
         name: id.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: Recipe::construct("wall.layered", args),
         props,
         references: Vec::new(),
@@ -388,7 +388,7 @@ fn placed(
         kind: "door".to_owned(),
         name: id.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: families::recipe(&content, &Key::parse(ty).unwrap()),
         props: BTreeMap::new(),
         references: Vec::new(),
@@ -437,7 +437,7 @@ fn a_family_is_seated_on_its_walls_centre_plane_facing_out_of_its_side() {
         let hosting = hosting::read(&family).unwrap().unwrap();
         let (at, seated) =
             hosting::seat(&edition, &host, &filled, &family, &family.recipe, &hosting).unwrap();
-        assert_eq!([at.x, at.y, at.z], expected, "{end:?} {role}");
+        assert_eq!(at.whole_mm(), Some(expected), "{end:?} {role}");
         let instance = families::Instance::of(&seated).unwrap();
         assert_eq!(instance.turn, turn, "{end:?} {role}");
         assert_eq!(
@@ -505,7 +505,7 @@ fn a_family_on_a_wall_at_an_angle_is_seated_in_its_frame() {
     let read = hosting::read(&family).unwrap().unwrap();
     let (at, seated) =
         hosting::seat(&edition, &angled, &filled, &family, &family.recipe, &read).unwrap();
-    assert_eq!([at.x, at.y, at.z], [900, 1200, 0]);
+    assert_eq!(at.whole_mm(), Some([900, 1200, 0]));
     let instance = families::Instance::of(&seated).unwrap();
     assert_eq!(instance.turn, Turn::None);
     assert_eq!(

@@ -39,7 +39,10 @@ console.log('\n   Roofs, flat and shape-edited');
   await anna.waitForSelector('#pv-side [data-roof-layers="roof-concrete-200-insulated"]');
   await anna.locator('#pv-side select[data-key="roof-form"]').selectOption('flat');
   const rsCorners = [[7000, -2300], [10000, -2300], [10000, -500], [7000, -500]];
-  await floorClicks(anna, [...rsCorners, rsCorners[0]]);
+  // Each corner clicked with the plan zoomed in about it (a pixel 3 mm or less): on the plan fitted
+  // to the level the snaps' reach took corners to what is drawn near them, and the sketch came out
+  // smaller than 3 m by 1.8 m.
+  for (const corner of [...rsCorners, rsCorners[0]]) await cwClickZoomed(corner);
   await anna.waitForSelector('#pv-side [data-roof-sketch="closed"]');
   await anna.keyboard.press('Enter');
   const rsOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'roof' && !known.includes(p.el.id))?.el.id;

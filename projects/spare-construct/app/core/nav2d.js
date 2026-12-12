@@ -590,8 +590,9 @@ function watch(host) {
     event.preventDefault();
     pinched = null;
   });
-  // A middle press is navigation, never the browser's own scrolling by the middle button, nor a paste.
-  for (const kind of ['mousedown', 'auxclick']) {
+  // A middle press is navigation, never the browser's own scrolling by the middle button, nor a paste
+  // (on Linux the browser pastes the selection into the focused field as the middle button comes up).
+  for (const kind of ['mousedown', 'mouseup', 'auxclick']) {
     host.addEventListener(kind, (event) => {
       if (event.button === 1) event.preventDefault();
     });
@@ -601,6 +602,9 @@ function watch(host) {
     const view = viewOn(host);
     if (!view) return;
     event.preventDefault();
+    // A middle press over the view is a move to the view: a field typed in last lets go of the focus,
+    // so the browser's middle-button paste of the selection (Linux) never lands in it.
+    if (document.activeElement?.matches?.('input, textarea, [contenteditable]')) document.activeElement.blur();
     if (event.shiftKey) {
       // Shift and the middle button turn a 3D view; in a 2D view they do nothing.
       lastClick = null;

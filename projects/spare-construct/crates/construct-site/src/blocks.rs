@@ -312,7 +312,7 @@ pub fn block_record(
         kind: BLOCK_KIND.to_owned(),
         name: name.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe,
         props: BTreeMap::new(),
         references: Vec::new(),

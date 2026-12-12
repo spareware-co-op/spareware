@@ -372,7 +372,7 @@ impl Spot {
             kind: self.kind.record_kind().to_owned(),
             name: self.kind.name().to_owned(),
             level: 0,
-            placement: Placement { x: 0, y: 0, z: 0 },
+            placement: Placement::ORIGIN,
             recipe: spot_recipe(self.kind),
             props,
             references: Vec::new(),

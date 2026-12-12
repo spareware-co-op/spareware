@@ -143,7 +143,7 @@ async fn the_model_by_cell_lists_every_level_with_its_seats_and_displays() {
         assert_eq!(hosted.kind, "door");
         assert_ne!(hosted.placement, find(&view, "D-102").placement);
         assert!(
-            (-25..=12_025).contains(&hosted.placement.x),
+            (-25..=12_025).contains(&hosted.placement.whole_mm().unwrap()[0]),
             "{:?}",
             hosted.placement
         );
@@ -158,8 +158,8 @@ async fn the_model_by_cell_lists_every_level_with_its_seats_and_displays() {
         let later = arch(&stack, &arch_cells()).await;
         let door = find(&later, "D-900");
         assert!(door.seated);
-        assert_eq!(door.placement.x, placed.x + 100);
-        assert_eq!((door.placement.y, door.placement.z), (placed.y, placed.z));
+        let [x, y, z] = placed.whole_mm().unwrap();
+        assert_eq!(door.placement.whole_mm(), Some([x + 100, y, z]));
         let pieces = s
             .kind(&anna, &project, &model, &i("door"))
             .await

@@ -3,13 +3,15 @@
 import { late } from './late.js';
 import { entries, firstAnswer, register } from './registry.js';
 import {
-  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, inThisPlan, named, say, spent,
+  C, NOT_YET, SEND_EVERY_MS, inThisPlan, named, say, spent,
 } from './state.js';
 import { packaged } from './open.js';
 import {
   ARC, LAYERED, alongOn, around, followTheLevel, hostOf, outlineOf, partsOf, placementOf, storedMm,
 } from './shapes.js';
 import { edit } from './channel.js';
+import { STEPS_PER_MM, storedPlacement, typedMm } from './placement.js';
+import { snapped } from './snaps.js';
 import { regionHolds } from './nav2d.js';
 import { parametersTable, paramsFor, typeCell } from './parameters.js';
 import { markChosen } from './selection.js';
@@ -282,16 +284,14 @@ function toModel(event) {
   return at.matrixTransform(svg.getScreenCTM().inverse());
 }
 
-const snap = (value) => Math.round(value / SNAP_MM) * SNAP_MM;
-
 /** Spare Construct's own operations, by what they make. */
 const recipe = (op, args) => ({ owner: 'construct', schema: 1, op, op_version: 1, args });
 
 /** An element dragged to where its record now says: a family that stands is moved by its own command. */
 function sendMove(piece) {
   const { id, placement } = piece.el;
-  if (late.isStanding(piece.el)) edit('family.move', { element: id, x: `${placement.x} mm`, y: `${placement.y} mm` });
-  else edit('element.move', { element: id, placement });
+  if (late.isStanding(piece.el)) edit('family.move', { element: id, x: typedMm(placement.x), y: typedMm(placement.y) });
+  else edit('element.move', { element: id, placement: storedPlacement(placement) });
 }
 
 function watchThePlan() {
@@ -327,7 +327,9 @@ function watchThePlan() {
     // A door hosted on a face slides along its wall, and is sent once, when the drag ends.
     const hosted = el.props?.['@host.along'] !== undefined && hostOf(el) !== null;
     // A floor opening and a shaft are moved by their outline in the palette, never dragged.
-    drag = entries('elements').some((entry) => entry.drags && entry.owns(el) && !entry.drags(el, hosted)) ? null : { id, dx: at.x - placement.x, dy: at.y - placement.y, hosted, sent: { x: placement.x, y: placement.y } };
+    // Where it was grabbed, to the grid step, so the snapped pointer less it is a grid point.
+    const grab = (mm) => Math.round(mm * STEPS_PER_MM) / STEPS_PER_MM;
+    drag = entries('elements').some((entry) => entry.drags && entry.owns(el) && !entry.drags(el, hosted)) ? null : { id, dx: grab(at.x - placement.x), dy: grab(at.y - placement.y), from: [grab(at.x), grab(at.y)], hosted, sent: { x: placement.x, y: placement.y } };
   });
 
   window.addEventListener('pointermove', (event) => {
@@ -335,14 +337,24 @@ function watchThePlan() {
     const piece = C.elements.get(drag.id);
     if (!piece || !$('#pv-canvas svg')) return;
     const at = toModel(event);
-    const x = snap(at.x - drag.dx);
-    const y = snap(at.y - drag.dy);
+    // The grabbed point goes where the snaps put the pointer, the element itself left out, from where
+    // it was grabbed: by whole increments, and with Shift only across or up the plan (core/snaps.js).
+    const [px, py] = snapped(at, { from: drag.from, skip: drag.id });
+    // In whole grid steps, as the server stores it and every other page reads it back, so the
+    // number held here is the very one they hold (a difference of two step fractions is not).
+    const onStep = (mm) => Math.round(mm * STEPS_PER_MM) / STEPS_PER_MM;
+    const x = onStep(px - drag.dx);
+    const y = onStep(py - drag.dy);
     if (drag.hosted) {
       const hosted = hostOf(piece.el);
       if (!hosted) return;
-      const offset = alongOn(hosted.host, piece.el, x, y);
-      if (offset === null || storedMm(piece.el.props['@host.along']) === offset) return;
-      const props = { ...piece.el.props, '@host.along': `length:q0:${offset * 6400}` };
+      const along = alongOn(hosted.host, piece.el, x, y);
+      if (along === null) return;
+      // Whole grid steps, as the stored length is written.
+      const q = Math.round(along * STEPS_PER_MM);
+      const offset = q / STEPS_PER_MM;
+      if (storedMm(piece.el.props['@host.along']) === offset) return;
+      const props = { ...piece.el.props, '@host.along': `length:q0:${q}` };
       // The shape of what is hosted in a wall at an angle depends on where it is along it, so a
       // piece moved ahead of the log is not compared with a checkpoint from before the move.
       piece.el = { ...piece.el, props };
@@ -369,7 +381,7 @@ function watchThePlan() {
     if (piece && drag.hosted) {
       if (drag.along !== undefined) {
         const move = entries('elements').find((entry) => entry.move && entry.owns(piece.el))?.move ?? 'hosted.move';
-        edit(move, { element: drag.id, along: `${drag.along} mm` });
+        edit(move, { element: drag.id, along: typedMm(drag.along) });
       }
     } else if (piece && (piece.el.placement.x !== drag.sent.x || piece.el.placement.y !== drag.sent.y)) {
       // Only where the element is now and the server has not been told: a click that moved
@@ -417,6 +429,5 @@ function placeWith(at, event) {
 }
 
 export {
-  claimedByOther, drawPlan, heldClaim, hint, plan, propertiesPalette, queueDraw, recipe, snap,
-  toModel,
+  claimedByOther, drawPlan, heldClaim, hint, plan, propertiesPalette, queueDraw, recipe, toModel,
 };

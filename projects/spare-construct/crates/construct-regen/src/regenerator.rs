@@ -2565,7 +2565,7 @@ async fn shafts_through<R: Reader>(
         return Ok(Ok(Vec::new()));
     };
     let top = stored_length(inputs.placed.elevation.as_ref())
-        .or_else(|| Length::checked_from_mm(at.z))
+        .or_else(|| at.z().map(Length::from_steps))
         .unwrap_or(Length::from_steps(0));
     let bottom = Length::from_steps(plan.total().unwrap_or(0));
     let Some(bottom) = top.checked_sub(bottom) else {
@@ -2603,19 +2603,13 @@ async fn shafts_through<R: Reader>(
                 }));
             }
             Reach::Through => {
-                let less = |a: i64, b: i64| {
-                    a.checked_sub(b).ok_or_else(|| GeometryError {
+                let Some(place) = record.placement.less(*at) else {
+                    return Ok(Err(GeometryError {
                         code: "TooBig".to_owned(),
                         message: format!("shaft {id} is too far from floor {}", floor.id),
-                    })
+                    }));
                 };
-                let place = match (
-                    less(record.placement.x, at.x),
-                    less(record.placement.y, at.y),
-                ) {
-                    (Ok(x), Ok(y)) => Placement { x, y, z: 0 },
-                    (Err(e), _) | (_, Err(e)) => return Ok(Err(e)),
-                };
+                let place = place.with_z(0);
                 found.push(HostedInput {
                     key: id.to_string(),
                     recipe: own,
@@ -2816,13 +2810,16 @@ fn kind_row(project: &Id, document: &Id, element: &Element) -> Option<Place> {
 
 /// The cells a shape placed at `at` touches, unless there are too many.
 fn occupied(at: Placement, built: &Built) -> Option<Vec<(i64, i64)>> {
+    // Its corner in whole millimetres, outward: the cells are whole millimetres.
+    let [x, y, _] = at.steps()?;
+    let (floor, ceil) = (crate::floor_plan::floor_mm, crate::floor_plan::ceil_mm);
     let (x0, y0) = (
-        at.x.saturating_add(built.bounds.min[0]),
-        at.y.saturating_add(built.bounds.min[1]),
+        floor(x).saturating_add(built.bounds.min[0]),
+        floor(y).saturating_add(built.bounds.min[1]),
     );
     let (x1, y1) = (
-        at.x.saturating_add(built.bounds.max[0]),
-        at.y.saturating_add(built.bounds.max[1]),
+        ceil(x).saturating_add(built.bounds.max[0]),
+        ceil(y).saturating_add(built.bounds.max[1]),
     );
     let across = |a: i64, b: i64| {
         b.div_euclid(CELL_MM)
@@ -2937,11 +2934,52 @@ mod tests {
             kind: kind.to_owned(),
             name: id.to_owned(),
             level: 0,
-            placement: Placement { x: 0, y: 0, z: 0 },
+            placement: Placement::ORIGIN,
             recipe,
             props: BTreeMap::new(),
             references: Vec::new(),
         })
+    }
+
+    /// A shape `min` to `max` mm about its placement.
+    fn shape(min: [i64; 3], max: [i64; 3]) -> Built {
+        Built {
+            body: Vec::new(),
+            bounds: construct_model::geometry::Bounds { min, max },
+            names: Vec::new(),
+            displays: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_cells_a_placed_shape_touches_are_its_box_moved_to_where_it_stands() {
+        // A 7000 mm wall's box (y -100 to 100) standing at (12000, -3000) mm: x 12000 to 19000,
+        // cells 2 and 3 across; y -3100 to -2900, cell -1.
+        let at = Placement::from_mm(12_000, -3_000, 0);
+        assert_eq!(
+            occupied(at, &shape([0, -100, 0], [7_000, 100, 3_000])),
+            Some(vec![(2, -1), (3, -1)])
+        );
+        // Half a millimetre short of 8000 mm, a box 2000 mm long reaches 10000 mm, rounded out:
+        // cells 1 and 2, where rounding the far corner down would stop it in cell 1.
+        let half = Length::STEPS_PER_MM.div_euclid(2);
+        let off = Placement::from_steps(
+            7_999_i64.saturating_mul(Length::STEPS_PER_MM).saturating_add(half),
+            0,
+            0,
+        );
+        assert_eq!(
+            occupied(off, &shape([0; 3], [2_000, 0, 0])),
+            Some(vec![(1, 0), (2, 0)])
+        );
+        // More cells than are listed: none.
+        assert_eq!(
+            occupied(
+                Placement::ORIGIN,
+                &shape([0; 3], [CELL_MM.saturating_mul(70), CELL_MM.saturating_mul(70), 0])
+            ),
+            None
+        );
     }
 
     /// A box, and a curtain wall embedded in no wall yet (its line is its host's), each filled with

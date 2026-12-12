@@ -85,25 +85,38 @@ const ajSeek = await anna.evaluate(([w, h]) => {
 }, [2700, 2800]);
 check(ajSeek.at !== null, `there is clear ground on Anna's plan for two walls at an angle: ${JSON.stringify(ajSeek)}`);
 const [ajX, ajY] = ajSeek.at;
-// The wall tool puts each point on the plan's 50 mm snap. The first wall runs (2600, 1500), about
-// 3002 mm at 30 degrees; the second (-750, 1300) from its end, about 1501 mm, square to it.
+// The first wall runs (2600, 1500), about 3002 mm at 30 degrees; the second (-750, 1300) from its
+// end, about 1501 mm, square to it. A free click lands where the pointer is, and the increments
+// would step those lines to whole angles: each point is clicked on a crossing of grid lines the
+// server puts through it (a snap of its own), and the grid lines go once both walls are drawn.
 const ajStart = [ajX + 100, ajY];
 const ajCorner = [ajStart[0] + 2600, ajStart[1] + 1500];
 const ajEnd = [ajCorner[0] - 750, ajCorner[1] + 1300];
 const ajLength = Math.hypot(2600, 1500);
 const ajPoint = (along) => [ajStart[0] + (2600 * along) / ajLength, ajStart[1] + (1500 * along) / ajLength];
-// A wall drawn by Anna from `from` to `to` with the wall tool, Shift held on the second point so it
-// keeps its angle; she lets go of the tool after it.
+const ajGrids = [
+  ...[ajStart[0], ajCorner[0], ajEnd[0]].map((x, i) => [`G-ajx${i}`, `AJX${i}`, [x, ajY - 500], [x, ajY + 3300]]),
+  ...[ajStart[1], ajCorner[1], ajEnd[1]].map((y, i) => [`G-ajy${i}`, `AJY${i}`, [ajX - 500, y], [ajX + 3200, y]]),
+];
+await anna.evaluate((grids) => {
+  for (const [grid, name, [x0, y0], [x1, y1]] of grids) window.spare.edit('grid.create', { grid, name, x0: `${x0} mm`, y0: `${y0} mm`, x1: `${x1} mm`, y1: `${y1} mm` });
+}, ajGrids);
+for (const page of [anna, ben]) await page.waitForFunction(([grids]) => grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), [ajGrids]);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+// A wall drawn by Anna from `from` to `to` with the wall tool, each point clicked as the pointer
+// comes to its crossing (no Shift: Shift holds the next point square to the last); she lets go of
+// the tool after it.
 const ajDraw = async (from, to, known) => {
   await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
   await anna.waitForFunction(() => S.tool === 'wall' && !S.pend);
   const a = await onPlan(anna, ...from);
   const b = await onPlan(anna, ...to);
-  await anna.mouse.click(a.x, a.y);
-  await anna.keyboard.down('Shift');
-  await anna.mouse.click(b.x, b.y);
-  await anna.keyboard.up('Shift');
+  for (const at of [a, b]) {
+    await anna.mouse.move(at.x, at.y, { steps: 3 });
+    await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+    await anna.mouse.click(at.x, at.y);
+  }
   await anna.keyboard.press('Escape');
   const want = [...from, ...to];
   const wall = await oeWallAlong(anna, 'Anna', known, want);
@@ -112,6 +125,10 @@ const ajDraw = async (from, to, known) => {
 };
 const ajA = await ajDraw(ajStart, ajCorner, ajKnown);
 const ajB = await ajDraw(ajCorner, ajEnd, [...ajKnown, ajA]);
+await anna.evaluate((grids) => {
+  for (const [grid] of grids) window.spare.edit('grid.delete', { grid });
+}, ajGrids);
+for (const page of [anna, ben]) await page.waitForFunction(([grids]) => grids.every(([grid]) => !document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), [ajGrids]);
 const ajWith = async (id) => (await asAnna(`filled/${id}`)).recipe?.args?.joins?.with ?? [];
 await mdUntil(() => ajWith(ajA), (with_) => with_.includes(ajB), 'the server joins the first wall to the second at their corner');
 await mdUntil(() => ajWith(ajB), (with_) => with_.includes(ajA), 'and the second to the first');
@@ -141,10 +158,15 @@ await ben.waitForSelector('#pv-side select[data-key="family-type"] option', { st
 await ben.locator('#pv-side select[data-key="family-type"]').selectOption({ label: '1200 x 1200' });
 await ben.locator('#pv-side input[data-key="family-tool-up"]').fill('900 mm');
 await ben.locator('#pv-side input[data-key="family-tool-up"]').press('Enter');
-await mdClick(ben, ...ajPoint(2000));
+// Clicked with Ben's plan zoomed in about the point (a pixel 3 mm or less): on the plan fitted to the
+// level the snaps' reach, from the wall under the pointer, takes in its middle 500 mm off.
+const ajWindowMark = await cwClickZoomed(ajPoint(2000), ben);
 const ajWindowOn = (wall) =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'family.instance' && p.el.references?.[0]?.element === wall)?.el.id;
-await anna.waitForFunction(ajWindowOn, ajA);
+await anna.waitForFunction(ajWindowOn, ajA).catch(async (error) => {
+  const said = await ben.evaluate(() => ({ tool: S.tool, notice: document.getElementById('toast-m')?.textContent ?? '', problem: document.querySelector('#pv-side [data-problem]')?.textContent ?? '', pending: window.spare.pending.map((e) => e.cmd) }));
+  throw new Error(`FAILED: Ben's window is placed in the wall at an angle (${error.message.split(String.fromCharCode(10))[0]}; snap ${ajWindowMark}; Ben's page ${JSON.stringify(said)})`);
+});
 const ajWindow = await anna.evaluate(ajWindowOn, ajA);
 await ben.keyboard.press('Escape');
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });

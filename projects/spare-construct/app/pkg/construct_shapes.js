@@ -1,4 +1,53 @@
 /**
+ * A view's snap items, read once and asked many times.
+ */
+export class SnapScene {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        SnapSceneFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_snapscene_free(ptr, 0);
+    }
+    /**
+     * The snaps within reach of the pointer, best first (construct-snap's `ask_json`).
+     * @param {string} question
+     * @returns {string}
+     */
+    ask(question) {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const ptr0 = passStringToWasm0(question, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.snapscene_ask(this.__wbg_ptr, ptr0, len0);
+            deferred2_0 = ret[0];
+            deferred2_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
+     * The scene of `items` (`{"items": [item]}`); a scene that cannot be read answers every
+     * question with why.
+     * @param {string} items
+     */
+    constructor(items) {
+        const ptr0 = passStringToWasm0(items, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.snapscene_new(ptr0, len0);
+        this.__wbg_ptr = ret >>> 0;
+        SnapSceneFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+}
+if (Symbol.dispose) SnapScene.prototype[Symbol.dispose] = SnapScene.prototype.free;
+
+/**
  * Builds a recipe, given as JSON. The answer is `{"shape": ...}`, or `{"failed": {code, message}}`
  * as the server stores the same failure.
  * @param {string} recipe
@@ -75,9 +124,51 @@ export function seat(wall, recipe, key, role, along, up) {
         wasm.__wbindgen_free(deferred7_0, deferred7_1, 1);
     }
 }
+
+/**
+ * Where the pointer goes by the length and angle increments from the last point
+ * (construct-snap's `increment_json`).
+ * @param {string} question
+ * @returns {string}
+ */
+export function snap_increment(question) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(question, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.snap_increment(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
+ * The snap kinds, best rank first (`{"kinds": [{"id", "name", "keys", "rank", "glyph"}],
+ * "reserved_keys", "increments", "min_pixels"}`): what the page draws and the settings list.
+ * @returns {string}
+ */
+export function snap_kinds() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.snap_kinds();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
+        __wbg___wbindgen_throw_6b64449b9b9ed33c: function(arg0, arg1) {
+            throw new Error(getStringFromWasm0(arg0, arg1));
+        },
         __wbindgen_init_externref_table: function() {
             const table = wasm.__wbindgen_externrefs;
             const offset = table.grow(4);
@@ -93,6 +184,10 @@ function __wbg_get_imports() {
         "./construct_shapes_bg.js": import0,
     };
 }
+
+const SnapSceneFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_snapscene_free(ptr >>> 0, 1));
 
 function getStringFromWasm0(ptr, len) {
     ptr = ptr >>> 0;

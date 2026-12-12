@@ -1951,11 +1951,7 @@ mod tests {
             "door.single",
             json!({ "width": 900, "thickness": 200, "height": 2100 }),
         );
-        let at = construct_model::element::Placement {
-            x: 1000,
-            y: 0,
-            z: 0,
-        };
+        let at = construct_model::element::Placement::from_mm(1000, 0, 0);
         let hosted = [Hosted {
             key: "D-1",
             recipe: &door,

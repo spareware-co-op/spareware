@@ -500,7 +500,7 @@ fn straight_outline(wall: &Element) -> Option<WallPlan> {
     } else {
         (long, across)
     };
-    let (x, y) = (mm(wall.placement.x)?, mm(wall.placement.y)?);
+    let (x, y) = (wall.placement.x()?, wall.placement.y()?);
     let (x1, y1) = (x.checked_add(w)?, y.checked_add(d)?);
     Some(WallPlan {
         corners: vec![[x, y], [x1, y], [x1, y1], [x, y1]],
@@ -569,7 +569,7 @@ async fn layered_recipe_kept<R: Reader>(
 
 /// `corners` of an element's frame moved by its placement into the model's plan.
 fn moved(corners: &[[i64; 2]], placement: &Placement) -> Option<Vec<[i64; 2]>> {
-    let (dx, dy) = (mm(placement.x)?, mm(placement.y)?);
+    let (dx, dy) = (placement.x()?, placement.y()?);
     corners
         .iter()
         .map(|&[x, y]| Some([x.checked_add(dx)?, y.checked_add(dy)?]))
@@ -2098,6 +2098,54 @@ mod tests {
         Recipe::construct(wall_plan::OP, args)
     }
 
+    /// An old box wall `length` by `thickness` mm, along y when `along_y`, standing at `at`.
+    fn box_wall(length: i64, thickness: i64, along_y: bool, at: Placement) -> Element {
+        let mut args = BTreeMap::new();
+        args.insert("length".to_owned(), json!(length));
+        args.insert("thickness".to_owned(), json!(thickness));
+        if along_y {
+            args.insert("axis".to_owned(), json!("y"));
+        }
+        Element {
+            id: Id::parse("W-1").unwrap(),
+            document: Id::parse("doc").unwrap(),
+            kind: "wall".to_owned(),
+            name: "W-1".to_owned(),
+            level: 0,
+            placement: at,
+            recipe: Recipe::construct("box", args),
+            props: BTreeMap::new(),
+            references: Vec::new(),
+        }
+    }
+
+    /// An old box wall's outline is its box from where it stands: `length` along x (or y), its
+    /// thickness across, in grid steps.
+    #[test]
+    fn an_old_box_wall_is_read_as_its_box_where_it_stands() {
+        let at = Placement::from_mm(1000, -2000, 0);
+        assert_eq!(
+            box_outline(&box_wall(4000, 200, false, at)),
+            Some(vec![
+                [1000 * MM, -2000 * MM],
+                [5000 * MM, -2000 * MM],
+                [5000 * MM, -1800 * MM],
+                [1000 * MM, -1800 * MM],
+            ])
+        );
+        assert_eq!(
+            box_outline(&box_wall(4000, 200, true, at)),
+            Some(vec![
+                [1000 * MM, -2000 * MM],
+                [1200 * MM, -2000 * MM],
+                [1200 * MM, 2000 * MM],
+                [1000 * MM, 2000 * MM],
+            ])
+        );
+        // No length, or none of it: no box.
+        assert_eq!(box_outline(&box_wall(0, 200, false, at)), None);
+    }
+
     /// A room reads a joined wall by the joint's own outline, whatever way the wall runs: here a
     /// wall at 3-4-5 with its start mitred (its exterior corner 500 steps back along the line, its
     /// interior corner 500 on), moved by its placement. Without a joint it is read by its strip.
@@ -2106,11 +2154,7 @@ mod tests {
         // Its faces 500 steps either side: (4, -3) / 5 to the right of (3, 4).
         let strip = [[400, -300], [30_400, 39_700], [29_600, 40_300], [-400, 300]];
         let mitred = [[100, -700], [30_400, 39_700], [29_600, 40_300], [-100, 700]];
-        let placement = Placement {
-            x: 1000,
-            y: -2000,
-            z: 0,
-        };
+        let placement = Placement::from_mm(1000, -2000, 0);
         let moved = |corners: &[[i64; 2]]| -> Vec<[i64; 2]> {
             corners
                 .iter()

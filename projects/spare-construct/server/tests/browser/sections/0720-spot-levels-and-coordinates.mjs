@@ -97,9 +97,13 @@ await anna.waitForSelector('#pv-side select[data-key="spot-new-level"]');
 await clickModel(anna, ...slAt);
 await slHeld(ben, '(l) => l.spots.length === 1 && l.spots[0].text.length === 1');
 const slFirst = (await slListed(slPlan)).spots[0];
+// A free click lands where the pointer is, to a part of a pixel (no rounding on the page, piece
+// A157): a spot stands within a pixel of where Anna aimed.
+const slPixel = await anna.evaluate(() => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a));
+const slNear = (at, aim) => Math.abs(slSteps(at.x) / 6400 - aim[0]) <= slPixel && Math.abs(slSteps(at.y) / 6400 - aim[1]) <= slPixel;
 check(
-  slFirst.kind === 'elevation' && slFirst.host === 'F-sl' && slFirst.level === null && slSteps(slFirst.at.x) === slAt[0] * 6400 && slSteps(slFirst.at.y) === slAt[1] * 6400,
-  "Anna's spot elevation stands on her floor at the point she clicked, read from the project datum, in the server's list",
+  slFirst.kind === 'elevation' && slFirst.host === 'F-sl' && slFirst.level === null && slNear(slFirst.at, slAt),
+  `Anna's spot elevation stands on her floor at the point she clicked, read from the project datum, in the server's list (a pixel is ${slPixel.toFixed(1)} mm)`,
 );
 check(
   slSteps(slFirst.height) === 30000 * 6400 && slFirst.text.join() === '+30000 mm' && slFirst.exact,
@@ -219,18 +223,27 @@ check(slAt2 !== null, `a press at ${JSON.stringify(slAt2)} reaches the floor, wh
 await clickModel(anna, ...slAt2);
 await slHeld(ben, '(l) => l.spots.some((s) => s.kind === "coordinate" && s.text.length === 2)');
 const slCoordinate = (await slListed(slPlan)).spots.find((s) => s.kind === 'coordinate');
+// North and east as the server writes them, to the model units' whole millimetre.
+const slNorthEast = (text) => text.map((t) => Number(/^[NE] (-?[0-9.]+) mm$/.exec(t)?.[1]));
+const slCoordAt = [slSteps(slCoordinate.at.x) / 6400, slSteps(slCoordinate.at.y) / 6400];
+const [slNorth, slEast] = slNorthEast(slCoordinate.text);
 check(
-  slCoordinate.text.join() === `N ${slAt2[1]} mm,E ${slAt2[0]} mm` && !(await slListed(slPlan)).survey.set,
-  `with no survey point set, the spot coordinate reads from the model's origin: ${slCoordinate.text}`,
+  slNear(slCoordinate.at, slAt2) && Math.abs(slNorth - slCoordAt[1]) <= 0.5 && Math.abs(slEast - slCoordAt[0]) <= 0.5 && !(await slListed(slPlan)).survey.set,
+  `with no survey point set, the spot coordinate stands where Anna clicked and reads from the model's origin: ${slCoordinate.text}`,
 );
 await slHeld(anna, '(l) => l.spots.some((s) => s.kind === "coordinate" && s.text.length === 2)');
 await anna.locator('#pv-side input[data-spot-survey="north"]').fill('1000000 mm');
 await anna.locator('#pv-side input[data-spot-survey="east"]').fill('500000 mm');
 await anna.click('#pv-side [data-act="stackspotsurvey"]');
 await slHeld(ben, '(l) => l.survey.set');
-const slSurveyed = `N ${1000000 + slAt2[1]} mm,E ${500000 + slAt2[0]} mm`;
-await slHeld(ben, `(l) => l.spots.find((s) => s.kind === "coordinate").text.join() === "${slSurveyed}"`);
-check((await slListed(slPlan)).spots.find((s) => s.kind === 'coordinate').text.join() === slSurveyed, `the survey point set, the server reads it from there: ${slSurveyed}`);
+await slHeld(ben, `(l) => l.spots.find((s) => s.kind === "coordinate").text.join() !== "${slCoordinate.text.join()}"`);
+const slSurveyedText = (await slListed(slPlan)).spots.find((s) => s.kind === 'coordinate').text;
+const slSurveyed = slSurveyedText.join();
+const [slSurveyNorth, slSurveyEast] = slNorthEast(slSurveyedText);
+check(
+  Math.abs(slSurveyNorth - (1000000 + slCoordAt[1])) <= 0.5 && Math.abs(slSurveyEast - (500000 + slCoordAt[0])) <= 0.5,
+  `the survey point set, the server reads it from there: ${slSurveyed}`,
+);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   await page.waitForFunction(([at, text]) => [...document.querySelectorAll(at)].map((t) => t.textContent).join() === text, [`#pv-canvas g.spot-mark[data-spot="${slCoordinate.id}"] text[data-spot-words="value"]`, slSurveyed]);
   pass(`${name}'s plan writes the new north and east beside the mark`);

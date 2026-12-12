@@ -15,7 +15,8 @@ import { WORDS, edit } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { ARC, LAYERED, STEPS_PER_MM, lineOf } from '../../core/shapes.js';
 import { canEdit, manage, problem } from '../../core/problems.js';
-import { claimedByOther, queueDraw, snap, toModel } from '../../core/plan.js';
+import { claimedByOther, queueDraw, toModel } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
 import { many } from '../../core/selection.js';
 import { typedLength } from '../architecture/grid.js';
 
@@ -48,7 +49,7 @@ function endsOf(el) {
   });
 }
 
-/** Where a dragged end goes: onto the nearest end of another wall within reach, else the plan's snap. */
+/** Where a dragged end goes: onto the nearest end of another wall within reach, else where the snaps put it (core/snaps.js). */
 function landing(at, drag) {
   const reach = REACH * (AS[S.scale] || 1);
   let best = null;
@@ -61,7 +62,9 @@ function landing(at, drag) {
     }
   }
   if (best) return best.end;
-  const mm = [snap(at.x), snap(at.y)];
+  // From where the end was: by whole increments, as a point drawn from one moves (core/snaps.js).
+  const was = endsOf(C.elements.get(drag.id)?.el)?.[drag.end]?.mm ?? null;
+  const mm = snapped(at, { from: was, skip: drag.id });
   return { steps: mm.map((v) => v * STEPS_PER_MM), mm };
 }
 

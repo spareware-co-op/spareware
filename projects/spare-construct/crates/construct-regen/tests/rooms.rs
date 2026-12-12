@@ -396,7 +396,7 @@ fn typed_wall(ty: &str, id: &str, start: [i64; 2], end: [i64; 2], height: i64) -
         kind: "wall".to_owned(),
         name: id.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: Recipe::construct("wall.layered", args),
         props,
         references: Vec::new(),
@@ -534,7 +534,7 @@ async fn a_door_leaves_a_room_enclosed_and_a_second_room_is_redundant() {
         kind: "door".to_owned(),
         name: "D-1".to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: Recipe::construct(
             "door.single",
             serde_json::from_value(json!({ "width": 900, "thickness": 200, "height": 2100 }))

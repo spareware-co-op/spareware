@@ -17,7 +17,19 @@ await anna.evaluate(
   [shWall, shLevel],
 );
 await ben.waitForFunction((id) => window.spare.elements.has(id), shWall, { timeout: 15000 });
-await ben.waitForFunction((before) => window.spare.checked > before, shBefore, { timeout: 15000 });
+await ben.waitForFunction((before) => window.spare.checked > before, shBefore, { timeout: 15000 }).catch(async (error) => {
+  // What Ben's page holds of the wall, and the bodies it found different, if it compared none.
+  const seen = await ben.evaluate((id) => {
+    const piece = window.spare.elements.get(id);
+    return {
+      checked: window.spare.checked,
+      mismatches: JSON.stringify(window.spare.mismatches ?? []).slice(0, 1500),
+      piece: piece ? { built: Boolean(piece.shape), failed: piece.failed ?? null, stale: Boolean(piece.stale), ahead: Boolean(piece.ahead), seq: piece.seq } : null,
+      waiting: window.spare.waitingCheckpoints?.length ?? null,
+    };
+  }, shWall);
+  throw new Error(`${error.message}: Ben's page compared no body (${JSON.stringify(seen)})`);
+});
 const compared = await ben.evaluate(() => ({
   checked: window.spare.checked,
   mismatches: window.spare.mismatches,

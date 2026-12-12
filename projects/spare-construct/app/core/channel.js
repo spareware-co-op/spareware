@@ -4,6 +4,7 @@ import { late } from './late.js';
 import { entries } from './registry.js';
 import { C, api, modelUrl, named, say, spent } from './state.js';
 import { setStatus } from './frame.js';
+import { placementMm, readElement } from './placement.js';
 import {
   applying, buildHostAgain, compareCheckpoint, cutsIn, fillAgain, hostIdOf, loadPiece, noteChange, outOfView,
 } from './shapes.js';
@@ -104,7 +105,7 @@ async function turnBack(counter, reason) {
     const record = await api(`${modelUrl(C.model.id)}/record/${hash}`);
     // Another person's move applied while the record came changes the piece where it is, to a newer
     // record than the one asked for: that stays.
-    if (piece.hash === hash) piece.el = record;
+    if (piece.hash === hash) piece.el = readElement(record);
     piece.ahead = false;
     drawPlan();
   }
@@ -173,7 +174,7 @@ function apply(entry, sent, got) {
     } else if (piece && entry.cmd === 'element.move') {
       piece.hash = change.after;
       piece.seq = entry.seq;
-      if (!(mine && stillMine)) piece.el = { ...piece.el, placement: entry.args.placement };
+      if (!(mine && stillMine)) piece.el = { ...piece.el, placement: placementMm(entry.args.placement) };
       // A door hosted by its position sits apart from its host's frame, so a move of either
       // moves it in that frame.
       if (cuts) {

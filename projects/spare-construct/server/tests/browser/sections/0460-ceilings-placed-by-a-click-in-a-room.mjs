@@ -15,10 +15,18 @@ const ceilingAt = [3000, 4000];
 // The room the ceiling is placed in: the one placed at that point (its recipe's `at`), not the first
 // room Anna's page holds, whose order is the order her page took them in (a page loaded afresh, as
 // after a saved state is restored, takes them in another order than one that saw them placed).
-const ceilingRoomAt = (at) =>
-  [...window.spare.elements.values()].find(
-    (p) => p.el.kind === 'room' && (p.el.recipe?.args?.at ?? []).map((v) => Number(String(v).split(':').pop()) / 6400).join() === at.join(),
-  )?.el.id;
+// The rooms section placed it by a free click, which lands where the pointer was, a part of a
+// millimetre off the round number aimed: the room is the one whose point is nearest, within 100 mm.
+const ceilingRoomAt = (at) => {
+  let best = null;
+  for (const p of window.spare.elements.values()) {
+    if (p.el.kind !== 'room') continue;
+    const [x, y] = (p.el.recipe?.args?.at ?? []).map((v) => Number(String(v).split(':').pop()) / 6400);
+    const away = Math.hypot(x - at[0], y - at[1]);
+    if (away <= 100 && (!best || away < best.away)) best = { id: p.el.id, away };
+  }
+  return best?.id;
+};
 let ceilingRoom = null;
 const ceilingRoomVolume = async () => {
   const view = await asAnna(`parameters/${ceilingRoom}`);

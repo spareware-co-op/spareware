@@ -173,10 +173,25 @@ await anna.waitForSelector('#pv-side select[data-key="dim-layout"]');
 check((await anna.locator('#pv-side select[data-key="dim-layout"]').inputValue()) === 'horizontal', 'the dimension tool offers a horizontal dimension to begin with');
 const pickAt = async (page, id, fraction) => {
   const found = await box(page, id);
-  await page.mouse.click(found.x + found.width * fraction, found.y + found.height / 2);
+  const at = [found.x + found.width * fraction, found.y + found.height / 2];
+  await page.mouse.click(...at);
+  return { at: at.map(Math.round), box: [found.x, found.y, found.width, found.height].map(Math.round) };
 };
-await pickAt(anna, dimWallA, 0.85);
-await anna.waitForSelector('#pv-canvas g.dim-pick[data-pick="0"]');
+const dimFirstPick = await pickAt(anna, dimWallA, 0.85);
+await anna.waitForSelector('#pv-canvas g.dim-pick[data-pick="0"]').catch(async (error) => {
+  // What the click met, so a miss says why (diagnostics only).
+  const seen = await anna.evaluate(
+    ([x, y, id]) => ({
+      under: document.elementsFromPoint(x, y).slice(0, 4).map((el) => `${el.localName}.${String(el.className?.baseVal ?? el.className)} in ${el.closest('[data-id]')?.dataset.id ?? 'nothing'}`),
+      tool: S.tool,
+      built: Boolean(window.spare.elements.get(id)?.shape),
+      picks: document.querySelector('#pv-side [data-dim-picks]')?.textContent ?? null,
+      notice: document.getElementById('toast-m')?.textContent ?? '',
+    }),
+    [...dimFirstPick.at, dimWallA],
+  );
+  throw new Error(`FAILED: a click on ${dimWallA} picks it for the dimension (${error.message.split(String.fromCharCode(10))[0]}; clicked ${JSON.stringify(dimFirstPick)}; ${JSON.stringify(seen)})`);
+});
 await pickAt(anna, dimWallB, 0.15);
 await anna.waitForSelector('#pv-canvas g.dim-pick[data-pick="1"]');
 const picked = await anna.locator('#pv-side [data-dim-picks] li').allTextContents();
@@ -214,9 +229,13 @@ await shot(anna, 'anna-dimension');
 // Anna lets go of the tool, picks the dimension by its line and drags the line up; Ben sees it move.
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => document.querySelector('#pv-canvas svg') && !document.querySelector('#pv-side select[data-key="dim-layout"]'));
-check((await ben.locator(dimLines).getAttribute('data-line')) === '8350', "the line is at 8350 in Ben's browser");
+// A free click is taken where the pointer is (no rounding, as the other program does): the line is
+// within a few millimetres of 8350, at the same place in both browsers.
+const dimAt = await anna.locator(dimLines).getAttribute('data-line');
+check(Math.abs(Number(dimAt) - 8350) < 50, `the line is where Anna clicked, near 8350 (${dimAt})`);
+check((await ben.locator(dimLines).getAttribute('data-line')) === dimAt, `and at ${dimAt} in Ben's browser`);
 // A line has no height for the browser to find: it is picked where the model puts it.
-const [lineX, lineY] = await onScreen(anna, 9000, 8350);
+const [lineX, lineY] = await onScreen(anna, 9000, Number(dimAt));
 const [liftX, liftY] = await onScreen(anna, 9000, 8150);
 await anna.mouse.move(lineX, lineY);
 await anna.mouse.down();
@@ -224,11 +243,23 @@ for (let i = 1; i <= 10; i += 1) {
   await anna.mouse.move(lineX + ((liftX - lineX) * i) / 10, lineY + ((liftY - lineY) * i) / 10);
   await anna.waitForTimeout(16);
 }
+// Where the snaps put the line as she lets go: the snap her page marks there, if one is in reach.
+await anna.waitForTimeout(50);
+const dimSnap = await anna.evaluate(() => document.querySelector('#pv-canvas g.snap-mark')?.dataset.at ?? null);
 await anna.mouse.up();
-await ben.waitForFunction((at) => document.querySelector(at)?.dataset.line === '8150', dimLines);
-await anna.waitForFunction((at) => document.querySelector(at)?.dataset.line === '8150', dimLines);
+await anna.waitForFunction(([at, was]) => document.querySelector(at)?.dataset.line !== was, [dimLines, dimAt]);
+const dimMoved = await anna.locator(dimLines).getAttribute('data-line');
+await ben.waitForFunction(([at, now]) => document.querySelector(at)?.dataset.line === now, [dimLines, dimMoved]);
+const dimSnapY = dimSnap === null ? null : Number(dimSnap.split(' ')[1]);
+check(
+  dimSnapY === null ? Math.abs(Number(dimMoved) - 8150) < 50 : Math.round(Number(dimMoved) * 6400) === Math.round(dimSnapY * 6400),
+  dimSnapY === null
+    ? `the line is where Anna let go, near 8150 (${dimMoved})`
+    : `the line is where Anna let go, on the snap her page marked there (${dimSnap}): ${dimMoved}`,
+);
 check((await dimValue(ben)) === dimFirst, "Anna drags the dimension's line, and Ben's browser draws it there, its value unchanged");
-check((await dimListing())[0].layout.y === `length:q0:${8150 * 6400}`, 'and the server stores the line at 8150');
+const dimStored = (await dimListing())[0].layout.y;
+check(dimStored === `length:q0:${Math.round(Number(dimMoved) * 6400)}`, `and the server stores the line there (${dimStored})`);
 await anna.waitForSelector(`${dimLines}[data-picked="yes"]`);
 check((await anna.locator('#pv-side [data-dim-segment="0"]').textContent()) === dimFirst, "the palette reads the same value");
 
@@ -243,11 +274,25 @@ await ben.waitForFunction(() => window.spare.pending.length === 0);
 const wallAfter = await position(ben, dimWallB);
 const shift = wallAfter[0] - wallBefore[0];
 check(shift > 0, "Ben drags the right-hand wall to the right");
-const widerValue = `${dimBase + shift} mm`;
+// A free drag moves the wall by what the pointer moved (no rounding on the page, piece A157), so the
+// move may hold a part of a millimetre: the server shows the new distance in the model's units, to
+// their whole millimetre.
 for (const page of [anna, ben]) {
-  await page.waitForFunction(([at, text]) => document.querySelector(at)?.textContent === text, [dimText, widerValue]);
+  await page.waitForFunction(([at, before]) => [undefined, before].indexOf(document.querySelector(at)?.textContent) < 0, [dimText, dimFirst]);
 }
-check((await dimListing())[0].segments[0].text === widerValue, `both browsers show ${widerValue}, the server's new value, and not a number worked out on the page`);
+const widerValue = (await dimListing())[0].segments[0].text;
+check(
+  widerValue === `${parseFloat(widerValue)} mm` && Math.abs(parseFloat(widerValue) - (dimBase + shift)) <= 0.5,
+  `the server's new value ${widerValue} is the first distance plus the wall's move of ${shift} mm`,
+);
+// Each browser comes to show the server's value (a page may still draw the one before for a moment).
+for (const [page, who] of [[anna, 'Anna'], [ben, 'Ben']]) {
+  await page
+    .waitForFunction(([at, text]) => document.querySelector(at)?.textContent === text, [dimText, widerValue], { timeout: 10000 })
+    .catch(() => null);
+  const shown = await page.locator(dimText).textContent();
+  check(shown === widerValue, `${who}'s browser shows ${widerValue}, the server's new value, and not a number worked out on the page (it shows ${shown})`);
+}
 
 // Ben deletes the wall: the dimension keeps its other reference and says what is wrong.
 await ben.waitForFunction((id) => document.querySelector(`g.element[data-id="${id}"]`), dimWallB);

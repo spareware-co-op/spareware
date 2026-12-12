@@ -28,7 +28,7 @@ pub const HEIGHT_KEY: &str = "@sheet.height";
 /// The longest a sheet number may be, in characters.
 pub const MAX_NUMBER_LEN: usize = 32;
 
-const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+const NO_PLACEMENT: Placement = Placement::ORIGIN;
 
 /// The recipe of a sheet record: Spare Construct's own operation `sheet`, version 1, with no
 /// arguments. It builds no shape.

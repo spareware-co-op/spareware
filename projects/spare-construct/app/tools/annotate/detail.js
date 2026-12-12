@@ -6,7 +6,9 @@ import { C, api, modelUrl } from '../../core/state.js';
 import { STEPS_PER_MM, steps } from '../../core/shapes.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage } from '../../core/problems.js';
-import { claimedByOther, queueDraw, snap, toModel } from '../../core/plan.js';
+import { claimedByOther, queueDraw, toModel } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 
 // --- Detail items ---
 // A detail item (construct-detailing's FORMAT.md, and the commands `detail.*` in construct-api's
@@ -41,7 +43,7 @@ const mmOf = (text) => steps(text) / STEPS_PER_MM;
 /** A listed point as `[x, y]` in millimetres. */
 const pointOf = (p) => [mmOf(p.x), mmOf(p.y)];
 /** A point in millimetres as the typed point a command takes. */
-const typedPoint = ([x, y]) => ({ x: `${x} mm`, y: `${y} mm` });
+const typedPoint = ([x, y]) => ({ x: typedMm(x), y: typedMm(y) });
 
 /**
  * Adds a kind of item. `type`: its name in the markup; `items(listing)`: its items, each with an
@@ -56,9 +58,9 @@ function registerKind(def) {
   KINDS.push(def);
 }
 
-/** A tool says when it has a sketch under way, so the pointer's moves draw it. */
-function registerSketch(under) {
-  SKETCHES.push(under);
+/** A tool says when it has a sketch under way, so the pointer's moves draw it, and its last point, for the snaps' increments. */
+function registerSketch(under, last = () => null) {
+  SKETCHES.push({ under, last });
 }
 
 /** The item with this ID in the open view's listing, with its kind, or undefined. */
@@ -177,9 +179,9 @@ document.addEventListener(
   true,
 );
 window.addEventListener('pointermove', (event) => {
-  if (S.screen !== 'plan' || !SKETCHES.some((under) => under()) || !$('#pv-canvas svg')) return;
+  if (S.screen !== 'plan' || !SKETCHES.some((sketch) => sketch.under()) || !$('#pv-canvas svg')) return;
   const at = toModel(event);
-  DL.hover = [snap(at.x), snap(at.y)];
+  DL.hover = snapped(at, { from: SKETCHES.find((sketch) => sketch.under())?.last() ?? null });
   queueDraw();
 });
 
