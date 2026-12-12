@@ -48,11 +48,31 @@ const mdKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
-const mdFrom = await onPlan(anna, 12600, 2000);
-const mdTo = await onPlan(anna, 14400, 2000);
-await anna.mouse.click(mdFrom.x, mdFrom.y);
-await anna.mouse.click(mdTo.x, mdTo.y);
+// The section reads the wall exactly where it runs (12600, 2000 to 14400, 2000): a free click lands
+// where the pointer is, or on a snap in reach, so each end is clicked on a crossing of grid lines the
+// server puts there, as the pointer comes to it; the grid lines go once the wall is drawn.
+const mdGrids = [
+  ['G-md0', 'MD0', [12600, 1000], [12600, 3000]],
+  ['G-md1', 'MD1', [14400, 1000], [14400, 3000]],
+  ['G-md2', 'MD2', [12000, 2000], [15000, 2000]],
+];
+await anna.evaluate((grids) => {
+  for (const [grid, name, [x0, y0], [x1, y1]] of grids) window.spare.edit('grid.create', { grid, name, x0: `${x0} mm`, y0: `${y0} mm`, x1: `${x1} mm`, y1: `${y1} mm` });
+}, mdGrids);
+for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), mdGrids);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+for (const [x, y] of [[12600, 2000], [14400, 2000]]) {
+  const at = await onPlan(anna, x, y);
+  await anna.mouse.move(at.x, at.y, { steps: 3 });
+  await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+  await anna.mouse.click(at.x, at.y);
+}
 await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+await anna.evaluate((grids) => {
+  for (const [grid] of grids) window.spare.edit('grid.delete', { grid });
+}, mdGrids);
+for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => !document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), mdGrids);
 
 // A wall's line in the model, in millimetres, from the recipe the server filled for it.
 const mdLine = (page, id) =>
