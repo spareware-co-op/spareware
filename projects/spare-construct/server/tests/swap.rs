@@ -76,6 +76,7 @@ impl Geometry for Prisms {
             deviation: i64::from(lod),
             mesh: mesh.clone(),
             outline: vec![[0, 0], [side, 0], [0, side]],
+            top: Vec::new(),
             parts: Vec::new(),
         };
         Ok(Built {

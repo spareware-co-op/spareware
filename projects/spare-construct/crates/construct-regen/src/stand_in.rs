@@ -340,6 +340,7 @@ fn floor(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
         })
         .collect();
@@ -649,6 +650,7 @@ fn roof(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
         })
         .collect();
@@ -871,6 +873,7 @@ fn stair(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: first_outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
         })
         .collect();
@@ -952,6 +955,7 @@ fn railing(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: first_outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
         })
         .collect();
@@ -1238,6 +1242,7 @@ fn family(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
         })
         .collect();
@@ -1304,6 +1309,7 @@ fn room(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: Vec::new(),
         })
         .collect();
@@ -1386,6 +1392,7 @@ fn column(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: vec![part.clone()],
         })
         .collect();
@@ -1587,6 +1594,26 @@ fn box_of(reach: &[[i64; 2]], low: i64, high: i64) -> Bounds {
     }
 }
 
+/// Each layer with a thickness from its own base to its own top, the wall rising from `low` to
+/// `high`: an extending layer's moved at the edges it is unlocked at, one whose top comes to or
+/// below its base left out.
+fn spans_of(
+    wall: &Layered,
+    low: i64,
+    high: i64,
+) -> Result<Vec<(&wall_plan::Strip, i64, i64)>, GeometryError> {
+    let mut spans = Vec::new();
+    for layer in wall.layers.iter().filter(|layer| layer.thickness() > 0) {
+        let (lift_base, lift_top) = wall.extension.of(layer);
+        let lo = low.checked_add(lift_base).ok_or_else(too_far)?;
+        let hi = high.checked_add(lift_top).ok_or_else(too_far)?;
+        if hi > lo {
+            spans.push((layer, lo, hi));
+        }
+    }
+    Ok(spans)
+}
+
 fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
     let wall = Layered::of(recipe)?;
     wall.slant_holds(false)?;
@@ -1602,18 +1629,16 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
         mm
     };
     let outline: Vec<[i64; 2]> = corners.iter().map(|&[x, y]| [near(x), near(y)]).collect();
+    let top_outline: Vec<[i64; 2]> = match wall.slant {
+        0 => Vec::new(),
+        _ => wall
+            .leaned(&corners)?
+            .iter()
+            .map(|&[x, y]| [near(x), near(y)])
+            .collect(),
+    };
     let (low, high, parted) = rise(&wall, &corners)?;
-    // Each layer with a thickness from its own base to its own top: an extending layer's moved
-    // at the edges it is unlocked at, one whose top comes to or below its base left out.
-    let mut spans = Vec::new();
-    for layer in wall.layers.iter().filter(|layer| layer.thickness() > 0) {
-        let (lift_base, lift_top) = wall.extension.of(layer);
-        let lo = low.checked_add(lift_base).ok_or_else(too_far)?;
-        let hi = high.checked_add(lift_top).ok_or_else(too_far)?;
-        if hi > lo {
-            spans.push((layer, lo, hi));
-        }
-    }
+    let spans = spans_of(&wall, low, high)?;
     let extended = spans.iter().any(|&(_, lo, hi)| (lo, hi) != (low, high));
     let low = spans.iter().map(|&(_, lo, _)| lo).min().unwrap_or(low);
     let high = spans.iter().map(|&(_, _, hi)| hi).max().unwrap_or(high);
@@ -1676,6 +1701,7 @@ fn layered(recipe: &Recipe) -> Result<Built, GeometryError> {
                 indices: indices.clone(),
             },
             outline: outline.clone(),
+            top: top_outline.clone(),
             parts: parts.clone(),
         })
         .collect();
@@ -1862,6 +1888,7 @@ fn curtain(recipe: &Recipe) -> Result<Built, GeometryError> {
             deviation,
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
         })
         .collect();
@@ -1911,6 +1938,7 @@ fn seated_box(recipe: &Recipe, seat: &Seat) -> Result<Built, GeometryError> {
             deviation: i64::from(seated.rounded),
             mesh: mesh.clone(),
             outline: seated.outline.clone(),
+            top: Vec::new(),
             parts: Vec::new(),
         })
         .collect();
@@ -1992,6 +2020,7 @@ impl Geometry for Boxes {
                 deviation: 0,
                 mesh: mesh(size),
                 outline: outline.clone(),
+                top: Vec::new(),
                 parts: Vec::new(),
             })
             .collect();

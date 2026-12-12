@@ -34,6 +34,7 @@
 mod corner;
 pub mod exact;
 pub(crate) mod plan;
+pub mod sections;
 mod shape;
 
 use crate::joining::{Choice, JoinKind, Joining, WallEnd, keeper};
@@ -45,6 +46,7 @@ use plan::{
     LIMIT, P, add, along, cross, crosses, dot, farther, length_up, less, near, negated, plus,
     right, side, signed,
 };
+pub use sections::sections;
 use shape::{Band, Cut, Edge, Gap, Layout, Notch};
 
 /// How near two walls' lines must come to meet: the model's tolerance, 0.01 mm.
@@ -91,10 +93,17 @@ pub struct PlanWall {
     pub wrap_off: [bool; 2],
     /// Its own choices: where joins are allowed, and the choices of the joints it keeps.
     pub joining: Joining,
+    /// How far it slants from upright, in angle units toward its interior for a positive angle
+    /// (job 28.32): none for an upright wall. The rule reads upright walls; a slanted wall's
+    /// joints are its [`sections`]' at its base and at its top.
+    pub slant: i64,
+    /// The height a slanted wall turns about: its level's, in the model.
+    pub about: Length,
 }
 
 impl PlanWall {
-    /// A wall with no wrapping and no choices of its own, its core the layers `core[0]..core[1]`.
+    /// A wall with no wrapping and no choices of its own, its core the layers `core[0]..core[1]`,
+    /// upright.
     #[must_use]
     pub fn new(
         id: String,
@@ -114,6 +123,8 @@ impl PlanWall {
             wrap_ends: AtEnds::None,
             wrap_off: [false; 2],
             joining: Joining::default(),
+            slant: 0,
+            about: base,
         }
     }
 }

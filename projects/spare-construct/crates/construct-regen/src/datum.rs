@@ -108,6 +108,7 @@ fn standing(points: &[Point], deviation: i64) -> Result<(Vec<Display>, Bounds), 
             deviation,
             mesh: ribbon(&outline),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: Vec::new(),
         })
         .collect();
@@ -129,6 +130,7 @@ fn level_at(elevation: Length) -> Result<(Vec<Display>, Bounds), GeometryError> 
                 indices: Vec::new(),
             },
             outline: Vec::new(),
+            top: Vec::new(),
             parts: Vec::new(),
         })
         .collect();

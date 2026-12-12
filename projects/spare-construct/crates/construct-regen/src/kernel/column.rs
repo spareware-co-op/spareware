@@ -122,6 +122,7 @@ impl<E: Engine> Kernel<E> {
                 deviation,
                 mesh: mesh.clone(),
                 outline: outline.clone(),
+                top: Vec::new(),
                 parts: vec![part.clone()],
             })
             .collect();

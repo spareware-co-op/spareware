@@ -5,7 +5,7 @@
 //! upright cut widened across by 1/cos(10 degrees) from its line, and moved across by its height
 //! times tan(10 degrees) toward its interior (its left, +y).
 
-use super::{built, closed_mesh_six_volume, kernel, part_mesh};
+use super::{built, closed_mesh_six_volume, kernel, layered_wall, part_mesh};
 use construct_model::geometry::Recipe;
 use engine_geometry::value::engine::Engine;
 use serde_json::{Value, json};
@@ -112,7 +112,7 @@ pub fn a_slanted_walls_layers_lean_by_its_angle<E: Engine + Send + 'static>(make
     let refused = construct_regen::geometry().build(&extended).unwrap_err();
     assert_eq!(refused.code, "BadSlant");
     assert!(
-        refused.message.contains("piece A254"),
+        refused.message.contains("piece A258"),
         "{}",
         refused.message
     );
@@ -134,5 +134,92 @@ pub fn a_slanted_walls_layers_lean_by_its_angle<E: Engine + Send + 'static>(make
     assert_eq!(
         built(&k, &slanted(0)).displays,
         built(&k, &super::extended::extended([None, None, None], 0, 0)).displays
+    );
+}
+
+/// One 200 mm structure layer, centred on its line.
+const ONE: [(&str, &str, i64); 1] = [("structure", "timber-douglas-fir", 200 * MM)];
+
+/// A layer's corners in the asked body, as its box in tenths of a millimetre:
+/// `[least x, least y, most x, most y]`.
+fn tenths(ring: &Value) -> [i64; 4] {
+    let ring = ring.as_array().unwrap();
+    let tenth = |v: &Value| (v.as_i64().unwrap() as f64 / 640.0).round() as i64;
+    let xs: Vec<i64> = ring.iter().map(|p| tenth(&p[0])).collect();
+    let ys: Vec<i64> = ring.iter().map(|p| tenth(&p[1])).collect();
+    [
+        *xs.iter().min().unwrap(),
+        *ys.iter().min().unwrap(),
+        *xs.iter().max().unwrap(),
+        *ys.iter().max().unwrap(),
+    ]
+}
+
+/// Slanted walls stay joined (piece A254), as the other program's 2027 joins them (read 12 Dec
+/// 2026, its numbers mirrored across the first wall's line): `A` from (0, 0) to (4000, 0) and `B`
+/// from there to (4000, -3000), one 200 mm layer each, 3000 high, `A` choosing a butt it runs
+/// through (the other program's Abut). `A` at 10 degrees: its faces 101.5 mm from its line at its
+/// base and 427.4 to 630.5 mm over at its top, running through to `B`'s far face at 4100 at both;
+/// upright `B` butts `A`'s exterior face at both heights, so it reaches from -101.5 at its base to
+/// 427.4 at its top, a side of it slanting with `A`. Each is one closed solid whose volume is the
+/// other program's within the display's millimetres (2.49795 and 1.89777 cubic metres), and each
+/// display has its outline at its top for the plan's cut. `B` at 20 degrees too: `A` runs to
+/// `B`'s far face where it leans, 4106.4 at the base and 5198.3 at the top.
+pub fn slanted_walls_stay_joined_as_the_other_programs<E: Engine + Send + 'static>(
+    make: impl Fn() -> E,
+) {
+    let k = kernel(make());
+    let mut a = layered_wall([0, 0], [4000, 0], 3000, &ONE);
+    a.args.insert("slant".to_owned(), json!("angle:90000000"));
+    a.args.insert(
+        "joining".to_owned(),
+        json!({"with": {"B": {"first": "A", "kind": "butt"}}}),
+    );
+    let mut b = layered_wall([4000, 0], [4000, -3000], 3000, &ONE);
+    let joined = construct_regen::joins::among(&[("A", &a), ("B", &b)]);
+    let (one, two) = (built(&k, &joined[0]), built(&k, &joined[1]));
+    let asked = |built: &construct_model::geometry::Built| -> Value {
+        serde_json::from_slice(&built.body).unwrap()
+    };
+    let (body_a, body_b) = (asked(&one), asked(&two));
+    assert_eq!(
+        tenths(&body_a["layers"][0]["extrude"]),
+        [0, -1015, 41000, 1015]
+    );
+    assert_eq!(tenths(&body_a["layers"][0]["top"]), [0, 4274, 41000, 6305]);
+    assert_eq!(
+        tenths(&body_b["layers"][0]["extrude"]),
+        [39000, -30000, 41000, -1015]
+    );
+    assert_eq!(
+        tenths(&body_b["layers"][0]["top"]),
+        [39000, -30000, 41000, 4274]
+    );
+    for (built, cubic) in [(&one, 2_497_950_000_i128), (&two, 1_897_770_000)] {
+        let fine = &built.displays[0];
+        let six = closed_mesh_six_volume(&part_mesh(fine, 0));
+        // Within 1 per cent: the display's corners are each the nearest millimetre.
+        assert!(
+            (six / 6 - cubic).abs() * 100 <= cubic,
+            "{six} against {cubic}"
+        );
+        assert_eq!(fine.top.len(), fine.outline.len());
+        assert_eq!(fine.parts[0].top.len(), fine.parts[0].outline.len());
+    }
+    b.args.insert("slant".to_owned(), json!("angle:180000000"));
+    let joined = construct_regen::joins::among(&[("A", &a), ("B", &b)]);
+    let (body_a, body_b) = (asked(&built(&k, &joined[0])), asked(&built(&k, &joined[1])));
+    assert_eq!(
+        tenths(&body_a["layers"][0]["extrude"]),
+        [0, -1015, 41064, 1015]
+    );
+    assert_eq!(tenths(&body_a["layers"][0]["top"]), [0, 4274, 51983, 6305]);
+    assert_eq!(
+        tenths(&body_b["layers"][0]["extrude"]),
+        [38936, -30000, 41064, -1015]
+    );
+    assert_eq!(
+        tenths(&body_b["layers"][0]["top"]),
+        [49855, -30000, 51983, 4274]
     );
 }

@@ -5,16 +5,17 @@
 //! degrees, refusing others in the other program's words. Kept in the wall's recipe as
 //! [`SLANT`]: there while the wall is Slanted, left out while it is Vertical.
 //!
-//! Not built yet, and refused here in words naming the piece that builds it: a slanted curved wall
-//! (A254), a slanted wall attached, with layers run past its top or base (A254), or hosting doors,
-//! windows or openings (A255).
+//! A slanted wall stays joined with the walls it meets (A254, construct-walls' `sections`). Not
+//! built yet, and refused here in words naming the piece that builds it: a slanted curved wall
+//! (A257), a slanted wall attached or with layers run past its top or base (A258), or hosting
+//! doors, windows or openings (A255).
 
 use super::{Answer, Args, Run, builds, layered_wall, need, with_arg};
 use crate::cloud::hosting;
 use construct_params::{Angle, Definition, Holder, Kind, Units, Value};
 use construct_regen::joins::recipe_at;
 use construct_regen::parameters::At;
-use construct_regen::wall_plan::{EXTENSION, JOINS, SLANT, TOPS};
+use construct_regen::wall_plan::{EXTENSION, SLANT};
 use construct_walls::ATTACHED;
 use kit_core::Id as ParamId;
 use kit_store::Txn;
@@ -85,14 +86,6 @@ pub(super) async fn set_slant<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answe
         Ok(filled) => filled,
         Err(failed) => return Ok(Err(failed.message)),
     };
-    // The other program keeps a slanted wall joined, its solids following the slant at the
-    // corner (construct-standard 02-walls): not built here yet.
-    if filled.args.contains_key(JOINS) {
-        return Ok(Err(format!(
-            "{} cannot be slanted yet while it has another wall joined at an end (job 28.32, piece A254).",
-            record.name
-        )));
-    }
     if let Err(failed) = builds(&filled) {
         return Ok(Err(failed.message));
     }
@@ -128,13 +121,13 @@ async fn held<T: Txn>(
         ))
     };
     if !record.recipe.args.contains_key("start") {
-        return Ok(not_yet("a curved line", "A254"));
+        return Ok(not_yet("a curved line", "A257"));
     }
-    if record.recipe.args.contains_key(ATTACHED) || record.recipe.args.contains_key(TOPS) {
-        return Ok(not_yet("its top or base attached", "A254"));
+    if record.recipe.args.contains_key(ATTACHED) {
+        return Ok(not_yet("its top or base attached", "A258"));
     }
     if record.recipe.args.contains_key(EXTENSION) {
-        return Ok(not_yet("layers run past its top or base", "A254"));
+        return Ok(not_yet("layers run past its top or base", "A258"));
     }
     if hosting::hosted_on(run.txn, run.project, run.document, &record.id).await? > 0 {
         return Ok(not_yet("doors, windows or openings in it", "A255"));

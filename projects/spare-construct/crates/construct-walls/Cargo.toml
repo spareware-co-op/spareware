@@ -8,6 +8,9 @@ license.workspace = true
 [dependencies]
 # The walls category. Same workspace.
 construct-categories = { path = "../construct-categories" }
+# A slanted wall's faces at a height (src/joins/sections.rs, job 28.32): its trigonometry's
+# `slant`, a length over the angle's cosine and times its tangent. Same workspace.
+construct-dimensions = { path = "../construct-dimensions" }
 # A layer's material ID, and the library a type's materials are checked against. Same workspace.
 construct-materials = { path = "../construct-materials" }
 # The wall instance parameters' definitions and values. Same workspace.

@@ -69,7 +69,9 @@ impl Height {
             }),
             Self::Plane([a, b, c]) => {
                 let big = |v: i64| BigInt::from(v);
-                let less = |m: [i64; 3], n: [i64; 3]| m.map(big).into_iter().zip(n.map(big)).map(|(x, y)| x - y);
+                let less = |m: [i64; 3], n: [i64; 3]| {
+                    m.map(big).into_iter().zip(n.map(big)).map(|(x, y)| x - y)
+                };
                 let u: Vec<BigInt> = less(b, a).collect();
                 let v: Vec<BigInt> = less(c, a).collect();
                 let (Some(ux), Some(uy), Some(uz), Some(vx), Some(vy), Some(vz)) =
@@ -87,7 +89,11 @@ impl Height {
                 let [ax, ay, az] = a.map(big);
                 // z = (az nz + nx ax + ny ay - nx x - ny y) / nz
                 let p = &az * &nz + &nx * &ax + &ny * &ay;
-                let sign = if nz.is_negative() { -BigInt::one() } else { BigInt::one() };
+                let sign = if nz.is_negative() {
+                    -BigInt::one()
+                } else {
+                    BigInt::one()
+                };
                 Some(Linear {
                     p: p * &sign,
                     q: -nx * &sign,
@@ -183,7 +189,11 @@ impl Height {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "tests, on small known numbers")]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "tests, on small known numbers"
+)]
 mod tests {
     use super::*;
 
@@ -195,7 +205,12 @@ mod tests {
 
     #[test]
     fn a_height_at_an_exact_point_is_the_plane_there() {
-        let roof = Height::plane([mm3(0, -7000, 3000), mm3(6000, -7000, 3000), mm3(0, -5000, 4000)]).unwrap();
+        let roof = Height::plane([
+            mm3(0, -7000, 3000),
+            mm3(6000, -7000, 3000),
+            mm3(0, -5000, 4000),
+        ])
+        .unwrap();
         let half = |n: i64| BigRational::new(BigInt::from(n), BigInt::from(2));
         // Halfway up the slope's first 1000 mm: 250 mm higher, whatever x.
         assert_eq!(
@@ -211,10 +226,21 @@ mod tests {
     #[test]
     fn a_plane_gives_exact_heights_and_rounds_a_corner_once() {
         // Rising 1 in 2 toward +y from z 3000 at y -7000.
-        let roof = Height::plane([mm3(0, -7000, 3000), mm3(6000, -7000, 3000), mm3(0, -5000, 4000)]).unwrap();
+        let roof = Height::plane([
+            mm3(0, -7000, 3000),
+            mm3(6000, -7000, 3000),
+            mm3(0, -5000, 4000),
+        ])
+        .unwrap();
         assert_eq!(roof.corner([0, -5825 * MM]), Some(3587 * MM + MM / 2));
-        assert_eq!(roof.corner([123 * MM, -5725 * MM]), Some(3637 * MM + MM / 2));
-        assert_eq!(roof.at([0, -7001 * MM]).unwrap(), BigRational::from_integer(BigInt::from(2999 * MM + MM / 2)));
+        assert_eq!(
+            roof.corner([123 * MM, -5725 * MM]),
+            Some(3637 * MM + MM / 2)
+        );
+        assert_eq!(
+            roof.at([0, -7001 * MM]).unwrap(),
+            BigRational::from_integer(BigInt::from(2999 * MM + MM / 2))
+        );
         // A height a third of a step past a whole step rounds down; two thirds, up; a half, away from zero.
         let third = Height::plane([[0, 0, 0], [3, 0, 0], [0, 3, 1]]).unwrap();
         assert_eq!(third.corner([0, 1]), Some(0));
@@ -227,8 +253,14 @@ mod tests {
 
     #[test]
     fn an_upright_plane_is_refused() {
-        assert_eq!(Height::plane([mm3(0, 0, 0), mm3(1000, 0, 0), mm3(2000, 0, 500)]), None);
-        assert_eq!(Height::plane([mm3(0, 0, 0), mm3(0, 0, 500), mm3(0, 1000, 0)]), None);
+        assert_eq!(
+            Height::plane([mm3(0, 0, 0), mm3(1000, 0, 0), mm3(2000, 0, 500)]),
+            None
+        );
+        assert_eq!(
+            Height::plane([mm3(0, 0, 0), mm3(0, 0, 500), mm3(0, 1000, 0)]),
+            None
+        );
     }
 
     #[test]
@@ -248,10 +280,21 @@ mod tests {
 
     #[test]
     fn a_change_of_units_keeps_the_plane() {
-        let roof = Height::plane([mm3(0, -7000, 3000), mm3(6000, -7000, 3000), mm3(0, -5000, 4000)]).unwrap();
+        let roof = Height::plane([
+            mm3(0, -7000, 3000),
+            mm3(6000, -7000, 3000),
+            mm3(0, -5000, 4000),
+        ])
+        .unwrap();
         let halved = roof.map(|v| v.checked_div(2)).unwrap();
-        assert_eq!(halved.corner([0, -5825 * MM / 2]), Some(3587 * MM / 2 + MM / 4));
-        assert_eq!(Height::Flat(10).map(|v| v.checked_mul(3)), Some(Height::Flat(30)));
+        assert_eq!(
+            halved.corner([0, -5825 * MM / 2]),
+            Some(3587 * MM / 2 + MM / 4)
+        );
+        assert_eq!(
+            Height::Flat(10).map(|v| v.checked_mul(3)),
+            Some(Height::Flat(30))
+        );
         assert_eq!(roof.map(|_| None), None);
     }
 
@@ -259,7 +302,8 @@ mod tests {
     fn a_raised_height_is_higher_everywhere() {
         assert_eq!(Height::Flat(10).raised(-25), Some(Height::Flat(-15)));
         assert_eq!(Height::Flat(i64::MAX).raised(1), None);
-        let roof = Height::plane([mm3(0, 0, 3000), mm3(6000, 0, 3000), mm3(0, 2000, 4000)]).unwrap();
+        let roof =
+            Height::plane([mm3(0, 0, 3000), mm3(6000, 0, 3000), mm3(0, 2000, 4000)]).unwrap();
         let up = roof.raised(400 * MM).unwrap();
         for at in [[0, 0], [6000 * MM, 1000 * MM], [-3000 * MM, 2000 * MM]] {
             assert_eq!(up.corner(at), roof.corner(at).map(|h| h + 400 * MM));

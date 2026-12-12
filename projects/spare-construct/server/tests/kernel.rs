@@ -348,6 +348,13 @@ fn a_slanted_walls_layers_lean_by_its_angle() {
     kernel_suite::slanted::a_slanted_walls_layers_lean_by_its_angle(engine);
 }
 
+/// Slanted walls joined on solidcore (job 28.32, piece A254): each cut by the other's faces where
+/// they stand at its base and at its top, as the other program's 2027 joins them.
+#[test]
+fn slanted_walls_stay_joined_as_the_other_programs() {
+    kernel_suite::slanted::slanted_walls_stay_joined_as_the_other_programs(engine);
+}
+
 /// A stacked wall on solidcore: each part a layered wall in its band, a door spanning parts cut
 /// from each part it reaches, its layers raised for a drawing (piece A127).
 #[test]

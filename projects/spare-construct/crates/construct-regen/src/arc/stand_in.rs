@@ -130,6 +130,7 @@ pub fn build(recipe: &Recipe) -> Result<Built, GeometryError> {
                 indices: indices.clone(),
             },
             outline: outline.clone(),
+            top: Vec::new(),
             parts: parts.clone(),
         })
         .collect();

@@ -100,6 +100,7 @@ pub(super) fn build<E: Engine>(
             deviation: i64::from(rounded),
             mesh: mesh.clone(),
             outline: outline.clone(),
+            top: Vec::new(),
             parts: Vec::new(),
         })
         .collect();

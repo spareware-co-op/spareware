@@ -655,10 +655,18 @@ pub struct Joints {
     pub layers: Vec<Vec<Vec<[i64; 2]>>>,
     /// The whole wall's outline, counter-clockwise.
     pub outline: Vec<[i64; 2]>,
+    /// Among slanted walls (job 28.32, piece A254): the same at its top, where the walls' faces
+    /// stand there, each piece's corners in the order of the same piece's at its base; `None` for
+    /// joints among upright walls, the same at every height.
+    pub top: Option<Box<Joints>>,
 }
 
 /// The argument a regenerator fills with a layered wall's joints. Derived, never stored.
 pub const JOINS: &str = "joins";
+
+/// Under [`JOINS`], a wall's joints at its top among slanted walls ([`Joints::top`]): `{"layers":
+/// [[<piece>...]...],"outline":<polygon>}`. Derived, never stored.
+pub const TOP_JOINS: &str = "top";
 
 /// The argument a regenerator fills with a layered wall's wrapping, when it wraps anything:
 /// `{"core":[e,i],"ends":<choice>,"inserts":<choice>,"layers":[<wraps>...],"off":[<end>...]}`,
@@ -822,9 +830,18 @@ fn joints(value: Option<&Json>, layers: &[Strip]) -> Result<Option<Joints>, Geom
     if outline.len() < 3 {
         return Err(bad("its outline has fewer than three corners".to_owned()));
     }
+    let top = match value.and_then(|v| v.get(TOP_JOINS)) {
+        Some(top) => {
+            Some(Box::new(joints(Some(top), layers)?.ok_or_else(|| {
+                bad("its joints at its top have no layers".to_owned())
+            })?))
+        }
+        None => None,
+    };
     Ok(Some(Joints {
         layers: out,
         outline,
+        top,
     }))
 }
 
@@ -969,10 +986,27 @@ impl Layered {
         self.plan.across(lean.checked_neg().ok_or_else(too_big)?)
     }
 
+    /// `ring`, in steps, moved across by the wall's [`Layered::lean`]: where a ring at its base is
+    /// at its top, for a slanted wall joined with nothing (job 28.32).
+    ///
+    /// # Errors
+    ///
+    /// `TooBig` beyond the grid.
+    pub fn leaned(&self, ring: &[[i64; 2]]) -> Result<Vec<[i64; 2]>, GeometryError> {
+        let [dx, dy] = self.lean()?;
+        ring.iter()
+            .map(|&[x, y]| {
+                Ok([
+                    x.checked_add(dx).ok_or_else(too_big)?,
+                    y.checked_add(dy).ok_or_else(too_big)?,
+                ])
+            })
+            .collect()
+    }
+
     /// What a slanted wall cannot have yet (job 28.32), refused in words naming the piece that
-    /// builds it: hosting doors, windows or openings (`hosts`, A255), its top or base attached,
-    /// layers run past its top or base, or another wall joined at an end (A254). Nothing for an
-    /// upright wall.
+    /// builds it: hosting doors, windows or openings (`hosts`, A255), its top or base attached, or
+    /// layers run past its top or base (A258). Nothing for an upright wall.
     ///
     /// # Errors
     ///
@@ -991,13 +1025,10 @@ impl Layered {
             return refuse("doors, windows or openings", "A255");
         }
         if self.attached.is_some() {
-            return refuse("its top or base attached", "A254");
+            return refuse("its top or base attached", "A258");
         }
         if self.extension != Extension::default() {
-            return refuse("layers run past its top or base", "A254");
-        }
-        if self.joined.is_some() {
-            return refuse("another wall joined at an end", "A254");
+            return refuse("layers run past its top or base", "A258");
         }
         Ok(())
     }
@@ -1212,6 +1243,7 @@ mod tests {
                 joined: Some(Joints {
                     layers: Vec::new(),
                     outline,
+                    top: None,
                 }),
                 wrap: None,
                 attached: None,

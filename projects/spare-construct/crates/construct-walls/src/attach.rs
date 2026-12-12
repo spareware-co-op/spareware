@@ -182,7 +182,9 @@ impl Attached {
                 .as_array()
                 .ok_or_else(|| bad(&format!("the {key} list is not a list")))?;
             if ids.is_empty() {
-                return Err(bad(&format!("the {key} list is empty: it is kept as no key")));
+                return Err(bad(&format!(
+                    "the {key} list is empty: it is kept as no key"
+                )));
             }
             let mut last: Option<&str> = None;
             for id in ids {
@@ -257,7 +259,11 @@ impl Part {
         let count = self.corners.len();
         (0..count).find(|&k| {
             (1..count.saturating_sub(1)).all(|i| {
-                let at = |j: usize| self.corners.get(k.checked_add(j)?.checked_rem(count)?).copied();
+                let at = |j: usize| {
+                    self.corners
+                        .get(k.checked_add(j)?.checked_rem(count)?)
+                        .copied()
+                };
                 match (at(0), at(i), at(i.saturating_add(1))) {
                     (Some(a), Some(b), Some(c)) => twice_area(&[a, b, c]) != Some(0),
                     _ => false,
@@ -283,7 +289,11 @@ impl Part {
         for i in 1..count.saturating_sub(1) {
             let at = |j: usize| apex.checked_add(j)?.checked_rem(count);
             let (a, b, c) = (at(0)?, at(i)?, at(i.saturating_add(1))?);
-            let area = twice_area(&[*self.corners.get(a)?, *self.corners.get(b)?, *self.corners.get(c)?])?;
+            let area = twice_area(&[
+                *self.corners.get(a)?,
+                *self.corners.get(b)?,
+                *self.corners.get(c)?,
+            ])?;
             let rises = rise(a)?.checked_add(rise(b)?)?.checked_add(rise(c)?)?;
             sum = sum.checked_add(area.checked_mul(rises)?)?;
         }
@@ -340,7 +350,12 @@ impl Side {
             Self::Grid(line) => {
                 let [dx, dy] = line.direction()?;
                 let [fx, fy] = line.from;
-                let (dx, dy, fx, fy) = (BigInt::from(dx), BigInt::from(dy), BigInt::from(fx), BigInt::from(fy));
+                let (dx, dy, fx, fy) = (
+                    BigInt::from(dx),
+                    BigInt::from(dy),
+                    BigInt::from(fx),
+                    BigInt::from(fy),
+                );
                 let c = &dy * &fx - &dx * &fy;
                 Some([-dy, dx, c])
             }
@@ -396,7 +411,9 @@ struct Cell {
 
 /// The corner after `at` of a ring of `n` corners.
 fn next(at: usize, n: usize) -> usize {
-    at.checked_add(1).and_then(|k| k.checked_rem(n)).unwrap_or(0)
+    at.checked_add(1)
+        .and_then(|k| k.checked_rem(n))
+        .unwrap_or(0)
 }
 
 /// The corner before `at` of a ring of `n` corners.
@@ -446,7 +463,8 @@ pub fn parts(
     }
     // Where two heights over a cell cross inside it, the cell is cut where they meet, its halves in
     // its place, each line once down a cell's line of halves.
-    let mut cells: Vec<(Cell, Vec<[BigInt; 3]>)> = cells.into_iter().map(|cell| (cell, Vec::new())).collect();
+    let mut cells: Vec<(Cell, Vec<[BigInt; 3]>)> =
+        cells.into_iter().map(|cell| (cell, Vec::new())).collect();
     let mut at = 0;
     while let Some((cell, used)) = cells.get(at) {
         let inside = inner_point(&cell.corners).ok_or_else(too_far)?;
@@ -498,13 +516,21 @@ fn over(reaches: &[Reach], three_p: [i128; 2]) -> Result<Vec<Height>, WallError>
 
 /// The lowest of `heights` at the point `three_p` (three times over) when `lowest`, else the
 /// highest; the first of those that tie. None for no heights.
-fn extreme(heights: &[Height], three_p: [i128; 2], lowest: bool) -> Result<Option<Height>, WallError> {
+fn extreme(
+    heights: &[Height],
+    three_p: [i128; 2],
+    lowest: bool,
+) -> Result<Option<Height>, WallError> {
     let mut best: Option<(Height, BigRational)> = None;
     for &height in heights {
         let here = height.at_times(three_p, 3).ok_or_else(too_far)?;
-        let better = best
-            .as_ref()
-            .is_none_or(|(_, so_far)| if lowest { here < *so_far } else { here > *so_far });
+        let better = best.as_ref().is_none_or(|(_, so_far)| {
+            if lowest {
+                here < *so_far
+            } else {
+                here > *so_far
+            }
+        });
         if better {
             best = Some((height, here));
         }
@@ -515,7 +541,11 @@ fn extreme(heights: &[Height], three_p: [i128; 2], lowest: bool) -> Result<Optio
 /// The first line, by the heights' order, where two of `heights` are the same and that has
 /// corners of `cell` strictly on both sides, and is not one of `used`; none when the heights do not
 /// cross inside it.
-fn meeting_line(cell: &Cell, heights: &[Height], used: &[[BigInt; 3]]) -> Result<Option<[BigInt; 3]>, WallError> {
+fn meeting_line(
+    cell: &Cell,
+    heights: &[Height],
+    used: &[[BigInt; 3]],
+) -> Result<Option<[BigInt; 3]>, WallError> {
     for (k, one) in heights.iter().enumerate() {
         for two in heights.iter().skip(k.saturating_add(1)) {
             let Some(line) = one.meeting(two) else {
@@ -586,7 +616,8 @@ fn touch(a: &Part, b: &Part) -> bool {
     };
     sides(a).iter().any(|&(p, q)| {
         sides(b).iter().any(|&(r, t)| {
-            overlap((p, q), (r, t)).is_some_and(|(u, v)| heights_meet(a, b, (u, v)).unwrap_or(false))
+            overlap((p, q), (r, t))
+                .is_some_and(|(u, v)| heights_meet(a, b, (u, v)).unwrap_or(false))
         })
     })
 }
@@ -614,7 +645,11 @@ fn overlap((p, q): (P, P), (r, t): (P, P)) -> Option<(P, P)> {
     if lo >= hi {
         return None;
     }
-    let point = |place: i128| ends.iter().find(|(here, _)| *here == place).map(|&(_, x)| x);
+    let point = |place: i128| {
+        ends.iter()
+            .find(|(here, _)| *here == place)
+            .map(|&(_, x)| x)
+    };
     Some((point(lo)?, point(hi)?))
 }
 
@@ -667,7 +702,11 @@ fn cutting_lines<'r>(
                 if a == b {
                     continue;
                 }
-                let line = if a < b { Line { from: a, to: b } } else { Line { from: b, to: a } };
+                let line = if a < b {
+                    Line { from: a, to: b }
+                } else {
+                    Line { from: b, to: a }
+                };
                 if parts_piece(piece, line).ok_or_else(too_far)? {
                     edges.push(line);
                 }
@@ -730,8 +769,14 @@ fn cut(cell: &Cell, line: &Side) -> Result<Vec<Cell>, WallError> {
         return Ok(vec![cell.clone()]);
     }
     let mut halves = [
-        Cell { corners: Vec::new(), sides: Vec::new() },
-        Cell { corners: Vec::new(), sides: Vec::new() },
+        Cell {
+            corners: Vec::new(),
+            sides: Vec::new(),
+        },
+        Cell {
+            corners: Vec::new(),
+            sides: Vec::new(),
+        },
     ];
     for at in 0..n {
         let after = next(at, n);
@@ -753,7 +798,11 @@ fn cut(cell: &Cell, line: &Side) -> Result<Vec<Cell>, WallError> {
                 half.corners.push(p);
                 // The side from p runs on along the cell's side unless p is on the line and the
                 // next corner is on the far side: then the half's side from p is the line itself.
-                half.sides.push(if s == 0 && t != 0 && t != keep { line.clone() } else { on.clone() });
+                half.sides.push(if s == 0 && t != 0 && t != keep {
+                    line.clone()
+                } else {
+                    on.clone()
+                });
             }
             if let Some(crossing) = crossed {
                 if s == keep {
@@ -945,7 +994,10 @@ mod tests {
         assert_eq!(Attached::of(Some(&stored)).unwrap(), attached);
         attached.base.insert("slab".to_owned());
         let both = attached.to_json().unwrap();
-        assert_eq!(serde_json::to_string(&both).unwrap(), r#"{"base":["slab"],"top":["floor-a","floor-b"]}"#);
+        assert_eq!(
+            serde_json::to_string(&both).unwrap(),
+            r#"{"base":["slab"],"top":["floor-a","floor-b"]}"#
+        );
         for bad in [
             json!({}),
             json!({"top": []}),
@@ -974,12 +1026,20 @@ mod tests {
         let down = parts(&wall, 4000 * MM, &[reach(floor.clone(), 2850)], &[]).unwrap();
         assert_eq!(
             spans(&down),
-            [(0, 1000, 0, 4000), (1000, 4000, 0, 2850), (4000, 6000, 0, 4000)]
+            [
+                (0, 1000, 0, 4000),
+                (1000, 4000, 0, 2850),
+                (4000, 6000, 0, 4000)
+            ]
         );
         let up = parts(&wall, 4000 * MM, &[reach(floor, 4850)], &[]).unwrap();
         assert_eq!(
             spans(&up),
-            [(0, 1000, 0, 4000), (1000, 4000, 0, 4850), (4000, 6000, 0, 4000)]
+            [
+                (0, 1000, 0, 4000),
+                (1000, 4000, 0, 4850),
+                (4000, 6000, 0, 4000)
+            ]
         );
     }
 
@@ -988,15 +1048,41 @@ mod tests {
         // The floor's edge from (4000, -1000) to (3000, 1000) crosses the face y = 50 at x = 3475
         // and the face y = -50 at x = 3525, as the other program's notch stands.
         let wall = rect(0, -50, 6000, 50);
-        let floor = vec![mm(1000, -1000), mm(4000, -1000), mm(3000, 1000), mm(1000, 1000)];
+        let floor = vec![
+            mm(1000, -1000),
+            mm(4000, -1000),
+            mm(3000, 1000),
+            mm(1000, 1000),
+        ];
         let got = parts(&wall, 4000 * MM, &[reach(floor, 2850)], &[]).unwrap();
-        let notch = got.iter().find(|part| part.top == Height::Flat(2850 * MM)).unwrap();
+        let notch = got
+            .iter()
+            .find(|part| part.top == Height::Flat(2850 * MM))
+            .unwrap();
         assert!(notch.corners.contains(&mm(3475, 50)), "{:?}", notch.corners);
-        assert!(notch.corners.contains(&mm(3525, -50)), "{:?}", notch.corners);
-        let beyond: Vec<_> = got.iter().filter(|part| part.top == Height::Flat(4000 * MM)).collect();
-        assert!(beyond.iter().any(|part| part.corners.contains(&mm(3475, 50))));
-        let total: i128 = got.iter().map(|part| twice_area(&part.corners).unwrap()).sum();
-        assert_eq!(total, twice_area(&wall).unwrap(), "the parts tile the piece");
+        assert!(
+            notch.corners.contains(&mm(3525, -50)),
+            "{:?}",
+            notch.corners
+        );
+        let beyond: Vec<_> = got
+            .iter()
+            .filter(|part| part.top == Height::Flat(4000 * MM))
+            .collect();
+        assert!(
+            beyond
+                .iter()
+                .any(|part| part.corners.contains(&mm(3475, 50)))
+        );
+        let total: i128 = got
+            .iter()
+            .map(|part| twice_area(&part.corners).unwrap())
+            .sum();
+        assert_eq!(
+            total,
+            twice_area(&wall).unwrap(),
+            "the parts tile the piece"
+        );
     }
 
     #[test]
@@ -1029,10 +1115,20 @@ mod tests {
     #[test]
     fn a_base_attached_rises_to_the_floors_top() {
         let wall = rect(0, -50, 6000, 50);
-        let got = parts(&wall, 4000 * MM, &[], &[reach(rect(1000, -1000, 4000, 1000), 500)]).unwrap();
+        let got = parts(
+            &wall,
+            4000 * MM,
+            &[],
+            &[reach(rect(1000, -1000, 4000, 1000), 500)],
+        )
+        .unwrap();
         assert_eq!(
             spans(&got),
-            [(0, 1000, 0, 4000), (1000, 4000, 500, 4000), (4000, 6000, 0, 4000)]
+            [
+                (0, 1000, 0, 4000),
+                (1000, 4000, 500, 4000),
+                (4000, 6000, 0, 4000)
+            ]
         );
     }
 
@@ -1046,7 +1142,11 @@ mod tests {
             .iter()
             .map(|part| {
                 let ys = part.corners.iter().map(|p| p[1]);
-                (ys.clone().min().unwrap() / MM, ys.max().unwrap() / MM, flat_mm(part.top))
+                (
+                    ys.clone().min().unwrap() / MM,
+                    ys.max().unwrap() / MM,
+                    flat_mm(part.top),
+                )
             })
             .collect();
         halves.sort_unstable();
@@ -1081,7 +1181,13 @@ mod tests {
             assert_eq!(spans(&got), [(0, 6000, 0, 4000)]);
             assert_eq!(got[0].corners, wall);
         }
-        let whole = parts(&wall, 4000 * MM, &[reach(rect(-10, -100, 7000, 100), 2850)], &[]).unwrap();
+        let whole = parts(
+            &wall,
+            4000 * MM,
+            &[reach(rect(-10, -100, 7000, 100), 2850)],
+            &[],
+        )
+        .unwrap();
         assert_eq!(spans(&whole), [(0, 6000, 0, 2850)]);
     }
 
@@ -1090,12 +1196,20 @@ mod tests {
         let wall = rect(0, -50, 6000, 50);
         for at in [0, -650] {
             assert_eq!(
-                parts(&wall, 4000 * MM, &[reach(rect(1000, -1000, 4000, 1000), at)], &[]),
+                parts(
+                    &wall,
+                    4000 * MM,
+                    &[reach(rect(1000, -1000, 4000, 1000), at)],
+                    &[]
+                ),
                 Err(WallError::AttachedThrough)
             );
         }
         let base = reach(rect(1000, -1000, 4000, 1000), 4000);
-        assert_eq!(parts(&wall, 4000 * MM, &[], &[base]), Err(WallError::AttachedThrough));
+        assert_eq!(
+            parts(&wall, 4000 * MM, &[], &[base]),
+            Err(WallError::AttachedThrough)
+        );
     }
 
     #[test]
@@ -1105,15 +1219,29 @@ mod tests {
         // rounded crossing.
         let outer = vec![mm(0, 0), mm(5000, 3000), mm(4970, 3050), mm(-30, 50)];
         let inner = vec![mm(30, -50), mm(5030, 2950), mm(5000, 3000), mm(0, 0)];
-        let floor = reach(vec![mm(2000, -500), mm(9000, -500), mm(9000, 9000), mm(2600, 9000)], 2850);
+        let floor = reach(
+            vec![
+                mm(2000, -500),
+                mm(9000, -500),
+                mm(9000, 9000),
+                mm(2600, 9000),
+            ],
+            2850,
+        );
         let a = parts(&outer, 4000 * MM, std::slice::from_ref(&floor), &[]).unwrap();
         let b = parts(&inner, 4000 * MM, &[floor], &[]).unwrap();
         let on_face = |parts: &[Part]| -> BTreeSet<P> {
-            let face = Line { from: mm(0, 0), to: mm(5000, 3000) };
+            let face = Line {
+                from: mm(0, 0),
+                to: mm(5000, 3000),
+            };
             parts
                 .iter()
                 .flat_map(|part| part.corners.clone())
-                .filter(|&p| face.side(p) == Some(0) || (p != mm(0, 0) && p != mm(5000, 3000) && near_face(p)))
+                .filter(|&p| {
+                    face.side(p) == Some(0)
+                        || (p != mm(0, 0) && p != mm(5000, 3000) && near_face(p))
+                })
                 .collect()
         };
         let shared_a = on_face(&a);
@@ -1125,13 +1253,26 @@ mod tests {
     #[test]
     fn parts_are_united_in_groups_that_share_a_side() {
         let wall = rect(0, -50, 6000, 50);
-        let got = parts(&wall, 4000 * MM, &[reach(rect(1000, -1000, 4000, 1000), 2850)], &[]).unwrap();
+        let got = parts(
+            &wall,
+            4000 * MM,
+            &[reach(rect(1000, -1000, 4000, 1000), 2850)],
+            &[],
+        )
+        .unwrap();
         let all = groups(&got);
-        assert_eq!(all.len(), 1, "the three parts of a notched wall are one group");
+        assert_eq!(
+            all.len(),
+            1,
+            "the three parts of a notched wall are one group"
+        );
         let group = &all[0];
         assert_eq!(group.len(), 3);
         for (at, &k) in group.iter().enumerate().skip(1) {
-            assert!(group[..at].iter().any(|&g| touch(&got[g], &got[k])), "part {k} touches one before it");
+            assert!(
+                group[..at].iter().any(|&g| touch(&got[g], &got[k])),
+                "part {k} touches one before it"
+            );
         }
         let flat = |base: i64, top: i64| (Height::Flat(base), Height::Flat(top));
         let part = |corners: Vec<P>, (base, top): (Height, Height)| Part { corners, base, top };
@@ -1144,8 +1285,10 @@ mod tests {
         // Sloped parts side by side, sharing the side at x 1000: the left one's base and top fall
         // across the wall (from 1500 and 2000 at y -50 to -500 and 0 at y 50), the right one is
         // 1000 to 1500; they overlap across the middle of the shared side only.
-        let rising = Height::plane([mm3(0, -50, 2000), mm3(100, -50, 2000), mm3(0, 50, 0)]).unwrap();
-        let low = Height::plane([mm3(0, -50, 1500), mm3(100, -50, 1500), mm3(0, 50, -500)]).unwrap();
+        let rising =
+            Height::plane([mm3(0, -50, 2000), mm3(100, -50, 2000), mm3(0, 50, 0)]).unwrap();
+        let low =
+            Height::plane([mm3(0, -50, 1500), mm3(100, -50, 1500), mm3(0, 50, -500)]).unwrap();
         let crossing = vec![
             part(rect(0, -50, 1000, 50), (low, rising)),
             part(rect(1000, -50, 2000, 50), flat(1000 * MM, 1500 * MM)),
@@ -1164,20 +1307,36 @@ mod tests {
     // The other program's case, read 12 Dec 2026, with a slope of 1 in 2 in place of its 30
     // degrees (so the test's heights are whole): a roof's underside rising from z 3000 at y -7000.
     fn roof() -> Height {
-        Height::plane([mm3(0, -7000, 3000), mm3(6000, -7000, 3000), mm3(0, -5000, 4000)]).unwrap()
+        Height::plane([
+            mm3(0, -7000, 3000),
+            mm3(6000, -7000, 3000),
+            mm3(0, -5000, 4000),
+        ])
+        .unwrap()
     }
 
     fn roof_reach(outer: Vec<P>) -> Reach {
-        Reach { outer, holes: Vec::new(), at: roof() }
+        Reach {
+            outer,
+            holes: Vec::new(),
+            at: roof(),
+        }
     }
 
     #[test]
     fn three_corners_in_line_move_the_triangles_to_another_corner() {
         // Corners 0, 1 and 2 are in line along y = 0, so one triangle from corner 0 has no area;
         // every one from corner 1 has.
-        let part = |corners: Vec<P>| Part { corners, base: Height::Flat(0), top: Height::Flat(1) };
+        let part = |corners: Vec<P>| Part {
+            corners,
+            base: Height::Flat(0),
+            top: Height::Flat(1),
+        };
         assert_eq!(part(vec![[0, 0], [10, 0], [10, 4], [0, 4]]).apex(), Some(0));
-        assert_eq!(part(vec![[0, 0], [5, 0], [10, 0], [10, 4], [0, 4]]).apex(), Some(1));
+        assert_eq!(
+            part(vec![[0, 0], [5, 0], [10, 0], [10, 4], [0, 4]]).apex(),
+            Some(1)
+        );
         assert_eq!(part(vec![[0, 0], [5, 0], [10, 0]]).apex(), None);
     }
 
@@ -1185,7 +1344,11 @@ mod tests {
     fn a_parts_volume_is_its_rounded_corners_solid_six_times_over() {
         let corners = vec![[0, 0], [10, 0], [10, 4], [0, 4]];
         // A box 10 by 4 by 7, from 3 to 10.
-        let flat = Part { corners: corners.clone(), base: Height::Flat(3), top: Height::Flat(10) };
+        let flat = Part {
+            corners: corners.clone(),
+            base: Height::Flat(3),
+            top: Height::Flat(10),
+        };
         assert_eq!(flat.six_volume(), Some(6 * 40 * 7));
         // z = 20 + x over it, from 3: rises 17 to 27, 22 on average.
         let sloped = Part {
@@ -1201,19 +1364,39 @@ mod tests {
             base: Height::Flat(0),
             top: Height::plane([[0, 0, 30], [3, 0, 31], [0, 3, 31]]).unwrap(),
         };
-        assert_eq!(off.six_volume(), Some(40 * (30 + 33 + 35) + 40 * (30 + 35 + 31)));
+        assert_eq!(
+            off.six_volume(),
+            Some(40 * (30 + 33 + 35) + 40 * (30 + 35 + 31))
+        );
     }
 
     #[test]
     fn a_parts_corners_take_its_heights_there_and_it_is_a_prism_only_when_both_are_flat() {
         // A top rising 1 in 1 toward +x: z = 20 + x.
         let slope = Height::plane([[0, 0, 20], [10, 0, 30], [0, 10, 20]]).unwrap();
-        let part = Part { corners: vec![[0, 0], [10, 0], [10, 4]], base: Height::Flat(3), top: slope };
+        let part = Part {
+            corners: vec![[0, 0], [10, 0], [10, 4]],
+            base: Height::Flat(3),
+            top: slope,
+        };
         assert_eq!(part.bases(), Some(vec![3, 3, 3]));
         assert_eq!(part.tops(), Some(vec![20, 30, 30]));
         assert!(!part.is_flat());
-        assert!(Part { top: Height::Flat(20), ..part.clone() }.is_flat());
-        assert!(!Part { base: slope, top: Height::Flat(40), ..part }.is_flat());
+        assert!(
+            Part {
+                top: Height::Flat(20),
+                ..part.clone()
+            }
+            .is_flat()
+        );
+        assert!(
+            !Part {
+                base: slope,
+                top: Height::Flat(40),
+                ..part
+            }
+            .is_flat()
+        );
     }
 
     #[test]
@@ -1221,17 +1404,34 @@ mod tests {
         // Along the eave: its top slopes across its thickness, 3587.5 on its outer face and
         // 3637.5 on its inner face.
         let along = rect(0, -5825, 6000, -5725);
-        let got = parts(&along, 4000 * MM, &[roof_reach(rect(-500, -7000, 8000, -4500))], &[]).unwrap();
+        let got = parts(
+            &along,
+            4000 * MM,
+            &[roof_reach(rect(-500, -7000, 8000, -4500))],
+            &[],
+        )
+        .unwrap();
         assert_eq!(got.len(), 1);
         let top = got[0].top;
         assert_eq!(top, roof());
         assert_eq!(got[0].base, Height::Flat(0));
-        for (x, y, z) in [(0, -5825, 3587), (6000, -5825, 3587), (6000, -5725, 3637), (0, -5725, 3637)] {
+        for (x, y, z) in [
+            (0, -5825, 3587),
+            (6000, -5825, 3587),
+            (6000, -5725, 3637),
+            (0, -5725, 3637),
+        ] {
             assert_eq!(top.corner(mm(x, y)), Some(z * MM + MM / 2), "at {x}, {y}");
         }
         // Across the eave: its top slopes along its length, 3100 to 4150.
         let across = rect(7450, -6800, 7550, -4700);
-        let got = parts(&across, 4000 * MM, &[roof_reach(rect(-500, -7000, 8000, -4500))], &[]).unwrap();
+        let got = parts(
+            &across,
+            4000 * MM,
+            &[roof_reach(rect(-500, -7000, 8000, -4500))],
+            &[],
+        )
+        .unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].top.corner(mm(7450, -6800)), Some(3100 * MM));
         assert_eq!(got[0].top.corner(mm(7550, -4700)), Some(4150 * MM));
@@ -1240,12 +1440,26 @@ mod tests {
     #[test]
     fn a_roof_over_part_of_a_wall_parts_it_at_its_edge() {
         let wall = rect(0, -5825, 6000, -5725);
-        let got = parts(&wall, 4000 * MM, &[roof_reach(rect(1000, -7000, 4000, -4500))], &[]).unwrap();
+        let got = parts(
+            &wall,
+            4000 * MM,
+            &[roof_reach(rect(1000, -7000, 4000, -4500))],
+            &[],
+        )
+        .unwrap();
         assert_eq!(got.len(), 3);
         let under: Vec<_> = got.iter().filter(|part| part.top == roof()).collect();
         assert_eq!(under.len(), 1);
-        assert!(under[0].corners.contains(&mm(1000, -5825)) && under[0].corners.contains(&mm(4000, -5725)));
-        assert_eq!(got.iter().filter(|part| part.top == Height::Flat(4000 * MM)).count(), 2);
+        assert!(
+            under[0].corners.contains(&mm(1000, -5825))
+                && under[0].corners.contains(&mm(4000, -5725))
+        );
+        assert_eq!(
+            got.iter()
+                .filter(|part| part.top == Height::Flat(4000 * MM))
+                .count(),
+            2
+        );
         assert_eq!(groups(&got).len(), 1, "the parts stay one solid");
     }
 
@@ -1256,7 +1470,11 @@ mod tests {
         let wall = rect(-50, 0, 50, 6000);
         let up = Height::plane([mm3(0, 0, 1000), mm3(100, 0, 1000), mm3(0, 6000, 4000)]).unwrap();
         let down = Height::plane([mm3(0, 0, 4000), mm3(100, 0, 4000), mm3(0, 6000, 1000)]).unwrap();
-        let cover = |at: Height| Reach { outer: rect(-1000, -1000, 1000, 7000), holes: Vec::new(), at };
+        let cover = |at: Height| Reach {
+            outer: rect(-1000, -1000, 1000, 7000),
+            holes: Vec::new(),
+            at,
+        };
         let got = parts(&wall, 4000 * MM, &[cover(up), cover(down)], &[]).unwrap();
         assert_eq!(got.len(), 2);
         let first = got.iter().find(|part| part.top == up).unwrap();
@@ -1281,13 +1499,28 @@ mod tests {
     fn a_sloped_top_that_meets_the_base_anywhere_is_refused() {
         // From -1000 at y 0 to 5000 at y 6000: below the base for the first 1000.
         let wall = rect(-50, 0, 50, 6000);
-        let steep = Height::plane([mm3(0, 0, -1000), mm3(100, 0, -1000), mm3(0, 6000, 5000)]).unwrap();
-        let cover = Reach { outer: rect(-1000, -1000, 1000, 7000), holes: Vec::new(), at: steep };
-        assert_eq!(parts(&wall, 4000 * MM, &[cover], &[]), Err(WallError::AttachedThrough));
+        let steep =
+            Height::plane([mm3(0, 0, -1000), mm3(100, 0, -1000), mm3(0, 6000, 5000)]).unwrap();
+        let cover = Reach {
+            outer: rect(-1000, -1000, 1000, 7000),
+            holes: Vec::new(),
+            at: steep,
+        };
+        assert_eq!(
+            parts(&wall, 4000 * MM, &[cover], &[]),
+            Err(WallError::AttachedThrough)
+        );
         // A sloped base over the wall's own top anywhere is refused too.
         let rising = Height::plane([mm3(0, 0, 0), mm3(100, 0, 0), mm3(0, 6000, 4500)]).unwrap();
-        let slab = Reach { outer: rect(-1000, -1000, 1000, 7000), holes: Vec::new(), at: rising };
-        assert_eq!(parts(&wall, 4000 * MM, &[], &[slab]), Err(WallError::AttachedThrough));
+        let slab = Reach {
+            outer: rect(-1000, -1000, 1000, 7000),
+            holes: Vec::new(),
+            at: rising,
+        };
+        assert_eq!(
+            parts(&wall, 4000 * MM, &[], &[slab]),
+            Err(WallError::AttachedThrough)
+        );
     }
 
     /// Within a step or two of the face through (0, 0) and (5000, 3000) mm, and between its ends.

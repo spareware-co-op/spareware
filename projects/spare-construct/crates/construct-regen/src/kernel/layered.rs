@@ -90,6 +90,7 @@
 //! body record).
 
 mod cells;
+mod slanted;
 mod sloped;
 
 use super::opening::{self, Cut, Frame, Hosted, Long, OPENING_OP, PLAIN_OP, Placed, Span};
@@ -144,6 +145,10 @@ struct AskedLayer {
     material: String,
     extrude: Vec<[i64; 3]>,
     by: [i64; 3],
+    /// Its corners at its top where it does not rise straight up `by` from them (job 28.32): a
+    /// slanted wall joined, or a wall joined with a slanted one (piece A254).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    top: Vec<[i64; 3]>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cells: Vec<AskedCell>,
     /// An attached wall's parts of the piece, each its own profile risen from its own base or,
@@ -993,29 +998,6 @@ fn outline(corners: &[[i64; 2]], units: Units) -> Result<Vec<[i64; 2]>, Geometry
     Ok(out)
 }
 
-/// A slanted wall's layer's outline at its top, in whole millimetres: each of its base `corners`
-/// moved by the wall's lean; none for an upright wall.
-fn top_outline(
-    wall: &Layered,
-    corners: &[[i64; 2]],
-    units: Units,
-) -> Result<Vec<[i64; 2]>, GeometryError> {
-    if wall.slant == 0 {
-        return Ok(Vec::new());
-    }
-    let [dx, dy] = wall.lean()?;
-    let moved = corners
-        .iter()
-        .map(|&[x, y]| {
-            Ok([
-                x.checked_add(dx).ok_or_else(super::too_big)?,
-                y.checked_add(dy).ok_or_else(super::too_big)?,
-            ])
-        })
-        .collect::<Result<Vec<_>, GeometryError>>()?;
-    outline(&moved, units)
-}
-
 /// An empty mesh.
 pub(super) fn empty() -> Mesh {
     Mesh {
@@ -1031,20 +1013,20 @@ fn pieces_of(
     at: usize,
     layer: &Strip,
 ) -> Result<Vec<Vec<[i64; 2]>>, GeometryError> {
-    if wall.slant != 0 {
-        // A slanted wall's layer at its base: its faces widened across by 1/cos(angle) from the
-        // location line, which stays put (read from the other program's 2027, 12 Dec 2026). Its
-        // joints are not made yet (job 28.32, piece A254): its ends stay square.
-        let (exterior, interior) = (wall.widened(layer.exterior)?, wall.widened(layer.interior)?);
-        let (corners, _) = wall.plan.strip(exterior, interior)?;
-        return Ok(vec![corners.to_vec()]);
-    }
     if let Some(joints) = &wall.joined {
         return joints
             .layers
             .get(at)
             .cloned()
             .ok_or_else(|| fault("BadJoins", format!("layer {at} has no joined pieces")));
+    }
+    if wall.slant != 0 {
+        // A slanted wall's layer at its base, joined with none: its faces widened across by
+        // 1/cos(angle) from the location line, which stays put (read from the other program's
+        // 2027, 12 Dec 2026). Joined, its joints are made where its faces stand (piece A254).
+        let (exterior, interior) = (wall.widened(layer.exterior)?, wall.widened(layer.interior)?);
+        let (corners, _) = wall.plan.strip(exterior, interior)?;
+        return Ok(vec![corners.to_vec()]);
     }
     let (corners, _) = wall.plan.strip(layer.exterior, layer.interior)?;
     Ok(vec![corners.to_vec()])
@@ -1061,45 +1043,6 @@ fn rise(wall: &Layered, units: Units) -> Result<[i64; 3], GeometryError> {
         units.from_q0(y)?,
         units.from_q0(wall.height)?,
     ])
-}
-
-/// The flat faces of a slanted wall's layer (job 28.32): its base `profile` at its base and moved
-/// `by` at its top, each side a parallelogram between, every face anticlockwise seen from outside
-/// (the engine extrudes only straight up, so the leaning prism is asked as a polyhedron). Exact on
-/// the grid: each top corner is a base corner plus the one lean vector.
-fn leaning(profile: &Profile, by: [i64; 3]) -> Result<Vec<Facet>, GeometryError> {
-    let low = profile.outer.clone();
-    let high = low
-        .iter()
-        .map(|p| {
-            let moved = |a: i64, b: i64| a.checked_add(b).ok_or_else(super::too_big);
-            P3::new(
-                moved(p.x.get(), by[0])?,
-                moved(p.y.get(), by[1])?,
-                moved(p.z.get(), by[2])?,
-            )
-            .map_err(|_| super::too_big())
-        })
-        .collect::<Result<Vec<P3>, GeometryError>>()?;
-    let mut faces = vec![
-        Facet {
-            corners: high.clone(),
-        },
-        Facet {
-            corners: low.iter().rev().copied().collect(),
-        },
-    ];
-    // Each side, from each corner to the next, the last to the first.
-    for (at, next) in (0..low.len()).zip((1..low.len()).chain([0])) {
-        if let (Some(&a0), Some(&b0), Some(&b1), Some(&a1)) =
-            (low.get(at), low.get(next), high.get(next), high.get(at))
-        {
-            faces.push(Facet {
-                corners: vec![a0, b0, b1, a1],
-            });
-        }
-    }
-    Ok(faces)
 }
 
 /// The low and high corners in plan of a polygon of grid points.
@@ -1175,7 +1118,7 @@ fn piece<E: Engine>(
     cutters: &[&Cutter<'_, E::Solid>],
     fit: Option<Fit<'_>>,
 ) -> Result<(DisplayMesh, Option<DisplayMesh>), GeometryError> {
-    let (profile, _, _) = whole;
+    let (profile, _, _, _) = whole;
     let solids = uncut(engine, whole)?;
     let plain = match solids.as_slice() {
         [one] => engine.mesh(one).map_err(from_engine)?,
@@ -1249,7 +1192,12 @@ fn piece<E: Engine>(
 /// A piece of a layer before its openings: its whole profile (where it stands in plan, at the
 /// wall's base), how far it rises from there, and, where the wall is attached, its parts in the
 /// engine's steps (construct-walls' `parts`; none when it is built whole).
-type Whole<'p> = (&'p Profile, [i64; 3], &'p [construct_walls::Part]);
+type Whole<'p> = (&'p Profile, [i64; 3], &'p [construct_walls::Part], Top<'p>);
+
+/// A piece's corners at its top where it does not rise straight up (a slanted wall's, or one
+/// joined with a slanted wall, job 28.32), in the engine's steps, and how far rounding may move a
+/// side off one plane ([`slanted::between`]); `None` for a piece that rises straight up.
+type Top<'p> = Option<(&'p [P3], i64)>;
 
 /// A part of an attached wall as the engine is asked for it: a prism (its corners at its base and
 /// the vector up to its top) where its base and its top are each one height, else its faces
@@ -1295,12 +1243,12 @@ fn part_solid<E: Engine>(
 /// (construct-walls' `groups`: one solid unless parts that share no side part it).
 fn uncut<E: Engine>(
     engine: &mut E,
-    (profile, by, parts): Whole<'_>,
+    (profile, by, parts, top): Whole<'_>,
 ) -> Result<Vec<E::Solid>, GeometryError> {
-    if parts.is_empty() && (by[0] != 0 || by[1] != 0) {
+    if let Some((high, tol)) = top {
         return Ok(vec![
             engine
-                .polyhedron(&leaning(profile, by)?)
+                .polyhedron(&slanted::between(&profile.outer, high, tol)?)
                 .map_err(from_engine)?,
         ]);
     }
@@ -1327,7 +1275,7 @@ fn uncut<E: Engine>(
 
 /// The lowest base and the highest top of a piece, in steps from the wall's base: a sloped part's
 /// at its corners, where a plane is lowest and highest over it.
-fn rise_of((_, by, parts): Whole<'_>) -> (i64, i64) {
+fn rise_of((_, by, parts, _): Whole<'_>) -> (i64, i64) {
     let [_, _, height] = by;
     if parts.is_empty() {
         return (0, height);
@@ -1778,8 +1726,7 @@ impl Levels {
 /// group's in their order.
 fn asked_layer(
     layer: &Strip,
-    outer: &[P3],
-    by: [i64; 3],
+    (outer, by, top): (&[P3], [i64; 3], &[P3]),
     cells: &[Group],
     parts: &[construct_walls::Part],
 ) -> Result<AskedLayer, GeometryError> {
@@ -1803,6 +1750,7 @@ fn asked_layer(
         material: layer.material.clone(),
         extrude: as_steps(outer),
         by,
+        top: as_steps(top),
         cells: asked_cells,
     })
 }
@@ -2034,13 +1982,13 @@ fn add_turns<E: Engine>(
         let (tool, up) = frame.frame_solid(lo, hi)?;
         asked
             .layers
-            .push(asked_layer(layer, &tool.outer, up, &[], &[])?);
+            .push(asked_layer(layer, (&tool.outer, up, &[]), &[], &[])?);
         let shape: Vec<[i64; 2]> = tool
             .outer
             .iter()
             .map(|p| [units.nearest_mm(p.x.get()).0, units.nearest_mm(p.y.get()).0])
             .collect();
-        let made = piece(engine, (&tool, up, &[]), &[], None)?;
+        let made = piece(engine, (&tool, up, &[], None), &[], None)?;
         levels.add(layer, (&shape, &[]), made, units)?;
     }
     Ok(())
@@ -2081,6 +2029,61 @@ type LayerCutters<'a, S> = (&'a [Cutter<'a, S>], &'a [Vec<Cutter<'a, S>>]);
 /// Each piece of each layer of `wall` with a thickness, extruded on `engine` and cut by its
 /// cutters (`own`, a layer's own at its inserts where the wall wraps there, else `cutters`),
 /// listed in `asked` and added to `levels`.
+/// A wall joined with a slanted one, at an angle with openings in it or with its top or base
+/// attached, is refused in words naming the piece that builds it (job 28.32): its openings'
+/// cells (A255) and its attached parts (A258) rise straight up.
+fn not_yet_leaning(cells: bool, parts: bool) -> Result<(), GeometryError> {
+    let refuse = |what: &str, piece: &str| {
+        Err(fault(
+            "BadSlant",
+            format!(
+                "a wall joined with a slanted wall cannot have {what} yet (job 28.32, piece {piece})"
+            ),
+        ))
+    };
+    if cells {
+        return refuse(
+            "doors, windows or openings while it stands at an angle",
+            "A255",
+        );
+    }
+    if parts {
+        return refuse("its top or base attached", "A258");
+    }
+    Ok(())
+}
+
+/// A piece's corners in the engine's steps, and its rings at the wall's base and top ([`rings`]).
+type Rings = (Vec<[i64; 2]>, Vec<P3>, Vec<P3>);
+
+/// A wall's outlines in plan at its base and at its top ([`outlines`]).
+type Outlines = (Vec<[i64; 2]>, Vec<[i64; 2]>);
+
+/// A piece's corners in the engine's steps, its ring at the wall's base, and its ring at the
+/// wall's top where it is given one (a slanted wall, or one joined with a slanted wall: piece
+/// A254), empty where it is not.
+fn rings(
+    corners: &[[i64; 2]],
+    top: Option<&[[i64; 2]]>,
+    height: i64,
+    units: Units,
+) -> Result<Rings, GeometryError> {
+    let steps = corners
+        .iter()
+        .map(|&[x, y]| Ok([units.from_q0(x)?, units.from_q0(y)?]))
+        .collect::<Result<Vec<[i64; 2]>, GeometryError>>()?;
+    let outer = steps
+        .iter()
+        .map(|&xy| point(xy, 0))
+        .collect::<Result<Vec<P3>, _>>()?;
+    let high = top
+        .unwrap_or_default()
+        .iter()
+        .map(|&[x, y]| point([units.from_q0(x)?, units.from_q0(y)?], height))
+        .collect::<Result<Vec<P3>, _>>()?;
+    Ok((steps, outer, high))
+}
+
 fn add_layers<E: Engine>(
     engine: &mut E,
     wall: &Layered,
@@ -2130,15 +2133,12 @@ fn add_layers<E: Engine>(
                 .map(|(&first, made)| made.as_ref().unwrap_or(first))
                 .collect()
         };
-        for corners in pieces_of(wall, at, layer)? {
-            let steps = corners
-                .iter()
-                .map(|&[x, y]| Ok([units.from_q0(x)?, units.from_q0(y)?]))
-                .collect::<Result<Vec<[i64; 2]>, GeometryError>>()?;
-            let outer = steps
-                .iter()
-                .map(|&xy| point(xy, 0))
-                .collect::<Result<Vec<P3>, _>>()?;
+        let pieces = pieces_of(wall, at, layer)?;
+        let tops = slanted::tops(wall, at, &pieces)?;
+        let tol = units.from_q0(construct_walls::TOLERANCE.steps())?;
+        for (k, corners) in pieces.iter().enumerate() {
+            let top = tops.as_ref().and_then(|t| t.get(k));
+            let (steps, outer, high) = rings(corners, top.map(Vec::as_slice), height, units)?;
             // Where the wall is attached, the piece in its parts, each with its own base and top;
             // a piece nothing reaches over is built whole, as it always was.
             let parts = match &attached {
@@ -2157,6 +2157,9 @@ fn add_layers<E: Engine>(
             if parts.as_ref().is_some_and(Vec::is_empty) {
                 continue;
             }
+            if top.is_some() {
+                not_yet_leaning(cutting.is_some(), parts.is_some())?;
+            }
             // A wall at an angle with what it hosts is made of each piece's cells, joined or not
             // (each part's, between its base and its top); one along an axis is cut.
             let cells = match (cutting, &parts) {
@@ -2173,8 +2176,7 @@ fn add_layers<E: Engine>(
             let parts = parts.unwrap_or_default();
             asked.layers.push(asked_layer(
                 layer,
-                &outer,
-                by,
+                (&outer, by, &high),
                 cells.as_deref().unwrap_or_default(),
                 &parts,
             )?);
@@ -2182,9 +2184,13 @@ fn add_layers<E: Engine>(
                 outer,
                 holes: Vec::new(),
             };
-            let made = cut_piece(engine, (&profile, by, &parts), &mine, (cells, fit))?;
-            let top = top_outline(wall, &corners, units)?;
-            levels.add(layer, (&outline(&corners, units)?, &top), made, units)?;
+            let lean = top.map(|_| (high.as_slice(), tol));
+            let made = cut_piece(engine, (&profile, by, &parts, lean), &mine, (cells, fit))?;
+            let top = match top {
+                Some(top) => outline(top, units)?,
+                None => Vec::new(),
+            };
+            levels.add(layer, (&outline(corners, units)?, &top), made, units)?;
         }
     }
     Ok(())
@@ -2215,6 +2221,27 @@ pub(super) fn spans(
                 .collect()
         })
         .unwrap_or_default())
+}
+
+/// The wall's outline in plan at its base, and at its top where that is not straight above it
+/// (job 28.32): its joints' where it is joined, else its strip, a slanted wall's faces widened
+/// at its base as its layers are (`pieces_of`) and moved across by its lean at its top.
+fn outlines(wall: &Layered, units: Units) -> Result<Outlines, GeometryError> {
+    let (exterior, interior) = wall.outer();
+    let base = match &wall.joined {
+        Some(joints) => joints.outline.clone(),
+        None => wall
+            .plan
+            .strip(wall.widened(exterior)?, wall.widened(interior)?)?
+            .0
+            .to_vec(),
+    };
+    let top = match wall.joined.as_ref().and_then(|j| j.top.as_deref()) {
+        Some(top) => outline(&top.outline, units)?,
+        None if wall.slant != 0 => outline(&wall.leaned(&base)?, units)?,
+        None => Vec::new(),
+    };
+    Ok((outline(&base, units)?, top))
 }
 
 /// Builds a layered wall with the doors `hosted` in it, on `engine`: each piece of each layer
@@ -2307,18 +2334,14 @@ pub(super) fn build<E: Engine>(
         names.extend(cut.names_within(op, &spans, band)?);
     }
     names.sort_by(|a, b| a.name.cmp(&b.name));
-    let (exterior, interior) = wall.outer();
-    let whole = if let Some(joints) = &wall.joined {
-        outline(&joints.outline, units)?
-    } else {
-        outline(&wall.plan.strip(exterior, interior)?.0, units)?
-    };
+    let (whole, top) = outlines(wall, units)?;
     let displays = vec![
         Display {
             lod: 0,
             deviation: i64::from(levels.rounded_fine),
             mesh: levels.fine,
             outline: whole.clone(),
+            top: top.clone(),
             parts: levels.fine_parts,
         },
         Display {
@@ -2327,6 +2350,7 @@ pub(super) fn build<E: Engine>(
                 .saturating_add(i64::from(levels.rounded_coarse)),
             mesh: levels.coarse,
             outline: whole,
+            top,
             parts: levels.coarse_parts,
         },
     ];

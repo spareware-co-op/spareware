@@ -360,8 +360,8 @@ pub fn slant(length: i64, units: i64) -> Option<(i64, i64)> {
     let leaning = nearest(&(&whole * &sin / (&cos << WORK)))?;
     let signed = |v: i64, negative: bool| if negative { v.checked_neg() } else { Some(v) };
     Some((
-        signed(over, length < 0)?,
-        signed(leaning, (length < 0) != (units < 0))?,
+        signed(over, length.is_negative())?,
+        signed(leaning, length.is_negative() != units.is_negative())?,
     ))
 }
 

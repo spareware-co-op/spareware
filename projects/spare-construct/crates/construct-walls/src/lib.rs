@@ -82,7 +82,9 @@ pub use attach::{ATTACHED, Attached, End, Height, Part, Reach, groups, parts};
 pub use defaults::{DefaultWall, default_wall_types, default_walls};
 pub use error::WallError;
 pub use joining::{Choice, JOINING, JoinKind, Joining, OwnWrap, WRAPPING, WallEnd, keeper};
-pub use joins::{Joined, Meeting, Outline, PlanLayer, PlanWall, TOLERANCE, lines_meet, meeting};
+pub use joins::{
+    Joined, Meeting, Outline, PlanLayer, PlanWall, TOLERANCE, lines_meet, meeting, sections,
+};
 pub use layer::{Extends, Function, Join, Layer, join};
 pub use offsets::{LocationLine, Offsets};
 pub use stack::{

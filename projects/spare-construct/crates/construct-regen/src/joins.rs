@@ -54,7 +54,9 @@ use construct_model::element::{Element, Placement};
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{Length, Value};
 use construct_walls::joins::join;
-use construct_walls::{AtEnds, Function, JOINING, Joined, Joining, Meeting, PlanLayer, PlanWall};
+use construct_walls::{
+    AtEnds, Function, JOINING, Joined, Joining, Meeting, PlanLayer, PlanWall, sections,
+};
 
 /// The key a curved wall's end line is listed under in a level's [`Grid`]: its ID and the end.
 fn end_key(id: &str, end: usize) -> String {
@@ -144,6 +146,10 @@ fn plan_wall_at(
     );
     plan.wrap_ends = wrap_ends;
     plan.wrap_off = wrap_off;
+    // A slanted wall turns about its level (job 28.32): its joints are made where its faces
+    // stand at its base and at its top (`joins_of`).
+    plan.slant = wall.slant;
+    plan.about = elevation.unwrap_or(Length::from_mm(0));
     // A wall whose own choices do not read is joined as if it had none.
     plan.joining = Joining::from_json(recipe.args.get(JOINING)).unwrap_or_default();
     Some(plan)
@@ -261,21 +267,28 @@ fn framed(polygon: &[[Length; 2]], at: [i64; 2]) -> Option<Json> {
     Some(Json::Array(out))
 }
 
+/// Each layer's pieces and the whole outline the rule gave, in the element's frame:
+/// `{"layers":[[<piece>...]...],"outline":<polygon>}`.
+fn pieces_arg(joined: &Joined, at: [i64; 2]) -> Option<Json> {
+    let mut layers = Vec::with_capacity(joined.layers.len());
+    for pieces in &joined.layers {
+        let pieces = pieces
+            .iter()
+            .map(|p| framed(p, at))
+            .collect::<Option<Vec<_>>>()?;
+        layers.push(Json::Array(pieces));
+    }
+    Some(json!({ "layers": layers, "outline": framed(&joined.outline, at)? }))
+}
+
 /// The `joins` argument for what the rule gave, in the element's frame; `None` when nothing
 /// meets the wall.
 fn joins_arg(joined: &Joined, at: [i64; 2]) -> Option<Json> {
     let mut out = serde_json::Map::new();
     if !joined.layers.is_empty() {
-        let mut layers = Vec::with_capacity(joined.layers.len());
-        for pieces in &joined.layers {
-            let pieces = pieces
-                .iter()
-                .map(|p| framed(p, at))
-                .collect::<Option<Vec<_>>>()?;
-            layers.push(Json::Array(pieces));
+        if let Json::Object(pieces) = pieces_arg(joined, at)? {
+            out.extend(pieces);
         }
-        out.insert("layers".to_owned(), Json::Array(layers));
-        out.insert("outline".to_owned(), framed(&joined.outline, at)?);
         out.insert("with".to_owned(), json!(joined.with));
     }
     if !joined.unjoined.is_empty() {
@@ -389,7 +402,20 @@ fn joins_of(walls: &[Of], me: &Of, origin: [i64; 2]) -> Option<Json> {
             let mut list = arc_joins::rule_walls(walls, [plan.start, plan.end], None);
             list.sort_by(|a, b| a.id.cmp(&b.id));
             let at = list.iter().position(|w| w.id == plan.id)?;
-            joins_arg(&join(&list, at), origin)
+            if list.iter().all(|w| w.slant == 0) {
+                return joins_arg(&join(&list, at), origin);
+            }
+            // Among slanted walls (job 28.32, piece A254): its joints where the walls' faces stand
+            // at its base, and at its top under `top`.
+            let base = join(&sections(&list, plan.base)?, at);
+            let top = join(&sections(&list, plan.top)?, at);
+            let mut arg = joins_arg(&base, origin);
+            if !top.layers.is_empty()
+                && let Some(Json::Object(out)) = &mut arg
+            {
+                out.insert(wall_plan::TOP_JOINS.to_owned(), pieces_arg(&top, origin)?);
+            }
+            arg
         }
         Of::Curved(c) => {
             let (joints, with, unjoined) = arc_joins::curved_joins(walls, c);

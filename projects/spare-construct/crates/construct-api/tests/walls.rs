@@ -2253,7 +2253,8 @@ async fn a_walls_cross_section_slants_it_by_its_angle_from_vertical() {
     set(json!({ "cross_section": "slanted" })).await.unwrap();
     assert_eq!(kept().await, Some(json!("angle:0")));
 
-    // What a slanted wall cannot have yet is refused, naming the piece that builds it.
+    // Joined with another wall at an end, it is slanted and both build (piece A254: the other
+    // program keeps a slanted wall joined, each cut by the other's faces where they stand).
     set(json!({ "cross_section": "vertical" })).await.unwrap();
     stack
         .edit(
@@ -2262,12 +2263,16 @@ async fn a_walls_cross_section_slants_it_by_its_angle_from_vertical() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        set(json!({ "cross_section": "slanted" })).await,
-        Err("W-1 cannot be slanted yet while it has another wall joined at an end (job 28.32, piece A254).".to_owned())
-    );
-    // Undone, the other wall goes and the joint with it.
-    stack.edit("edit.undo", json!({})).await.unwrap();
+    set(json!({ "cross_section": "slanted" })).await.unwrap();
+    set(json!({ "angle": "10°" })).await.unwrap();
+    assert_eq!(kept().await, Some(json!("angle:90000000")));
+    assert!(stack.bounds("W-2").await.is_ok());
+    // Undone, the slant, the angle and the other wall go, and the joint with it.
+    for _ in 0..3 {
+        stack.edit("edit.undo", json!({})).await.unwrap();
+    }
+    assert_eq!(kept().await, None);
+    // What a slanted wall cannot have yet is refused, naming the piece that builds it.
     let mut unlocked = layers_of(PARTITION);
     unlocked["layers"][0]["extends"] = json!("top");
     stack
@@ -2286,6 +2291,45 @@ async fn a_walls_cross_section_slants_it_by_its_angle_from_vertical() {
         .unwrap();
     assert_eq!(
         set(json!({ "cross_section": "slanted" })).await,
-        Err("W-1 cannot be slanted yet while it has layers run past its top or base (job 28.32, piece A254).".to_owned())
+        Err("W-1 cannot be slanted yet while it has layers run past its top or base (job 28.32, piece A258).".to_owned())
     );
+    // Undone, its layers end at its top and base again; a door in it is refused.
+    for _ in 0..2 {
+        stack.edit("edit.undo", json!({})).await.unwrap();
+    }
+    let door = json!({ "element": "D-1", "host": "W-1", "face": "box.exterior", "along": "1200 mm",
+                       "recipe": { "owner": "construct", "schema": 1, "op": "door.single",
+                                   "op_version": 1,
+                                   "args": { "width": 900, "thickness": 100, "height": 2100 } } });
+    stack.edit("hosted.place", door).await.unwrap();
+    assert_eq!(
+        set(json!({ "cross_section": "slanted" })).await,
+        Err("W-1 cannot be slanted yet while it has doors, windows or openings in it (job 28.32, piece A255).".to_owned())
+    );
+    // Undone, the door goes; its top attached to a roof is refused.
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    stack.edit("roof.defaults", json!({})).await.unwrap();
+    let corner = |id: &str, x: &str, y: &str| json!({ "id": id, "at": [x, y] });
+    let footprint = json!({ "outer": [corner("e0", "-0.5 m", "-1 m"), corner("e1", "4.5 m", "-1 m"),
+                                      corner("e2", "4.5 m", "1 m"), corner("e3", "-0.5 m", "1 m")] });
+    stack
+        .edit(
+            "roof.create",
+            json!({ "element": "R-1", "type": "roof-concrete-200-insulated", "level": "L-1",
+                    "footprint": footprint, "form": "mono", "pitch": "30°", "eaves": ["e0"] }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "wall.attach",
+            json!({ "element": "W-1", "attach": "top", "to": "R-1" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        set(json!({ "cross_section": "slanted" })).await,
+        Err("W-1 cannot be slanted yet while it has its top or base attached (job 28.32, piece A258).".to_owned())
+    );
+    assert_eq!(kept().await, None);
 }

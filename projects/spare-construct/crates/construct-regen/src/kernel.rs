@@ -1446,6 +1446,7 @@ impl<E: Engine> Kernel<E> {
                 deviation: 0,
                 mesh: fine,
                 outline: outline.clone(),
+                top: Vec::new(),
                 parts: Vec::new(),
             },
             Display {
@@ -1453,6 +1454,7 @@ impl<E: Engine> Kernel<E> {
                 deviation: opening::deviation(&cuts, units),
                 mesh: coarse,
                 outline,
+                top: Vec::new(),
                 parts: Vec::new(),
             },
         ];

@@ -6,7 +6,8 @@ console.log('\n   A slanted wall');
 //   crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/levels.rs
 //   crates/construct-regen/src/kernel/layered.rs crates/construct-regen/src/stand_in.rs
 //   crates/construct-model/src/geometry.rs crates/construct-dimensions/src/trig.rs
-//   server/src/http.rs server/src/service.rs
+//   crates/construct-walls/src/joins/sections.rs crates/construct-regen/src/joins.rs
+//   crates/construct-regen/src/kernel/layered/slanted.rs server/src/http.rs server/src/service.rs
 // The other program's slanted wall (read in its 2027, 12 Dec 2026; construct-standard 02-walls):
 // the chosen Concrete 200 wall's properties have their own group, Cross-Section Definition, right
 // after Constraints: Cross-Section, Vertical. It holds a door, and a slanted wall with doors in it is
@@ -160,6 +161,45 @@ check(
   Math.abs(Math.hypot(...swlUp) - swlWant) <= 1.5 && (await swlBeyond(anna)) === 1,
   `the plan draws it where its cut plane, ${swlAbove} mm above its base, crosses it: ${Math.hypot(...swlUp).toFixed(1)} mm across, ${swlWant.toFixed(1)} wanted, with projection lines below the cut`,
 );
+
+// Another wall drawn from its end joins it, and it stays slanted (piece A254: the other program
+// keeps slanted walls joined, each cut by the other's faces where they stand at each height).
+await anna.evaluate(
+  (args) => window.spare.edit('wall.draw', args),
+  { element: 'W-slant-b', type: 'wall-concrete-200', level: '1', start: ['4000', '8700'], end: ['4000', '6200'], height: '2700 mm' },
+);
+for (const page of [anna, ben]) {
+  await page.waitForFunction(() => window.spare.pending.length === 0 && Boolean(window.spare.elements.get('W-slant-b')?.shape));
+}
+check(
+  (await anna.evaluate((w) => window.spare.elements.get(w).el.recipe.args.slant, swlWall)) === 'angle:90000000',
+  'a wall drawn from its end joins it, and it stays slanted',
+);
+if (process.env.STACK_GEOMETRY === 'kernel') {
+  // The upright wall's end at the joint runs on with the slanted wall's faces: at its top each
+  // corner there is the lean (its height times tan 10) along it from its base, the rest unmoved.
+  const swlJoined = await anna.evaluate(() => {
+    const display = window.spare.elements.get('W-slant-b').shape.displays[0];
+    return {
+      corners: display.outline.length,
+      tops: display.top?.length ?? 0,
+      moves: display.outline.map(([x, y], i) => Math.round(Math.hypot(display.top[i][0] - x, display.top[i][1] - y) * 10) / 10),
+    };
+  });
+  const swlLean = swlHeight * swlTan;
+  check(
+    swlJoined.tops === swlJoined.corners &&
+      swlJoined.moves.filter((m) => Math.abs(m - swlLean) <= 1.5).length === 2 &&
+      swlJoined.moves.every((m) => m === 0 || Math.abs(m - swlLean) <= 1.5),
+    `the upright wall's two corners at the joint move ${swlLean.toFixed(1)} mm up its height with the slanted wall's faces, the rest stay: ${swlJoined.moves.join(', ')}`,
+  );
+  await anna.waitForSelector('#pv-canvas g.element[data-id="W-slant-b"] polygon.beyond');
+  pass('the plan draws the upright wall where the cut plane crosses it, with projection lines below the cut');
+}
+await undoOnce(anna, 'wall.draw');
+for (const page of [anna, ben]) await page.waitForFunction(() => !window.spare.elements.has('W-slant-b'));
+await swlPick(anna, swlWall);
+await anna.waitForSelector(`${swlRows()} input[data-chg="wallslant"]`);
 
 await swlAngle.fill('-10');
 await swlAngle.press('Tab');

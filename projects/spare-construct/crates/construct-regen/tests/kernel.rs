@@ -579,15 +579,18 @@ fn walls_joined_at_an_l_and_a_t_fill_the_joined_shape() {
 
 /// A test engine that answers only an extrusion straight up of a strictly convex polygon, which
 /// it keeps as the prism it is and meshes as its two caps (fans from the first corner) and a quad
-/// of two triangles per side. It is judged by the suite like any engine; it is not a geometry
-/// engine.
+/// of two triangles per side, and a polyhedron, which it keeps as its facets and meshes as a fan
+/// of each from its first corner, corners shared by position. It is judged by the suite like any
+/// engine; it is not a geometry engine.
 struct Prisms;
 
-/// A prism: its floor's corners counter-clockwise from above, its floor's height and its top's.
+/// A prism: its floor's corners counter-clockwise from above, its floor's height and its top's;
+/// or, made as a polyhedron, its facets' corners (each anticlockwise from outside) and no floor.
 #[derive(Clone, Debug)]
 struct Prism {
     corners: Vec<[i64; 2]>,
     z: [i64; 2],
+    faces: Vec<Vec<[i64; 3]>>,
 }
 
 impl Engine for Prisms {
@@ -636,6 +639,7 @@ impl Engine for Prisms {
         Ok(Prism {
             corners,
             z: [z, z + h],
+            faces: Vec::new(),
         })
     }
 
@@ -651,8 +655,24 @@ impl Engine for Prisms {
         Err(unsupported("loft"))
     }
 
-    fn polyhedron(&mut self, _: &[Facet]) -> Result<Prism, EngineError> {
-        Err(unsupported("polyhedron"))
+    fn polyhedron(&mut self, facets: &[Facet]) -> Result<Prism, EngineError> {
+        if facets.len() < 4 || facets.iter().any(|f| f.corners.len() < 3) {
+            return Err(unsupported("polyhedron"));
+        }
+        let faces = facets
+            .iter()
+            .map(|f| {
+                f.corners
+                    .iter()
+                    .map(|p| [p.x.get(), p.y.get(), p.z.get()])
+                    .collect()
+            })
+            .collect();
+        Ok(Prism {
+            corners: Vec::new(),
+            z: [0, 0],
+            faces,
+        })
     }
 
     fn unite(&mut self, _: &Prism, _: &Prism) -> Result<Prism, EngineError> {
@@ -668,8 +688,26 @@ impl Engine for Prisms {
         reason = "a prism, its corners' count and two corners' numbers"
     )]
     fn mesh(&mut self, s: &Prism) -> Result<DisplayMesh, EngineError> {
-        let n = s.corners.len() as u32;
         let mut mesh = DisplayMesh::default();
+        if !s.faces.is_empty() {
+            let mut at = std::collections::BTreeMap::new();
+            for face in &s.faces {
+                let mut index = |p: [i64; 3]| {
+                    *at.entry(p).or_insert_with(|| {
+                        mesh.positions.push(p.map(|v| v as f64));
+                        mesh.normals.push([0.0, 0.0, 0.0]);
+                        (mesh.positions.len() - 1) as u32
+                    })
+                };
+                let corners: Vec<u32> = face.iter().map(|&p| index(p)).collect();
+                for i in 1..corners.len() - 1 {
+                    mesh.triangles
+                        .push([corners[0], corners[i], corners[i + 1]]);
+                }
+            }
+            return Ok(mesh);
+        }
+        let n = s.corners.len() as u32;
         for z in s.z {
             for c in &s.corners {
                 mesh.positions.push([c[0] as f64, c[1] as f64, z as f64]);
@@ -692,6 +730,20 @@ impl Engine for Prisms {
     fn section(&mut self, _: &Prism, _: &GridPlane) -> Result<Cut, EngineError> {
         Err(unsupported("section"))
     }
+}
+
+/// A slanted wall's layers lean by its angle (job 28.32, piece A253), on prisms: each a
+/// polyhedron between its ring at its base and its ring at its top.
+#[test]
+fn a_slanted_walls_layers_lean_by_its_angle() {
+    kernel_suite::slanted::a_slanted_walls_layers_lean_by_its_angle(|| Prisms);
+}
+
+/// Slanted walls joined (job 28.32, piece A254), on prisms: each cut by the other's faces where
+/// they stand at its base and at its top.
+#[test]
+fn slanted_walls_stay_joined_as_the_other_programs() {
+    kernel_suite::slanted::slanted_walls_stay_joined_as_the_other_programs(|| Prisms);
 }
 
 /// An engine's refusal comes back as a shape that can't build, with the engine's words kept.

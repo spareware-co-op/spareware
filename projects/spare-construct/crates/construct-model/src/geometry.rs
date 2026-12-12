@@ -148,6 +148,12 @@ pub struct Display {
     pub mesh: Mesh,
     /// The shape's outline seen from above, as the plan draws it.
     pub outline: Vec<[i64; 2]>,
+    /// Its outline at its top, corner for corner with `outline` (at its base), where the top is
+    /// not straight above it: a slanted wall's, or a wall's joined with a slanted one (job 28.32),
+    /// which the plan cuts between the two at the view's cut plane. Empty for every other shape,
+    /// and then not written, so a record written before it reads and writes the same bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub top: Vec<[i64; 2]>,
     /// The solids a shape is made of, when it is made of more than one (a layered wall's layers):
     /// which of `mesh`'s triangles each is, what it is made of and does, and its own outline. Empty
     /// for a shape of one solid, and then not written, so a record written before parts reads and
@@ -382,6 +388,7 @@ mod tests {
                 indices: vec![],
             },
             outline: vec![[0, 0]],
+            top: Vec::new(),
             parts: Vec::new(),
         };
         assert_eq!(

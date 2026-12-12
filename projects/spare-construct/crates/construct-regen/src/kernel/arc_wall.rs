@@ -451,6 +451,7 @@ pub(super) fn build<E: Engine>(
             deviation: i64::from(fine.rounded),
             mesh: fine.mesh,
             outline: whole.clone(),
+            top: Vec::new(),
             parts: fine.parts,
         },
         Display {
@@ -459,6 +460,7 @@ pub(super) fn build<E: Engine>(
                 .saturating_add(i64::from(coarse.rounded)),
             mesh: coarse.mesh,
             outline: whole,
+            top: Vec::new(),
             parts: coarse.parts,
         },
     ];

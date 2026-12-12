@@ -828,7 +828,15 @@ pub fn curved_joins(walls: &[Of], c: &Curved) -> (Option<Joints>, Vec<String>, V
     if !pieces_ok {
         return failed(unjoined);
     }
-    (Some(Joints { layers, outline }), with, unjoined)
+    (
+        Some(Joints {
+            layers,
+            outline,
+            top: None,
+        }),
+        with,
+        unjoined,
+    )
 }
 
 impl Curved {

@@ -1,12 +1,13 @@
-// Tool: a slanted wall in the plan (job 28.32, piece A253), as the other program draws it (read in
-// its 2027, 12 Dec 2026; construct-standard 02-walls, "Slanted wall in plan"): its cut where the
-// open plan's cut plane crosses it, each layer between its outline at its base and at its top (the
-// shape's parts give both, `outline` and `top`, built by the server and by this page's stand-in
-// alike), in its material's cut colour; and what of it lies below the cut plane outside that cut,
-// in projection lines: its base's far edge and its ends from there to the cut. Nothing above the cut
-// plane is drawn. The cut planes come from the server (`/plan-cuts`), the wall's base height from
-// the page's heights (core/view3d/heights.js); the page works out only where between its base and
-// its top the cut is, a straight line between two outlines the server built, to the millimetre.
+// Tool: a slanted wall in the plan (job 28.32, pieces A253 and A254), and a wall joined with one, as
+// the other program draws it (read in its 2027, 12 Dec 2026; construct-standard 02-walls, "Slanted
+// wall in plan"): its cut where the open plan's cut plane crosses it, each layer between its outline
+// at its base and at its top (the shape's parts give both, `outline` and `top`, and its display its
+// whole outline at both, built by the server and by this page's stand-in alike), in its material's
+// cut colour; and what of it lies below the cut plane outside that cut, in projection lines: its
+// base's far edge and its ends from there to the cut. Nothing above the cut plane is drawn. The cut
+// planes come from the server (`/plan-cuts`), the wall's base height from the page's heights
+// (core/view3d/heights.js); the page works out only where between its base and its top the cut is,
+// a straight line between two outlines the server built, to the millimetre.
 
 import { register } from '../../core/registry.js';
 import { C, levelOf, ofOpen, openKey, readInBackground } from '../../core/state.js';
@@ -72,10 +73,9 @@ function slantedCut(piece) {
     return [Math.round(x + t * (tx - x)), Math.round(y + t * (ty - y))];
   });
   const cutParts = parts.map((part) => (part.top?.length ? { ...part, outline: moved(part.outline, part.top) } : part));
-  // The whole wall's outline moves as its layers do: by the first layer's move.
-  const [first] = parts.filter((part) => part.top?.length);
-  const [dx, dy] = [first.top[0][0] - first.outline[0][0], first.top[0][1] - first.outline[0][1]];
-  const outline = display.outline.map(([x, y]) => [Math.round(x + t * dx), Math.round(y + t * dy)]);
+  // The whole wall's outline between its outline at its base and at its top (piece A254: joined,
+  // its ends are where its neighbours' faces stand, so not one move), corner for corner.
+  const outline = display.top?.length === display.outline.length ? moved(display.outline, display.top) : display.outline;
   let beyond = '';
   if (t > 0) {
     const { x, y } = placementOf(piece.el);

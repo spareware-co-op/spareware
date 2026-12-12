@@ -123,6 +123,7 @@ fn made(recipe: &Recipe) -> Result<Built, GeometryError> {
                 indices: Vec::new(),
             },
             outline: outline.clone(),
+            top: Vec::new(),
             parts: Vec::new(),
         })
         .collect();

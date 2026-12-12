@@ -592,10 +592,10 @@ impl ArcWall {
             slant,
         } = Body::of(recipe)?;
         if slant != 0 {
-            // The other program slants a curved wall too (read 12 Dec 2026); built in piece A254.
+            // The other program slants a curved wall too (read 12 Dec 2026); built in piece A257.
             return Err(fault(
                 "BadSlant",
-                "a curved wall cannot be slanted yet (job 28.32, piece A254)",
+                "a curved wall cannot be slanted yet (job 28.32, piece A257)",
             ));
         }
         let wall = ArcWall {
@@ -686,7 +686,11 @@ impl ArcWall {
         if cells::area_twice(&outline) < 0 {
             outline.reverse();
         }
-        Ok(Joints { layers, outline })
+        Ok(Joints {
+            layers,
+            outline,
+            top: None,
+        })
     }
 
     /// The straight wall a hosted element's frame is (piece A83's frame at any angle): the tangent
