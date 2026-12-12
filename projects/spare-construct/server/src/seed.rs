@@ -113,9 +113,12 @@ pub async fn seed<K: Kv, F: FileStore>(kv: &K, service: &Service<K, F>) -> Resul
     }
     hubs_and_people(service).await?;
     projects_and_teams(service).await?;
-    models(service).await?;
-    elements(service).await?;
-    packages_and_links(service).await?;
+    // The steps that write models are boxed: each holds a model edit's future, which holds element
+    // records, a placement in each now 128-bit grid steps, so held inline they made the seed's own
+    // future pass clippy's large-future limit (16 KiB).
+    Box::pin(models(service)).await?;
+    Box::pin(elements(service)).await?;
+    Box::pin(packages_and_links(service)).await?;
     println!("seeded");
     Ok(())
 }

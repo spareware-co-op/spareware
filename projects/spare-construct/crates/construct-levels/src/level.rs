@@ -24,7 +24,7 @@ pub const STOREY_KEY: &str = "@storey";
 pub const COMPUTATION_HEIGHT_KEY: &str = "@computation_height";
 
 /// Where a level record sits: a datum has no shape, so nowhere.
-const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+const NO_PLACEMENT: Placement = Placement::ORIGIN;
 /// The ID of the stand-in definition typed lengths are read and shown with. It is never stored.
 const LENGTH_TEXT: &str = "elevation";
 

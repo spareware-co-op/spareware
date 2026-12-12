@@ -289,7 +289,7 @@ async fn an_opening_in_a_wall_is_made_changed_and_deleted() {
     assert_eq!(opening.references[0].element.as_str(), "W-1");
     assert_eq!(opening.references[0].signature.as_deref(), Some("exterior"));
     // On the wall's line (y 2000 less nothing: it is as thick as its wall), 1 m along from x 1000.
-    assert_eq!(opening.placement.x, 2000);
+    assert_eq!(opening.placement.whole_mm().unwrap()[0], 2000);
     stack.builds("W-1").await.unwrap();
     stack.builds("O-1").await.unwrap();
 
@@ -670,6 +670,34 @@ async fn a_floor_made_after_a_shaft_is_cut_by_it() {
     stack.builds("F-2").await.unwrap();
     stack.edit("edit.undo", json!({})).await.unwrap();
     assert!(stack.record("F-2").await.is_none());
+}
+
+/// A floor moved so far off that a shaft's corners, moved into its frame, pass 64 bits: the shaft
+/// cuts nothing of it, and an opening drawn in it is made, since the shaft is not what was
+/// written; the shaft's own edit is refused by name.
+#[tokio::test]
+async fn a_shaft_beyond_a_floor_s_frame_is_refused_only_in_its_own_edit() {
+    let stack = a_storey().await;
+    let make = json!({ "element": "S-1", "outline": rect(5000, 1000, 6800, 2000), "level": "L-g",
+                       "top": "L-2" });
+    stack.edit("shaft.create", make).await.unwrap();
+    let z = stack.record("F-1").await.unwrap().placement.z().unwrap();
+    let x = 1_000 - i64::MAX;
+    let far = json!({ "element": "F-1", "placement": { "q0": [x, 0, z] } });
+    stack.edit("element.move", far).await.unwrap();
+    assert_eq!(stack.cut_by("F-1").await.cuts.len(), 0);
+    let draw = json!({ "element": "O-1", "host": "F-1", "outline": rect(1000, 1000, 2000, 2000) });
+    stack.edit("opening.draw", draw).await.unwrap();
+    let cuts = stack.cut_by("F-1").await.cuts;
+    assert_eq!(
+        cuts.iter().map(|cut| cut.key.as_str()).collect::<Vec<_>>(),
+        ["O-1"]
+    );
+    let smaller = json!({ "element": "S-1", "outline": rect(5000, 1000, 6000, 2000) });
+    assert_eq!(
+        stack.edit("shaft.outline", smaller).await.unwrap_err(),
+        "shaft S-1: a corner or length is beyond the kernel's grid"
+    );
 }
 
 /// The generic commands turn these kinds away naming the right command, and the commands of one

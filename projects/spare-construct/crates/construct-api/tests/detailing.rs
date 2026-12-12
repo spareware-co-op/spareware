@@ -834,6 +834,31 @@ async fn a_spot_slope_on_a_thirty_degree_roof_reads_thirty_degrees_to_the_grid()
 // A sloped floor, and the modify tools
 
 /// A floor `F-1` of 8 m by 6 m on First with a slope arrow, by `floor.slope`.
+/// A floor moved by its placement is read where it now stands: 10 m along x, a spot slope over
+/// where it went reads its slope, from its own corners and arrow moved with it.
+#[tokio::test]
+async fn a_spot_slope_reads_a_floor_where_its_placement_moves_it() {
+    let stack = with_views().await;
+    let gradient = json!({ "tail": ["0", "0"], "head": ["4000", "0"], "at_tail": "0",
+                           "gradient": { "rise": 1, "run": 20 } });
+    with_sloped_floor(&stack, gradient).await;
+    let [x, y, z] = stack.record("F-1").await.placement.whole_mm().unwrap();
+    let moved = json!({ "element": "F-1", "placement": { "x": x + 10_000, "y": y, "z": z } });
+    stack.edit("element.move", moved).await.unwrap();
+    stack
+        .edit(
+            "detail.slope.create",
+            slope("SS-1", "V-1", "F-1", "14 m", "3 m"),
+        )
+        .await
+        .unwrap();
+    let shown = &listing(&stack, "V-1").await.slopes[0];
+    let reading = shown.reading.as_ref().unwrap();
+    assert_eq!(reading.rise_over_run.as_deref(), Some("1/20"));
+    assert_eq!(reading.fall, [-1, 0]);
+    assert!(shown.warnings.is_empty());
+}
+
 async fn with_sloped_floor(stack: &Stack, slope: Value) {
     with_floor(stack).await;
     stack

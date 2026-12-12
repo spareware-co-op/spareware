@@ -258,8 +258,8 @@ impl World {
             return None;
         }
         Some((
-            Length::checked_from_mm(record.placement.x)?,
-            Length::checked_from_mm(record.placement.y)?,
+            Length::from_steps(record.placement.x()?),
+            Length::from_steps(record.placement.y()?),
         ))
     }
 }

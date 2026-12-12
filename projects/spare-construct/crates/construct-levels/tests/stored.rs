@@ -60,7 +60,7 @@ fn anything_a_level_is_not_written_as_is_refused() {
     assert!(malformed(&read_changed(|r| r.kind = "type".to_owned())));
     assert!(malformed(&read_changed(|r| r.level = 1)));
     assert!(malformed(&read_changed(
-        |r| r.placement = Placement { x: 1, y: 0, z: 0 }
+        |r| r.placement = Placement::from_mm(1, 0, 0)
     )));
     assert!(malformed(&read_changed(|r| r.recipe.op_version = 2)));
     assert!(malformed(&read_changed(

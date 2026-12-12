@@ -70,7 +70,7 @@ pub const NOTE_KEY: &str = "@dimension.note";
 /// The most references a dimension string holds.
 pub const MAX_REFERENCES: usize = 64;
 
-pub(crate) const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+pub(crate) const NO_PLACEMENT: Placement = Placement::ORIGIN;
 
 /// The recipe of a dimension record: Spare Construct's own operation `dimension`, version 1, with
 /// no arguments. It builds no shape.

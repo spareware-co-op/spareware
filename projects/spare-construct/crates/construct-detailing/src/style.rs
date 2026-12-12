@@ -29,7 +29,7 @@ pub const CATEGORY_KEY: &str = "@category";
 pub const MAX_NAME: usize = 64;
 
 const BUILTIN_PREFIX: &str = "builtin:";
-const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+const NO_PLACEMENT: Placement = Placement::ORIGIN;
 
 /// A built-in line style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

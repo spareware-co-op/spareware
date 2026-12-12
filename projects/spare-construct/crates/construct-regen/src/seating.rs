@@ -188,7 +188,7 @@ fn seated_in(
         [times(a)?, times(s)?],
     )
     .ok_or_else(too_big)?;
-    Ok((Placement { x, y, z: up }, with_seat(recipe, &seat)))
+    Ok((Placement::from_mm(x, y, up), with_seat(recipe, &seat)))
 }
 
 /// Where a box door, a plain opening or any other box sits on the side `role` of a layered wall
