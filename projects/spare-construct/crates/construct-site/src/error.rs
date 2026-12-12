@@ -68,6 +68,8 @@ pub enum SiteError {
     TooDeep,
     /// A tile asked of a cell the site's outline does not reach into.
     NoGround,
+    /// A simplifying accuracy below zero or above [`crate::MOST_ACCURACY`].
+    Accuracy,
     /// The triangulation library refused the points, or a tile could not be cut: neither
     /// happens for records a command wrote; kept so a refusal is a value, never a crash.
     Triangulation(String),
@@ -146,6 +148,11 @@ impl fmt::Display for SiteError {
                 crate::ELEVATION_LIMIT
             ),
             Self::NoGround => write!(f, "the site's ground does not reach into that cell"),
+            Self::Accuracy => write!(
+                f,
+                "a surface is simplified to an accuracy from 0 to {}",
+                crate::MOST_ACCURACY
+            ),
             Self::Triangulation(why) => write!(f, "the points could not be joined up: {why}"),
         }
     }

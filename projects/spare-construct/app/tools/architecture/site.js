@@ -27,7 +27,8 @@ import { inBox, pointsIdOf, tileOf } from './site-cells.js';
 // under the lowest point, the material and the contour rule (an interval, and how many contours
 // make a major one). A selected tile's palette changes its site's name and settings (`site.set`),
 // and each point of the tile's cell by its place (`site.point`, which also adds one, and
-// `site.point.delete`); Delete site removes every record of it (`site.delete`). The page works out
+// `site.point.delete`); Simplify surface thins its points to an accuracy (`site.simplify`); Delete
+// site removes every record of it (`site.delete`). The page works out
 // nothing: the server fills each tile (`/filled/<tile>`) with its ground's outline in the cell and
 // the site's contours there, each at its elevation and marked major or not, and the plan draws
 // those, the site's own edge (not the cell's sides) as the ground's edge and each major contour
@@ -41,7 +42,7 @@ const isTile = (record) => record?.kind === TILE_KIND;
 
 // The tool's options, as typed, and the points clicked so far ({ x, y } in millimetres, and the
 // elevation typed when each was clicked).
-const SITE = { name: 'Site', elevation: '0', cell: '50 m', thickness: '1 m', material: 'earth-average', interval: '1 m', major: '5', picks: [] };
+const SITE = { accuracy: '50 mm', name: 'Site', elevation: '0', cell: '50 m', thickness: '1 m', material: 'earth-average', interval: '1 m', major: '5', picks: [] };
 C.siteTool = SITE; // the browser test reads this
 // Each site's own record by its ID, with its hash: { hash, record }.
 const SITES = new Map();
@@ -59,6 +60,7 @@ Object.assign(WORDS, {
   'site.point.delete': 'took a point off a site',
   'site.set': 'changed a site',
   'site.delete': 'deleted a site',
+  'site.simplify': 'simplified a site',
 });
 Object.assign(STEP_WORDS, {
   'site.create': 'making a site',
@@ -66,6 +68,7 @@ Object.assign(STEP_WORDS, {
   'site.point.delete': 'taking a point off a site',
   'site.set': 'changing a site',
   'site.delete': 'deleting a site',
+  'site.simplify': 'simplifying a site',
 });
 
 const sketching = () => S.tool === 'site' && SITE.picks.length > 0;
@@ -342,6 +345,11 @@ function tileProperties(piece) {
     html += prow('New point', `x ${fresh('x', 'New point x')} y ${fresh('y', 'New point y')} z ${fresh('elevation', 'New point elevation')}`);
     html += '</table><div class="pad"><button class="btn sm" data-act="stacksitepointadd" data-key="site-point-add">Add point</button> ';
     html += '<button class="btn sm" data-act="stacksitedelete" data-key="site-delete">Delete site</button></div>';
+    // Simplify surface: the site's points thinned so the ground stays within the accuracy of every
+    // point surveyed, the outline kept (the server's site.simplify).
+    html += '<div class="sec"><span class="lbl">Simplify surface</span></div><table class="props" data-site-simplify>';
+    html += prow('Accuracy', `<input class="inp" size="8" data-key="site-accuracy" value="${esc(SITE.accuracy)}" aria-label="Simplify surface accuracy" title="The most the ground may stray from a point taken away, up or down">`);
+    html += '</table><div class="pad"><button class="btn sm" data-act="stacksitesimplify" data-key="site-simplify">Simplify surface</button></div>';
   }
   return html + problem(`site:${site}`);
 }
@@ -381,6 +389,10 @@ ACT.stacksitepointadd = () => {
   sendSite('site.point', { x: typed('x'), y: typed('y'), elevation: typed('elevation') });
 };
 ACT.stacksitedelete = () => sendSite('site.delete', {});
+ACT.stacksitesimplify = () => {
+  SITE.accuracy = $('#pv-side input[data-key="site-accuracy"]').value;
+  sendSite('site.simplify', { accuracy: SITE.accuracy });
+};
 
 /** The palette's site part: the tool's options, or a selected tile; '' for anything else. */
 function sitePalette(piece) {

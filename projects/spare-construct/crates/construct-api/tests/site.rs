@@ -1202,6 +1202,29 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
             json!({ "element": "L-g" }),
             "Ground is not a site.".to_owned(),
         ),
+        // site.simplify
+        (
+            "site.simplify",
+            json!({ "accuracy": "1 m" }),
+            "This command needs a site.".to_owned(),
+        ),
+        (
+            "site.simplify",
+            json!({ "element": "S-1" }),
+            "This command needs accuracy.".to_owned(),
+        ),
+        (
+            "site.simplify",
+            json!({ "element": "S-1", "accuracy": "-1" }),
+            "Site: a surface is simplified to an accuracy from 0 to 20000000 mm".to_owned(),
+        ),
+        (
+            "site.simplify",
+            json!({ "element": "S-1", "accuracy": "0" }),
+            "Site: no point can go at that accuracy: every one would leave the ground more than \
+             0 mm from it."
+                .to_owned(),
+        ),
     ];
     for (cmd, args, words) in refused {
         let before = stack.rows("piece").await;
@@ -1456,6 +1479,10 @@ fn every_command() -> Vec<(&'static str, Value)> {
             json!({ "element": "S-1", "x": "120 m", "y": "3 m", "elevation": "0" }),
         ),
         ("site.set", json!({ "element": "S-1", "cell": "20 m" })),
+        (
+            "site.simplify",
+            json!({ "element": "S-1", "accuracy": "10 m" }),
+        ),
         ("site.delete", json!({ "element": "S-1" })),
     ]
 }
@@ -1548,4 +1575,43 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
         .await
         .unwrap();
     assert_eq!(after, entries);
+}
+
+/// `site.simplify` makes the site again from its points thinned to the accuracy, in one entry: on
+/// a flat 5 by 5 grid of points a metre apart, at 0 mm, the nine inner points go and the sixteen
+/// round the edge stay, the site's outline as it was; one undo puts every point back.
+#[tokio::test]
+async fn simplify_thins_a_flat_site_to_its_edge_in_one_entry() {
+    let stack = Stack::new().await;
+    let mut points = Vec::new();
+    for x in 0..5 {
+        for y in 0..5 {
+            points.push(at(x * 1000, y * 1000, 0));
+        }
+    }
+    let made = json!({ "element": "S-1", "name": "Site", "points": points });
+    stack.edit("site.create", made).await.unwrap();
+    let before = stack.site("S-1").await;
+    let rows = stack.rows("piece").await;
+    stack
+        .edit(
+            "site.simplify",
+            json!({ "element": "S-1", "accuracy": "0" }),
+        )
+        .await
+        .unwrap();
+    let after = stack.site("S-1").await;
+    assert_eq!(after.outline(), before.outline());
+    let mut stored = Vec::new();
+    for id in stack.pieces("S-1.p.").await {
+        let record = stack.record(&id).await;
+        stored.extend(record.recipe.args["points"].as_array().unwrap().clone());
+    }
+    assert_eq!(stored.len(), 16, "the sixteen round the edge: {stored:?}");
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(
+        stack.rows("piece").await,
+        rows,
+        "one undo puts every point back"
+    );
 }

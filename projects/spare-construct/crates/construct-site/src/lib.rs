@@ -15,6 +15,8 @@
 //!   beside it with no gap ([`mod@tile`]).
 //! - [`Site`], its records (the site, its outline, its summary, a block, a cell's points, a
 //!   tile), and the recipe the builder takes for a tile ([`site`]).
+//! - [`simplify()`]: a site's points thinned to an accuracy, every point taken away within it of
+//!   the ground left, the outline kept ([`mod@simplify`], job 28.31).
 //! - [`SiteError`]: every refusal, in words a person can act on.
 //!
 //! What it promises: exact (every corner a grid point at a whole grid step of elevation, every
@@ -35,6 +37,7 @@ pub mod error;
 mod exact;
 pub mod hull;
 pub mod points;
+pub mod simplify;
 pub mod site;
 pub mod surface;
 pub mod tile;
@@ -56,6 +59,7 @@ pub use contours::{
 pub use error::SiteError;
 pub use hull::hull;
 pub use points::{ELEVATION_LIMIT, Points, SitePoint, place};
+pub use simplify::{MOST_ACCURACY, simplify};
 pub use site::{
     BOTTOM_ARG, Base, CELL_ARG, CONTOURS_ARG, DEFAULT_MATERIAL, DEFAULT_THICKNESS, FACES_ARG, Fill,
     HELD_ARG, HIGH_ARG, LOW_ARG, Loaded, MATERIAL_ARG, MOST_IN_CELL, MOST_THICKNESS, MOST_TILES,

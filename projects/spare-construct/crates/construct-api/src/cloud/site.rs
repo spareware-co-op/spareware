@@ -35,6 +35,7 @@
 //! | `site.point.delete` | `element`, `x`, `y` | The point there taken away |
 //! | `site.set` | `element` and any of `name`, `cell`, `thickness`, `material`, `interval`, `major` | Those changed; a new name or cell size rewrites every record of the site |
 //! | `site.delete` | `element` | Every record of the site taken away |
+//! | `site.simplify` | `element`, `accuracy` | The site made again from its points thinned to the accuracy (construct-site's `simplify`): every point taken away within it of the ground left, the outline kept |
 //!
 //! `points` is a list of `{"x":<length>,"y":<length>,"elevation":<length>}`, each length typed
 //! text (`6000`, `6 m`, `-450`), read with construct-params' metric units. A point is known by
@@ -76,12 +77,13 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Every command here.
-pub const COMMANDS: [&str; 5] = [
+pub const COMMANDS: [&str; 6] = [
     "site.create",
     "site.point",
     "site.point.delete",
     "site.set",
     "site.delete",
+    "site.simplify",
 ];
 
 /// The most points one `site.create` sends, so that one entry of the log stays a few megabytes.
@@ -139,6 +141,7 @@ struct Args {
     material: Option<String>,
     interval: Option<String>,
     major: Option<u32>,
+    accuracy: Option<String>,
 }
 
 /// The part of a person's row a claim needs.
@@ -444,6 +447,7 @@ pub async fn apply<T: Txn>(
         "site.point" | "site.point.delete" => point_change(&mut run, args).await,
         "site.set" => set(&mut run, args).await,
         "site.delete" => delete(&mut run, args).await,
+        "site.simplify" => simplify_site(&mut run, args).await,
         other => Ok(Err(format!("Unknown command {other}."))),
     }
 }
@@ -1087,14 +1091,27 @@ async fn remake<T: Txn>(
     name: &str,
     changes: &mut Vec<Change>,
 ) -> Read<()> {
-    let id = &found.record.id;
     let points = match every_point(run, found).await? {
         Ok(points) => points,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let made = Site::of_points(settings, &points)
+    remake_of(run, found, settings, name, &points, changes).await
+}
+
+/// The site `found` made again from `points` with `settings`, named `name`: every record
+/// written, those it no longer has taken away, listed in `changes`.
+async fn remake_of<T: Txn>(
+    run: &mut Run<'_, T>,
+    found: &Found,
+    settings: Settings,
+    name: &str,
+    points: &Points,
+    changes: &mut Vec<Change>,
+) -> Read<()> {
+    let id = &found.record.id;
+    let made = Site::of_points(settings, points)
         .map_err(|e| words(name, &e))
-        .and_then(|again| every_record(id, run.document, name, &again, &points));
+        .and_then(|again| every_record(id, run.document, name, &again, points));
     let made = match made {
         Ok(made) => made,
         Err(refusal) => return Ok(Err(refusal)),
@@ -1193,6 +1210,49 @@ async fn set<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         return Ok(Err(refusal));
     }
     let claim = claims::take(run.txn, run.project, run.document, &id, claim).await?;
+    Ok(Ok(Applied {
+        changes,
+        claims: vec![claim],
+        ..Applied::default()
+    }))
+}
+
+/// `site.simplify`: the site made again from its points thinned to `accuracy`, in one entry; a
+/// site none of whose points can go is left as it was, and says so.
+async fn simplify_site<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
+    let found = match run.site(args.element.clone()).await? {
+        Ok(found) => found,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let name = found.record.name.clone();
+    let accuracy = match length(args.accuracy.as_deref(), "accuracy") {
+        Ok(accuracy) => accuracy,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let points = match every_point(run, &found).await? {
+        Ok(points) => points,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let left = match construct_site::simplify(&points, accuracy) {
+        Ok(left) => left,
+        Err(e) => return Ok(Err(words(&name, &e))),
+    };
+    if left.len() == points.len() {
+        return Ok(Err(format!(
+            "{name}: no point can go at that accuracy: every one would leave the ground more \
+             than {accuracy} from it."
+        )));
+    }
+    let claim = match run.claim(&found.record.id).await? {
+        Ok(claim) => claim,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut changes = Vec::new();
+    let settings = found.site.settings();
+    if let Err(refusal) = remake_of(run, &found, settings, &name, &left, &mut changes).await? {
+        return Ok(Err(refusal));
+    }
+    let claim = claims::take(run.txn, run.project, run.document, &found.record.id, claim).await?;
     Ok(Ok(Applied {
         changes,
         claims: vec![claim],

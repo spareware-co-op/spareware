@@ -197,6 +197,31 @@ await stAgrees(anna, stTile, stLow);
 await stAgrees(ben, stTile, stLow);
 pass('her Delete on its row takes it off again: both pages draw the contours as before');
 
+// Simplify surface: at 50 mm the middle point, 2 m above the ground its four neighbours make,
+// stays, and the server says so in words; at 3 m it goes, and the ground is the two triangles of
+// the four corners; her undo puts it back.
+await anna.locator(stField('site-accuracy')).fill('50 mm');
+await anna.click('#pv-side [data-act="stacksitesimplify"]');
+await anna.waitForSelector(`#pv-side [data-problem="site:${stId}"]`);
+const stKept = await anna.locator(`#pv-side [data-problem="site:${stId}"]`).textContent();
+check(
+  stKept === 'Ground: no point can go at that accuracy: every one would leave the ground more than 50 mm from it.',
+  `at 50 mm Simplify surface keeps every point, in the server's words: "${stKept}"`,
+);
+await anna.locator(stField('site-accuracy')).fill('3 m');
+await anna.click('#pv-side [data-act="stacksitesimplify"]');
+await anna.waitForFunction(() => window.spare.sitePanel.points?.length === 4);
+const stFlat = await until(() => stFilled(stTile), (got) => got.faces === 2, 'the server fills the tile with the four corners alone');
+await stAgrees(anna, stTile, stFlat);
+await stAgrees(ben, stTile, stFlat);
+pass('at 3 m Simplify surface takes the middle point away: both pages draw the ground of the four corners');
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'site.simplify');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await anna.waitForFunction(() => window.spare.sitePanel.points?.length === 5);
+await stAgrees(anna, stTile, stLow);
+await stAgrees(ben, stTile, stLow);
+pass('her undo puts the middle point back: both pages draw the contours as before');
+
 // A point 3 km off: the server keeps the site in many cells, and each page loads only the tiles
 // in its view, the first drawn as the server fills it now.
 await anna.evaluate(([site, x, y]) => window.spare.edit('site.point', { element: site, x: `${x} mm`, y: `${y} mm`, elevation: '0' }), [stId, stX + 3000000, stY]);
