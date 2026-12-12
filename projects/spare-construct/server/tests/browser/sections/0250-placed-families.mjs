@@ -20,6 +20,7 @@ const famKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+await wallTopAsBefore(anna);
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const famWallFrom = await onPlan(anna, 6500, -1200);
 const famWallTo = await onPlan(anna, 11000, -1200);

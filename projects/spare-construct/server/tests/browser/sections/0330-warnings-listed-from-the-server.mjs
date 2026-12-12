@@ -93,6 +93,7 @@ await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 const warnWallAt = async (page, from, to) => {
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await page.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+  await wallTopAsBefore(page);
   const a = await onPlan(page, from[0], from[1]);
   const b = await onPlan(page, to[0], to[1]);
   await page.mouse.click(a.x, a.y);

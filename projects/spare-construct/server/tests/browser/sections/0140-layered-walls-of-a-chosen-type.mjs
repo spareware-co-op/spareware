@@ -30,7 +30,8 @@ check(
 );
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 const wallTypeField = '#pv-side select[data-key="wall-type"]';
-const wallTopField = '#pv-side select[data-key="wall-top"]';
+// The top is on the options bar under the ribbon, as in the other program; the type stays at the top of the palette.
+const wallTopField = '#optbar select[data-key="wall-top"]';
 await anna.waitForSelector(wallTypeField);
 // An option of a closed select is never visible: it is waited for once it is in the page.
 await anna.waitForSelector(`${wallTopField} option[value="2"]`, { state: 'attached' });
@@ -38,7 +39,8 @@ check(
   (await anna.locator(`${wallTypeField} option`).count()) === layeredTypes.types.length,
   "the wall tool offers the model's wall types, as the server lists them",
 );
-check((await anna.locator(wallTopField).inputValue()) === '2', 'and its top is the level above the plan, Level 2');
+await wallTopAsBefore(anna);
+check((await anna.locator(wallTopField).inputValue()) === '2', 'Anna picks the level above the plan, Level 2, on the options bar');
 await anna.locator(wallTypeField).selectOption({ label: 'Concrete 200' });
 await anna.waitForSelector('#pv-side [data-layers="wall-concrete-200"]');
 check(

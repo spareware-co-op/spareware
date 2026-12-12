@@ -66,6 +66,7 @@ await anna.evaluate(() => {
 });
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+await wallTopAsBefore(anna);
 // Each point is clicked on the plan itself, so the click waits until nothing else is over it. For
 // 3.8 s after the floors section turns Anna's crossing boundary back, its notice is over the plan's
 // lower middle with a "Send a report" button that takes clicks. On a fast run the second wall's end
@@ -76,10 +77,13 @@ const onThePlan = async (page, x, y) => {
   const box = await plan.boundingBox();
   await plan.click({ position: { x: at.x - box.x, y: at.y - box.y } });
 };
+// Two walls apart, not one chain: Chain unticked on the options bar while they are drawn.
+await anna.locator('#optbar input[data-key="wall-chain"]').setChecked(false);
 for (const x of [7000, 11000]) {
   await onThePlan(anna, x, 8700);
   await onThePlan(anna, x, 10100);
 }
+await anna.locator('#optbar input[data-key="wall-chain"]').setChecked(true);
 await anna.keyboard.press('Escape');
 // Where each of Anna's walls stands on a page whose wait timed out. On her page: each wall.draw
 // edit it made, whether it was sent (one made while the page was not connected waits in

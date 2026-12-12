@@ -96,6 +96,7 @@ const ajPoint = (along) => [ajStart[0] + (2600 * along) / ajLength, ajStart[1] +
 // keeps its angle; she lets go of the tool after it.
 const ajDraw = async (from, to, known) => {
   await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+  await wallTopAsBefore(anna);
   await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
   await anna.waitForFunction(() => S.tool === 'wall' && !S.pend);
   const a = await onPlan(anna, ...from);

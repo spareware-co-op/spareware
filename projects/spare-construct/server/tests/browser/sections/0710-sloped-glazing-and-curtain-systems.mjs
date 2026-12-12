@@ -270,6 +270,7 @@ await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 
 // A wall below the glazing, and a curtain system of the Storefront type on its face.
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+await wallTopAsBefore(anna);
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const sgWallKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const sgWallSpot = await sgClear(anna, 3600, 600);

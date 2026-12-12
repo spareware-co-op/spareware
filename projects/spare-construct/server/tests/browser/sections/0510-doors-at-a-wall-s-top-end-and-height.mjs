@@ -115,13 +115,15 @@ const oeWallAlong = async (page, name, known, want) => {
 };
 const oeDraw = async (y, height, known) => {
   await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+  await wallTopAsBefore(anna);
   await anna.waitForSelector(wallTopField);
   // No first point is held from before: the wall runs from Anna's first click.
   await anna.waitForFunction(() => S.tool === 'wall' && !S.pend);
   await anna.locator(wallTopField).selectOption({ value: '' });
-  await anna.waitForSelector('#pv-side input[data-key="wall-height"]');
-  await anna.locator('#pv-side input[data-key="wall-height"]').fill(height);
-  await anna.locator('#pv-side input[data-key="wall-height"]').press('Enter');
+  // Unconnected: the options bar's height box beside the top is open for a height.
+  await anna.waitForSelector('#optbar input[data-key="wall-height"]:not([disabled])');
+  await anna.locator('#optbar input[data-key="wall-height"]').fill(height);
+  await anna.locator('#optbar input[data-key="wall-height"]').press('Enter');
   const from = await onPlan(anna, oeX, y);
   const to = await onPlan(anna, oeX + 3000, y);
   await anna.mouse.click(from.x, from.y);

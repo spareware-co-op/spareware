@@ -1,20 +1,52 @@
 console.log('\n   Drawing and deleting');
-// Covers: app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+// Covers: app/tools/architecture/wall.js app/tools/architecture/wall-draw.js crates/construct-walls/
+//   crates/construct-api/src/cloud/walls.rs
 //   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
 //   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
 //   crates/construct-regen/src/joins.rs app/tools/architecture/door.js
 //   crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/hosting.rs
 //   crates/construct-regen/src/inserts.rs crates/construct-regen/src/voids.rs
+// The wall tool's top as the page chose it before a new wall's default became Unconnected at
+// 8000 mm (piece A171): the level after the plan's, or Unconnected at 3000 mm on the highest. The
+// sections written before then choose it on the options bar once the tool is up, so the walls they
+// draw are as they were; the wall tool's own section reads the new default.
+const wallTopAsBefore = async (page) => {
+  await page.waitForSelector('#optbar select[data-key="wall-top"]');
+  await page.waitForFunction(() => Boolean(window.spare.levelList?.levels?.length));
+  const top = await page.evaluate(() => {
+    const levels = window.spare.levelList.levels;
+    const here = window.spare.planLevel?.id ?? (S.view === 'l2' ? '2' : '1');
+    const at = levels.findIndex((level) => level.id === here);
+    return (at >= 0 && levels[at + 1]?.id) || '';
+  });
+  await page.locator('#optbar select[data-key="wall-top"]').selectOption(top);
+  await page.waitForFunction((want) => window.spare.wallTool.top === want, top);
+  if (top !== '') return;
+  await page.locator('#optbar input[data-key="wall-height"]').fill('3000 mm');
+  await page.locator('#optbar input[data-key="wall-height"]').press('Enter');
+  await page.waitForFunction(() => window.spare.wallTool.height === '3000 mm');
+};
 const newWall = () =>
   [...document.querySelectorAll('g.element')].find((g) => /^W-[0-9a-f]{8}$/.test(g.dataset.id))
     ?.dataset.id;
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+// Taken up the first time, the wall tool's top is Unconnected at 8000 mm, as the other program's
+// template has it; what Anna picks is kept until she leaves the page.
+await anna.waitForSelector('#optbar input[data-key="wall-height"]');
+const firstTop = await anna.evaluate(() => [document.querySelector('#optbar select[data-key="wall-top"]').value, document.querySelector('#optbar input[data-key="wall-height"]').value]);
+check(firstTop.join() === ',8000 mm', `the wall tool's top starts Unconnected, 8000 mm high (${firstTop})`);
+await wallTopAsBefore(anna);
+const chosenTop = await anna.locator('#optbar select[data-key="wall-top"]').inputValue();
 const area = await anna.locator('#pv-canvas').boundingBox();
 await anna.mouse.click(area.x + area.width * 0.3, area.y + area.height * 0.55);
 await anna.mouse.click(area.x + area.width * 0.6, area.y + area.height * 0.55);
 await ben.waitForFunction(newWall);
 pass("Anna's new wall appears in Ben's browser");
 const wallId = await ben.evaluate(newWall);
+await anna.keyboard.press('Escape');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+await anna.waitForSelector('#optbar select[data-key="wall-top"]');
+check((await anna.locator('#optbar select[data-key="wall-top"]').inputValue()) === chosenTop, `taken up again, the wall tool keeps the top Anna picked (${chosenTop})`);
 await anna.keyboard.press('Escape');
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 const wallBox = await box(anna, wallId);

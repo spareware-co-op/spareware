@@ -714,28 +714,59 @@ await nvType('zf');
 await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
 
 // ZR over a section mark: the presses pick no mark and open no section, a double click on it neither.
-await nvSettled(anna);
-const nvMarkHead = await boxOf(anna.locator(`g.secmark[data-section="${nvSection.view}"] [data-section-head]`), "the wheel section's head");
-const nvOnMark = [Math.round(nvMarkHead.x + nvMarkHead.width / 2), Math.round(nvMarkHead.y + nvMarkHead.height / 2)];
+// The middle of the section's head on screen, in the drawing. The fit takes in the elements and not
+// the marks, so the head can lie past the drawing's edge (it did under an options bar, which makes
+// the drawing shorter): then the plan is panned with the middle button to bring it a third of the
+// way into the drawing, at the same zoom.
+const nvHeadInView = async () => {
+  await nvSettled(anna);
+  const headOf = async () => {
+    const box = await boxOf(anna.locator(`g.secmark[data-section="${nvSection.view}"] [data-section-head]`), "the wheel section's head");
+    return [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)];
+  };
+  const head = await headOf();
+  const drawing = await anna.locator(nvSvg).boundingBox();
+  const inside = head[0] > drawing.x + 20 && head[0] < drawing.x + drawing.width - 20 && head[1] > drawing.y + 20 && head[1] < drawing.y + drawing.height - 20;
+  if (inside) return head;
+  const to = [drawing.x + drawing.width / 3, drawing.y + drawing.height / 3];
+  const grab = [drawing.x + drawing.width / 2, drawing.y + drawing.height / 2];
+  const zoomWas = await anna.evaluate(() => S.zoom);
+  await anna.mouse.move(...grab);
+  await anna.mouse.down({ button: 'middle' });
+  for (let i = 1; i <= 10; i += 1) await anna.mouse.move(grab[0] + ((to[0] - head[0]) * i) / 10, grab[1] + ((to[1] - head[1]) * i) / 10);
+  await anna.mouse.up({ button: 'middle' });
+  await anna.evaluate(() => document.activeElement?.blur());
+  await nvSettled(anna);
+  const now = await headOf();
+  check(
+    Math.abs(now[0] - to[0]) <= 3 && Math.abs(now[1] - to[1]) <= 3 && (await anna.evaluate(() => S.zoom)) === zoomWas,
+    `a middle drag brings the section's head, past the drawing's edge, into it at the same zoom (${JSON.stringify({ head, now, drawing })})`,
+  );
+  return now;
+};
+let nvOnMark = await nvHeadInView();
 // The second corner where nothing is drawn (no element, mark or datum under it, inside the drawing),
-// below and to the right of the head, so only the first corner is on a mark (an elevation an earlier
-// section left can run anywhere on Level 1).
+// well off the head, so only the first corner is on a mark (an elevation an earlier section left can
+// run anywhere on Level 1). Below and to the right first, then the other three ways: the head can sit
+// near the drawing's bottom or right edge (a shorter drawing, under an options bar, leaves no room below).
 const nvMarkCorner = await anna.evaluate(
   ({ sel, from }) => {
     const box = document.querySelector(sel).getBoundingClientRect();
     const bare = (x, y) =>
-      x < box.right - 8 && y < box.bottom - 8 && !document.elementsFromPoint(x, y).some((el) => el.closest?.('g.secmark, [data-datum], [data-id]'));
-    for (let dy = 60; dy <= 240; dy += 10) {
-      for (let dx = 90; dx <= 300; dx += 10) {
-        const [x, y] = [from[0] + dx, from[1] + dy];
-        if ([0, 6, -6].every((ox) => [0, 6, -6].every((oy) => bare(x + ox, y + oy)))) return [x, y];
+      x > box.left + 8 && y > box.top + 8 && x < box.right - 8 && y < box.bottom - 8 && !document.elementsFromPoint(x, y).some((el) => el.closest?.('g.secmark, [data-datum], [data-id]'));
+    for (const [sx, sy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      for (let dy = 60; dy <= 240; dy += 10) {
+        for (let dx = 90; dx <= 300; dx += 10) {
+          const [x, y] = [from[0] + sx * dx, from[1] + sy * dy];
+          if ([0, 6, -6].every((ox) => [0, 6, -6].every((oy) => bare(x + ox, y + oy)))) return [x, y];
+        }
       }
     }
-    return null;
+    return { none: true, head: from, drawing: [box.left, box.top, box.right, box.bottom].map(Math.round) };
   },
   { sel: nvSvg, from: nvOnMark },
 );
-check(nvMarkCorner !== null, `Level 1 has a place with nothing drawn below and right of the section's head for ZR's second corner (${JSON.stringify(nvMarkCorner)})`);
+check(Array.isArray(nvMarkCorner), `Level 1 has a place with nothing drawn off the section's head for ZR's second corner (${JSON.stringify(nvMarkCorner)})`);
 const nvMarkRegion = await nvRegionOf([nvOnMark, nvMarkCorner]);
 await nvType('zr');
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
@@ -768,6 +799,7 @@ check(
 );
 await nvType('zf');
 await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+nvOnMark = await nvHeadInView();
 const nvTabsBefore = await anna.locator('#vtabs button[data-act="vtab"]').count();
 await nvType('zr');
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
@@ -806,6 +838,9 @@ check(
 await anna.evaluate(() => {
   window.nvThrough = null;
 });
+// Back to the fit, as the wall below looks for bare paper over the whole level.
+await nvType('zf');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
 
 // Zooming never changes the view's scale: the plan's scale is what it was before all of the above.
 check(
@@ -886,7 +921,9 @@ await anna.evaluate(() => {
   };
 });
 await anna.mouse.click(nvWallTo.x, nvWallTo.y);
-// What the wall tool holds once the click is heard: the wall is sent, or why not.
+// What the wall tool holds once the click is heard: the wall is sent, or why not. With Chain ticked
+// (the options bar's default) the wall's end is held as the next wall's start; without, nothing is.
+const nvDone = (held) => !held.pend || (Math.abs(held.pend[0] - nvFree[1][0]) <= 5 && Math.abs(held.pend[1] - nvFree[1][1]) <= 5);
 let nvEnded = null;
 for (let tries = 0; tries < 40; tries += 1) {
   nvEnded = await anna.evaluate(([x, y]) => {
@@ -900,15 +937,20 @@ for (let tries = 0; tries < 40; tries += 1) {
       under: under ? `${under.localName}#${under.id}.${String(under.className?.baseVal ?? under.className)}` : null,
     };
   }, [nvWallTo.x, nvWallTo.y]);
-  if (!nvEnded.pend && nvEnded.pending === 0) break;
+  if (nvDone(nvEnded) && nvEnded.pending === 0) break;
   await anna.waitForTimeout(250);
 }
-check(!nvEnded.pend && nvEnded.problem === '', `the click after the pan ends the wall, and the server takes it (${JSON.stringify(nvEnded)})`);
-const nvWallId = await until(
-  () => anna.evaluate((before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && window.spare.elements.get(id).el.kind === 'wall') ?? null, nvWallsBefore),
-  (id) => id !== null,
-  'the wall finished after the pan is made',
-);
+check(nvDone(nvEnded) && nvEnded.problem === '', `the click after the pan ends the wall, and the server takes it (${JSON.stringify(nvEnded)})`);
+// The wall is sent once the wall types are in hand and comes back through the log; on a loaded
+// runner that has taken longer than the shared until() waits, so this waits up to 30 s and, if it
+// never comes, says what the page shows instead.
+const nvNewWall = (before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && window.spare.elements.get(id).el.kind === 'wall') ?? null;
+const nvCame = await anna.waitForFunction(nvNewWall, nvWallsBefore, { timeout: 30000 }).then(() => true, () => false);
+if (!nvCame) {
+  const said = await anna.evaluate(() => ({ problem: document.querySelector('[data-problem="wall-draw"]')?.textContent ?? '', toast: document.querySelector('#toast-m')?.textContent ?? '', pending: window.spare.pending.length, pend: S.pend }));
+  throw new Error(`FAILED: the wall finished after the pan is made (${JSON.stringify(said)})`);
+}
+const nvWallId = await anna.evaluate(nvNewWall, nvWallsBefore);
 // A wall drawn has every wall that reads records filled again (fifty in this model), and the browser
 // sends a few asks at a time: the new wall's own filling is asked first, so it does not wait behind
 // them (it reached the page about 6 s after the server took it on a shared runner).
