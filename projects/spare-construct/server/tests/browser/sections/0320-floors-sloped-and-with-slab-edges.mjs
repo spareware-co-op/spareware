@@ -97,11 +97,22 @@ const slTail = await onPlan(anna, 7000, -1400);
 await anna.mouse.click(slTail.x, slTail.y);
 await anna.waitForSelector('#pv-side [data-floor-pick="head"]');
 const slHead = await onPlan(anna, 10000, -1400);
+await anna.mouse.move(slHead.x, slHead.y, { steps: 3 });
+await anna.waitForTimeout(50);
+const slHeadMark = await anna.evaluate(() => document.querySelector('#pv-canvas g.snap-mark')?.dataset.at ?? 'none');
 await anna.mouse.click(slHead.x, slHead.y);
 const slArrow = (id) => `g.element[data-id="${id}"] [data-floor-slope="${id}"]`;
 const slBodyLow = (id) => window.spare.elements.get(id)?.shape?.bounds?.min?.[2] === -241 && window.spare.elements.get(id).shape.bounds.max[2] === 0;
 for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
-  await page.waitForSelector(slArrow(slIdA));
+  await page.waitForSelector(slArrow(slIdA)).catch(async () => {
+    const seen = await page.evaluate((id) => ({
+      toast: document.getElementById('toast-m')?.textContent ?? '',
+      pick: document.querySelector('#pv-side [data-floor-pick]')?.dataset.floorPick ?? 'none',
+      slope: Object.fromEntries(Object.entries(window.spare.elements.get(id)?.el.props ?? {}).filter(([k]) => /slope/.test(k))),
+      problem: document.querySelector('#pv-side [data-problem]')?.textContent ?? '',
+    }), slIdA);
+    check(false, `${who}'s plan draws the slope arrow (head clicked at the snap ${slHeadMark}; ${JSON.stringify(seen)})`);
+  });
   await page.waitForFunction(slBodyLow, slIdA);
   const heights = await page.locator(`${slArrow(slIdA)} text`).allTextContents();
   check(heights.join('|') === '0 mm|-40 mm', `${who}'s plan draws the slope arrow with its two heights, ${heights.join(' and ')}`);
