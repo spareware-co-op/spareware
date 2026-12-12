@@ -2256,3 +2256,58 @@ async fn an_edge_moved_off_its_wall_by_hand_is_untied() {
         points_of(&edited)
     );
 }
+
+/// A floor's lines picked from the box's walls (Pick Walls: each on its wall's far side from the
+/// floor, the exterior here, on its core's face, Extend into wall, offset 0: the partition's 90 mm
+/// core faces 45 mm out, so x -45 and 4045, y -45 and 3045) are tied to their walls as sent; a line
+/// sent with a tie but off its wall's face (the north line at 3000) is left untied. The east wall
+/// moved 500 mm east takes the floor's east side to 4545 in the same entry.
+#[tokio::test]
+async fn a_floors_picked_lines_are_tied_while_on_their_faces_and_follow_their_walls() {
+    let stack = with_defaults(true).await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let tied =
+        |wall: &str| json!({ "element": wall, "exterior": true, "core": true, "offset": "0 mm" });
+    let line = |id: &str, from: [i64; 2], to: [i64; 2], wall: &str| {
+        json!({ "id": id, "from": [format!("{} mm", from[0]), format!("{} mm", from[1])],
+                "to": [format!("{} mm", to[0]), format!("{} mm", to[1])], "wall": tied(wall) })
+    };
+    let lines = json!([
+        line("e-s", [-45, -45], [4045, -45], "W-s"),
+        line("e-e", [4045, -45], [4045, 3000], "W-e"),
+        line("e-n", [4045, 3000], [-45, 3000], "W-n"),
+        line("e-w", [-45, 3000], [-45, -45], "W-w"),
+    ]);
+    stack
+        .edit("floor.create", json!({ "element": "F-1", "type": "floor-concrete-200", "level": "L-g", "lines": lines }))
+        .await
+        .unwrap();
+    let walls: BTreeSet<String> = tied_walls(&stack.record("F-1").await.unwrap())
+        .into_values()
+        .collect();
+    assert_eq!(walls, ["W-e", "W-s", "W-w"].map(str::to_owned).into());
+    assert_eq!(floor_xs(&stack).await, vec![tenths(-450), tenths(40_450)]);
+    stack
+        .edit(
+            "modify.move",
+            json!({ "elements": ["W-e"], "by": ["500 mm", "0 mm"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(floor_xs(&stack).await, vec![tenths(-450), tenths(45_450)]);
+}
+
+/// The x of F-1's outer corners, each once, in grid steps.
+async fn floor_xs(stack: &Stack) -> Vec<i64> {
+    let floor = stack.record("F-1").await.unwrap();
+    let mut xs: Vec<i64> = construct_slabs::boundary_of(&floor.recipe)
+        .unwrap()
+        .corners(construct_slabs::Ring::Outer)
+        .unwrap()
+        .into_iter()
+        .map(|(_, p)| p.x)
+        .collect();
+    xs.sort_unstable();
+    xs.dedup();
+    xs
+}

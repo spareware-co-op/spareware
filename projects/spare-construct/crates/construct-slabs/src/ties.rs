@@ -21,6 +21,7 @@ use crate::boundary::{Boundary, Corner, Ring};
 use crate::error::SlabError;
 use crate::lines::crossing;
 use crate::stored::{read_length, write_length};
+use construct_model::geometry::Recipe;
 use construct_params::Length;
 use construct_solver::Point;
 use kit_core::Id;
@@ -185,4 +186,16 @@ pub fn reshaped(
     let outer = rings.next().unwrap_or_default();
     let holes: Vec<Vec<Corner>> = rings.collect();
     Boundary::from_corners(&outer, &holes)
+}
+
+/// `recipe` with a slab's ties (their stored form, [`ties_value`]) put back, or none.
+pub(crate) fn put_ties(recipe: &mut Recipe, ties: Option<Value>) {
+    match ties {
+        Some(value) => {
+            recipe.args.insert(TIES_ARG.to_owned(), value);
+        }
+        None => {
+            recipe.args.remove(TIES_ARG);
+        }
+    }
 }

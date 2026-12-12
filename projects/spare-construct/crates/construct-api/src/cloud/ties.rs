@@ -1,7 +1,8 @@
 //! Slab edges tied to walls (piece A173, plan jobs 28.12 and 28.6; construct-standard 04, read from
 //! the other program's 2027 on 12 Dec 2026): a ceiling placed by a click in a room has each edge of
-//! its outline tied to the wall it runs along (construct-slabs' `ties`), and whenever a command
-//! changes one of those walls the ceiling follows it in the same entry.
+//! its outline tied to the wall it runs along, and a floor's or a ceiling's line picked from a wall
+//! is tied to it (construct-slabs' `ties`); whenever a command changes one of those walls the floor
+//! or ceiling follows it in the same entry.
 //!
 //! - [`tied_outline`]: the ties of an outline found by the room search (`ceiling.create` and
 //!   `ceiling.boundary` with `at`): each edge on the finish face toward the room of the wall the
@@ -23,8 +24,9 @@ use construct_model::element::Element;
 use construct_regen::parameters::{At, read_context_at, read_type_at, recipe_at, type_of};
 use construct_regen::wall_plan::Layered;
 use construct_slabs::{
-    Boundary, CEILING_KIND, Point, Ring, Ties, WallTie, ceiling_shape_of, reshaped, ties_of,
-    with_ceiling_boundary, with_ceiling_ties,
+    Boundary, CEILING_KIND, FLOOR_KIND, Point, Ring, Shape, SlabError, Ties, WallTie,
+    ceiling_shape_of, reshaped, shape_of, ties_of, with_boundary, with_ceiling_boundary,
+    with_ceiling_ties, with_floor_ties,
 };
 use construct_walls::{Side, assembly_of};
 use kit_core::Id;
@@ -223,6 +225,28 @@ pub(crate) async fn still_on<T: Txn>(
     Ok(kept)
 }
 
+/// A floor's or a ceiling's whole shape, as its recipe holds it.
+fn slab_shape(record: &Element) -> Result<Shape, SlabError> {
+    if record.kind == CEILING_KIND {
+        ceiling_shape_of(&record.recipe)
+    } else {
+        shape_of(&record.recipe)
+    }
+}
+
+/// A floor's or a ceiling's record with `outline` in place of its own and its ties `ties`.
+fn with_slab_outline(
+    record: Element,
+    outline: &Boundary,
+    ties: &Ties,
+) -> Result<Element, SlabError> {
+    if record.kind == CEILING_KIND {
+        with_ceiling_boundary(record, outline).and_then(|record| with_ceiling_ties(record, ties))
+    } else {
+        with_boundary(record, outline).and_then(|record| with_floor_ties(record, ties))
+    }
+}
+
 /// Follows the walls entry's `changes` changed, as the module header says: writes each ceiling it
 /// reshapes or unties again, adding its change to `changes`. The inner error turns the command
 /// back.
@@ -257,9 +281,12 @@ pub(crate) async fn follow<T: Txn>(
         }
     }
     for (document, changed) in walls {
-        let ceilings =
+        let mut slabs =
             construct_regen::rooms::of_kind(txn, project, &document, CEILING_KIND, At::Now).await?;
-        for ceiling in ceilings {
+        slabs.extend(
+            construct_regen::rooms::of_kind(txn, project, &document, FLOOR_KIND, At::Now).await?,
+        );
+        for ceiling in slabs {
             // A ceiling the command wrote itself is as the command left it.
             if touched.contains(&ceiling.id) {
                 continue;
@@ -270,7 +297,7 @@ pub(crate) async fn follow<T: Txn>(
             if !ties.values().any(|tie| changed.contains(&tie.wall)) {
                 continue;
             }
-            let Ok(shape) = ceiling_shape_of(&ceiling.recipe) else {
+            let Ok(shape) = slab_shape(&ceiling) else {
                 continue;
             };
             let mut lines = BTreeMap::new();
@@ -289,9 +316,7 @@ pub(crate) async fn follow<T: Txn>(
                 Ok(outline) => outline,
                 Err(e) => return Ok(Err(format!("{name} follows its walls: {e}"))),
             };
-            let record = match with_ceiling_boundary(ceiling.clone(), &outline)
-                .and_then(|record| with_ceiling_ties(record, &kept))
-            {
+            let record = match with_slab_outline(ceiling.clone(), &outline, &kept) {
                 Ok(record) => record,
                 Err(e) => return Ok(Err(format!("{name} follows its walls: {e}"))),
             };

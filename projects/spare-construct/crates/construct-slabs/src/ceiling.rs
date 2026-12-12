@@ -30,7 +30,7 @@ use crate::boundary::Boundary;
 use crate::error::SlabError;
 use crate::floor::{edited, shape_of, shaped_recipe};
 use crate::shape::Shape;
-use crate::ties::{TIES_ARG, kept_on, ties_of, ties_value};
+use crate::ties::{TIES_ARG, kept_on, put_ties, ties_of, ties_value};
 use crate::tiles::Grid;
 use crate::top::Edits;
 use construct_categories::CEILINGS;
@@ -209,18 +209,6 @@ pub fn with_ceiling_top(mut record: Element, edits: Option<Edits>) -> Result<Ele
     record.recipe = ceiling_shaped_recipe(&edited(&old, edits)?, grid.as_ref());
     put_ties(&mut record.recipe, ties);
     Ok(record)
-}
-
-/// `recipe` with its edges' wall ties (piece A173, [`crate::ties`]) put back, or none.
-fn put_ties(recipe: &mut Recipe, ties: Option<serde_json::Value>) {
-    match ties {
-        Some(value) => {
-            recipe.args.insert(TIES_ARG.to_owned(), value);
-        }
-        None => {
-            recipe.args.remove(TIES_ARG);
-        }
-    }
 }
 
 /// A ceiling's record with its edges tied to walls by `ties` (piece A173): its recipe changes,

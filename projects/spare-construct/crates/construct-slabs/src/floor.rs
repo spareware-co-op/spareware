@@ -43,6 +43,7 @@ use crate::error::SlabError;
 use crate::layers::Layers;
 use crate::shape::{Shape, SlabEdge, SlopeArrow};
 use crate::square::Depths;
+use crate::ties::{TIES_ARG, Ties, kept_on, put_ties, ties_of, ties_value};
 use crate::top::Edits;
 use construct_categories::FLOORS;
 use construct_levels::{Tie, write_base};
@@ -374,7 +375,24 @@ pub fn with_boundary(mut record: Element, boundary: &Boundary) -> Result<Element
             .with_edits(old.edits().cloned())?,
         Err(_) => Shape::flat(boundary.clone()),
     };
+    // Its wall ties (piece A173) go with their edges.
+    let ties = kept_on(&ties_of(&record.recipe.args)?, shape.boundary());
     record.recipe = shaped_recipe(&shape);
+    put_ties(&mut record.recipe, ties_value(&ties));
+    Ok(record)
+}
+
+/// A floor's record with its edges tied to walls by `ties` (piece A173, [`crate::ties`]): its
+/// recipe changes, nothing else. A tie of an edge the floor has not is dropped.
+///
+/// # Errors
+/// [`SlabError::NotAFloor`] for a record that is not a floor's; any refusal of [`shape_of`].
+pub fn with_floor_ties(mut record: Element, ties: &Ties) -> Result<Element, SlabError> {
+    let shape = floor_shape(&record)?;
+    put_ties(
+        &mut record.recipe,
+        ties_value(&kept_on(ties, shape.boundary())),
+    );
     Ok(record)
 }
 
@@ -387,7 +405,9 @@ pub fn with_boundary(mut record: Element, boundary: &Boundary) -> Result<Element
 /// refusal of the edits on this boundary).
 pub fn with_top(mut record: Element, edits: Option<Edits>) -> Result<Element, SlabError> {
     let old = floor_shape(&record)?;
+    let ties = record.recipe.args.get(TIES_ARG).cloned();
     record.recipe = shaped_recipe(&edited(&old, edits)?);
+    put_ties(&mut record.recipe, ties);
     Ok(record)
 }
 
@@ -416,7 +436,9 @@ pub fn with_slope(mut record: Element, slope: Option<SlopeArrow>) -> Result<Elem
     let old = floor_shape(&record)?;
     let shape = Shape::new(old.boundary().clone(), slope, old.edges().to_vec())?
         .with_edits(old.edits().cloned())?;
+    let ties = record.recipe.args.get(TIES_ARG).cloned();
     record.recipe = shaped_recipe(&shape);
+    put_ties(&mut record.recipe, ties);
     Ok(record)
 }
 
@@ -429,7 +451,9 @@ pub fn with_edges(mut record: Element, edges: Vec<SlabEdge>) -> Result<Element, 
     let old = floor_shape(&record)?;
     let shape = Shape::new(old.boundary().clone(), old.slope().copied(), edges)?
         .with_edits(old.edits().cloned())?;
+    let ties = record.recipe.args.get(TIES_ARG).cloned();
     record.recipe = shaped_recipe(&shape);
+    put_ties(&mut record.recipe, ties);
     Ok(record)
 }
 

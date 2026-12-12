@@ -46,7 +46,9 @@
 // circle, arcs, spline and ellipses (the kernel's outline takes straight lines only for now), Pick
 // Lines, Line's Offset and Radius, the error box's More Info and Expand >>, the rest of the model
 // greyed while sketching, a picked line's ends dragged, and the flip control on a line of Edit
-// Boundary (the outline keeps no wall it was picked from).
+// Boundary. A picked line keeps its tie to its wall (piece A173): it is sent with the line, the
+// server keeps it while the line lies on that face and moves the line with the wall, and Edit
+// Boundary gives each line its edge's tie back.
 
 import { register } from '../../core/registry.js';
 import { C, say } from '../../core/state.js';
@@ -273,13 +275,16 @@ async function coreOf(piece) {
   return type?.assembly?.core ? [type.assembly.core.exterior, type.assembly.core.interior] : null;
 }
 
-/** The line `piece` gives on its interior side (its exterior when `exterior`), in the model's grid steps; null when it cannot be worked out. */
-async function pickedLine(piece, exterior) {
+/**
+ * The line `piece` gives on its interior side (its exterior when `exterior`), on its core's face
+ * (`extend`) or its finish face, `offset` millimetres into the element, in the model's grid steps;
+ * null when it cannot be worked out. By default the tool's Extend Into Wall and Offset.
+ */
+async function pickedLine(piece, exterior, extend = SK.extend, offset = Number.parseFloat(SK.offset) || 0) {
   const shapes = await maths();
   const core = await coreOf(piece);
   if (!shapes || !core) return null;
-  const offset = BigInt(toSteps(Number.parseFloat(SK.offset) || 0));
-  const answer = JSON.parse(shapes.picked_wall_line(JSON.stringify(piece.fill.recipe), JSON.stringify(core), exterior, SK.extend, offset));
+  const answer = JSON.parse(shapes.picked_wall_line(JSON.stringify(piece.fill.recipe), JSON.stringify(core), exterior, extend, BigInt(toSteps(offset))));
   if (!answer.line) {
     say(answer.failed ?? 'That wall’s line could not be worked out.');
     return null;
@@ -313,7 +318,8 @@ async function pickWallPress(event) {
   if (SK.lines.some((line) => line.wall === piece.el.id)) return; // a wall gives one line
   const ends = await pickedLine(piece, false);
   if (!ends || !active()) return;
-  const line = { id: newId('sk'), from: ends[0], to: ends[1], wall: piece.el.id, exterior: false };
+  // The line keeps its tie (piece A173): the wall, the side, the face and the offset it was picked with.
+  const line = { id: newId('sk'), from: ends[0], to: ends[1], wall: piece.el.id, exterior: false, core: SK.extend, offset: Number.parseFloat(SK.offset) || 0 };
   SK.lines.push(line);
   SK.edited = true;
   await meetJoined(line);
@@ -325,7 +331,7 @@ async function flip(id) {
   const line = SK.lines.find((one) => one.id === id);
   const piece = line?.wall && C.elements.get(line.wall);
   if (!piece) return;
-  const ends = await pickedLine(piece, !line.exterior);
+  const ends = await pickedLine(piece, !line.exterior, line.core, line.offset);
   if (!ends) return;
   Object.assign(line, { from: ends[0], to: ends[1], exterior: !line.exterior });
   SK.edited = true;
@@ -393,7 +399,13 @@ async function finish() {
     openBox({ words: answer.fault, lines: answer.lines });
     return;
   }
-  const lines = SK.lines.map(({ id, from, to }) => ({ id, from: from.map(typed), to: to.map(typed) }));
+  // A line picked from a wall is sent with its tie (piece A173): the server keeps it while the line lies on that face.
+  const lines = SK.lines.map(({ id, from, to, wall, exterior, core, offset }) => ({
+    id,
+    from: from.map(typed),
+    to: to.map(typed),
+    ...(wall ? { wall: { element: wall, exterior: Boolean(exterior), core: Boolean(core), offset: `${offset ?? 0} mm` } } : {}),
+  }));
   SK.sending = true;
   owner.finish(lines, () => {
     if (active() === owner) leave();
@@ -719,11 +731,20 @@ function editing(how) {
   EDITS.set(how.kind, how);
 }
 
-/** The lines of the placed element `piece`'s outline: each edge of each loop, named by its edge's ID, in grid steps. */
+/**
+ * The lines of the placed element `piece`'s outline: each edge of each loop, named by its edge's
+ * ID, in grid steps, with the tie its edge holds to a wall (piece A173), so Edit Boundary sends it back.
+ */
 function outlineLines(piece) {
   const loops = piece.fill?.recipe?.args?.loops ?? [];
+  const ties = piece.el.recipe?.args?.ties ?? {};
+  const mm = (stored) => Number(String(stored).split(':').pop()) / STEPS_PER_MM;
   return loops.flatMap((ring) =>
-    ring.map((corner, at) => ({ id: corner.id ?? newId('sk'), from: [...corner.at], to: [...ring[(at + 1) % ring.length].at] })),
+    ring.map((corner, at) => {
+      const line = { id: corner.id ?? newId('sk'), from: [...corner.at], to: [...ring[(at + 1) % ring.length].at] };
+      const tie = corner.id && ties[corner.id];
+      return tie ? { ...line, wall: tie.wall, exterior: tie.exterior, core: tie.core, offset: mm(tie.offset) } : line;
+    }),
   );
 }
 

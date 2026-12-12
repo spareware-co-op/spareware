@@ -545,6 +545,10 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> 
         Ok(tie) => tie,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    let line_ties = match args.lines.as_deref().map(sketch_lines::ties).transpose() {
+        Ok(ties) => ties.unwrap_or_default(),
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let sent = (args.boundary, args.lines, args.at);
     let (boundary, walls) = match outline(run, &name, &tie.level, sent).await? {
         Ok(found) => found,
@@ -567,8 +571,13 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> 
         &boundary,
         grid.as_ref(),
     );
-    // Placed by a click in a room, each edge is tied to the wall it runs along (piece A173).
-    let ties = ties::tied_outline(run.txn, run.project, run.document, &boundary, &walls).await?;
+    // Placed by a click in a room, each edge is tied to the wall it runs along; sketched, each line
+    // picked from a wall is tied to it while it lies on its face (piece A173).
+    let ties = if walls.is_empty() {
+        ties::still_on(run.txn, run.project, run.document, &boundary, &line_ties).await?
+    } else {
+        ties::tied_outline(run.txn, run.project, run.document, &boundary, &walls).await?
+    };
     let record = match with_ceiling_ties(record, &ties) {
         Ok(record) => record,
         Err(e) => return Ok(Err(why(e))),
@@ -645,15 +654,19 @@ async fn set_boundary<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Ok(None) => return Ok(Err(format!("{name} stands over no level."))),
         Err(e) => return Ok(Err(format!("{name}: {e}"))),
     };
+    let line_ties = match args.lines.as_deref().map(sketch_lines::ties).transpose() {
+        Ok(ties) => ties,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let sent = (args.boundary, args.lines, args.at);
     let (boundary, walls) = match outline(run, &name, &level, sent).await? {
         Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    // Its ties (piece A173): found again from a room's walls, or kept for each edge that still
-    // lies on its wall's face (an edge moved off it by hand is untied).
+    // Its ties (piece A173): found again from a room's walls, or those its sketch's lines carry or
+    // it held, each kept while its edge lies on its wall's face (an edge moved off it is untied).
     let ties = if walls.is_empty() {
-        let held = ties_of(&before.recipe.args).unwrap_or_default();
+        let held = line_ties.unwrap_or_else(|| ties_of(&before.recipe.args).unwrap_or_default());
         ties::still_on(run.txn, run.project, run.document, &boundary, &held).await?
     } else {
         ties::tied_outline(run.txn, run.project, run.document, &boundary, &walls).await?

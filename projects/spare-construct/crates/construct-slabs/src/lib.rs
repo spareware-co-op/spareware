@@ -100,7 +100,7 @@ pub use floor::{
     BOUNDARY_ARG, DEPTHS_ARG, EDGES_ARG, EDITED_VERSION, FACE_DEPTHS_ARG, FACES_ARG, FLOOR_KIND,
     FLOOR_OP, LAYERS_ARG, LOOPS_ARG, OP_VERSION, SHAPED_VERSION, SLOPE_ARG, TOP_ARG, TOPS_ARG,
     boundary_of, filled, floor_recipe, floor_record, is_floor, layers_arg, reads_layers, shape_of,
-    shaped_recipe, with_boundary, with_edges, with_slope, with_top,
+    shaped_recipe, with_boundary, with_edges, with_floor_ties, with_slope, with_top,
 };
 pub use floor_type::{layers_of, new_floor_type, with_layers};
 pub use layers::{FloorLayer, Function, Layers, MOST_TOTAL};

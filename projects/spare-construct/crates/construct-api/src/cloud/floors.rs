@@ -107,7 +107,8 @@ use construct_regen::parameters::{self as records, At, Context, TYPE_KIND};
 use construct_slabs::{
     Boundary, ConstraintId, EdgeProfile, FloorLayer, Function, Layers, Point, Rise, SlabEdge,
     SlabError, SlopeArrow, area, default_floor_types, floor_record, is_floor, layers_of,
-    new_floor_type, shape_of, with_boundary, with_edges, with_layers, with_slope,
+    new_floor_type, shape_of, ties_of, with_boundary, with_edges, with_floor_ties, with_layers,
+    with_slope,
 };
 use construct_types::{ElementType, TypeError, Types};
 use kit_core::Id;
@@ -749,6 +750,21 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> 
         Err(refusal) => return Ok(Err(refusal)),
     };
     let mut record = floor_record(&id, run.document, &name, &type_id, &tie, &boundary);
+    // Its sketch's lines picked from walls are tied to them (piece A173), each while it lies on
+    // its wall's face.
+    if let Some(lines) = args.lines.as_deref() {
+        let sent = match crate::cloud::sketch_lines::ties(lines) {
+            Ok(sent) => sent,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let ties =
+            crate::cloud::ties::still_on(run.txn, run.project, run.document, &boundary, &sent)
+                .await?;
+        record = match with_floor_ties(record, &ties) {
+            Ok(record) => record,
+            Err(e) => return Ok(Err(why(e))),
+        };
+    }
     // A sketch's slope arrow (piece A247): the new floor is made sloped, in the one step.
     if let Some(sent) = args.slope {
         let arrow = match slope_arrow(sent) {
@@ -825,10 +841,22 @@ async fn set_boundary<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Ok(boundary) => boundary,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let mut record = match with_boundary(before, &boundary) {
-        Ok(record) => record,
-        Err(e) => return Ok(Err(why(e))),
+    // Its ties (piece A173): those its sketch's lines carry, or those it held, each kept while
+    // its edge lies on its wall's face (an edge moved off it is untied).
+    let held = match args.lines.as_deref() {
+        Some(lines) => match crate::cloud::sketch_lines::ties(lines) {
+            Ok(sent) => sent,
+            Err(refusal) => return Ok(Err(refusal)),
+        },
+        None => ties_of(&before.recipe.args).unwrap_or_default(),
     };
+    let ties =
+        crate::cloud::ties::still_on(run.txn, run.project, run.document, &boundary, &held).await?;
+    let mut record =
+        match with_boundary(before, &boundary).and_then(|record| with_floor_ties(record, &ties)) {
+            Ok(record) => record,
+            Err(e) => return Ok(Err(why(e))),
+        };
     // A sketch is the whole of what Edit Boundary shows (piece A247): its slope arrow, or none,
     // is the floor's slope.
     if sketched {
