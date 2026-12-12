@@ -128,7 +128,8 @@ const oeDraw = async (y, height, known) => {
   // The wall runs between the points the wall tool took (a point of something drawn within the snaps'
   // reach can hold a click a few millimetres off the one aimed at): the first as the tool holds it
   // after the click (bare paper shows no snap mark), the second as its snap mark shows it, on one
-  // level line 3000 mm long, within 5 mm of the point aimed at.
+  // level line 3000 mm long, within the snaps' reach of the point aimed at (ten pixels of 3 mm or
+  // less, as it is clicked zoomed in: an apparent intersection 25 mm off has held it).
   const marks = [await cwClickZoomed([oeX, y])];
   const held = await anna.evaluate(() => S.pend);
   marks.push(await cwClickZoomed([oeX + 3000, y]));
@@ -139,8 +140,8 @@ const oeDraw = async (y, height, known) => {
     ats.every(Boolean) &&
       Math.abs(ats[0][1] - ats[1][1]) < 0.01 &&
       Math.abs(ats[1][0] - ats[0][0] - 3000) < 0.01 &&
-      Math.abs(ats[0][0] - oeX) <= 5 &&
-      Math.abs(ats[0][1] - y) <= 5,
+      Math.abs(ats[0][0] - oeX) <= 30 &&
+      Math.abs(ats[0][1] - y) <= 30,
     `the wall ${height} high is drawn on one level line 3000 mm long, where Anna aimed (${JSON.stringify(marks)})`,
   );
   const want = [...ats[0], ...ats[1]];
