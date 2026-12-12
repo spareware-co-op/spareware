@@ -173,10 +173,25 @@ await anna.waitForSelector('#pv-side select[data-key="dim-layout"]');
 check((await anna.locator('#pv-side select[data-key="dim-layout"]').inputValue()) === 'horizontal', 'the dimension tool offers a horizontal dimension to begin with');
 const pickAt = async (page, id, fraction) => {
   const found = await box(page, id);
-  await page.mouse.click(found.x + found.width * fraction, found.y + found.height / 2);
+  const at = [found.x + found.width * fraction, found.y + found.height / 2];
+  await page.mouse.click(...at);
+  return { at: at.map(Math.round), box: [found.x, found.y, found.width, found.height].map(Math.round) };
 };
-await pickAt(anna, dimWallA, 0.85);
-await anna.waitForSelector('#pv-canvas g.dim-pick[data-pick="0"]');
+const dimFirstPick = await pickAt(anna, dimWallA, 0.85);
+await anna.waitForSelector('#pv-canvas g.dim-pick[data-pick="0"]').catch(async (error) => {
+  // What the click met, so a miss says why (diagnostics only).
+  const seen = await anna.evaluate(
+    ([x, y, id]) => ({
+      under: document.elementsFromPoint(x, y).slice(0, 4).map((el) => `${el.localName}.${String(el.className?.baseVal ?? el.className)} in ${el.closest('[data-id]')?.dataset.id ?? 'nothing'}`),
+      tool: S.tool,
+      built: Boolean(window.spare.elements.get(id)?.shape),
+      picks: document.querySelector('#pv-side [data-dim-picks]')?.textContent ?? null,
+      notice: document.getElementById('toast-m')?.textContent ?? '',
+    }),
+    [...dimFirstPick.at, dimWallA],
+  );
+  throw new Error(`FAILED: a click on ${dimWallA} picks it for the dimension (${error.message.split(String.fromCharCode(10))[0]}; clicked ${JSON.stringify(dimFirstPick)}; ${JSON.stringify(seen)})`);
+});
 await pickAt(anna, dimWallB, 0.15);
 await anna.waitForSelector('#pv-canvas g.dim-pick[data-pick="1"]');
 const picked = await anna.locator('#pv-side [data-dim-picks] li').allTextContents();
