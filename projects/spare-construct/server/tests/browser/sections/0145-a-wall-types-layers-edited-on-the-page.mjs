@@ -168,11 +168,30 @@ check(
     wtSent.assembly.wrap?.ends === 'exterior',
   "its second layer is the 10 mm substrate at its own priority 1 (the finish keeps its function's), wrapping, outside the core, and it wraps at its ends on the exterior",
 );
-await ben.waitForFunction(
-  ([id, count]) => document.querySelectorAll(`g.element[data-id="${id}"] polygon.part`).length === count,
-  [wtWall, 4],
-);
-pass("Ben's page draws the wall again in its four layers");
+// Each layer is drawn as the engine builds it: the stand-in a part a layer; the kernel a layer that
+// turns round the wall's free ends as its strip and a turn at each end (its suite's
+// a_wall_wraps_at_its_free_ends_and_its_inserts), so the finish and the substrate on the exterior
+// are three parts each and the concrete and the inner finish one: eight.
+const wtDrawn = (page) =>
+  page.evaluate((id) => [...document.querySelectorAll(`g.element[data-id="${id}"] polygon.part`)].map((p) => p.dataset.function), wtWall);
+const wtWant = process.env.STACK_GEOMETRY === 'kernel'
+  ? { finish: 4, substrate: 3, structure: 1 }
+  : { finish: 2, substrate: 1, structure: 1 };
+await ben
+  .waitForFunction(
+    ([id, want]) => {
+      const drawn = [...document.querySelectorAll(`g.element[data-id="${id}"] polygon.part`)].map((p) => p.dataset.function);
+      const tally = {};
+      for (const f of drawn) tally[f] = (tally[f] ?? 0) + 1;
+      return JSON.stringify(Object.entries(tally).sort()) === JSON.stringify(Object.entries(want).sort());
+    },
+    [wtWall, wtWant],
+  )
+  .catch(async (error) => {
+    console.log(`      Ben's page draws the parts: ${JSON.stringify(await wtDrawn(ben))}`);
+    throw error;
+  });
+pass("Ben's page draws the wall again in its four layers, each as the engine builds it, and nothing else");
 
 // The wrapping at each end of the chosen wall, by the marks by its ends.
 const wtGrips = `#pv-canvas g.wall-grips[data-grips="${wtWall}"]`;
