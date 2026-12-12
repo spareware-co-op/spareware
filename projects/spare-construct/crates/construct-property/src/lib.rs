@@ -910,7 +910,8 @@ fn meet(a: Point, b: Point, c: Point, d: Point) -> bool {
         orient(c, d, a),
         orient(c, d, b),
     );
-    if o1 * o2 < 0 && o3 * o4 < 0 {
+    // Each sign is -1, 0 or 1: a product of -1 is two ends on either side, strictly.
+    if o1 * o2 == -1 && o3 * o4 == -1 {
         return true;
     }
     (o1 == 0 && within(a, b, c))

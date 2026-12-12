@@ -1070,6 +1070,31 @@ fn lengths_are_the_nearest_step() {
         half.gap().perimeter,
         Length::from_steps(128_000_002 + 201_061_933)
     );
+    // Radius 64,000,002: pi r = 201,061,936.11 steps, rounded down to 201,061,936.
+    let radius = 64_000_002;
+    let half = PropertyLine::new(
+        Point { x: 0, y: 0 },
+        Form::Sketch(vec![
+            line(Point {
+                x: 2 * radius,
+                y: 0,
+            }),
+            Side {
+                to: Point { x: 0, y: 0 },
+                arc: Some(Arc {
+                    radius: Length::from_steps(radius),
+                    turn: Turn::Left,
+                    large: false,
+                }),
+            },
+        ]),
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(
+        half.gap().perimeter,
+        Length::from_steps(128_000_004 + 201_061_936)
+    );
 }
 
 #[test]
