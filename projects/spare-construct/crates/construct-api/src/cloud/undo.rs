@@ -16,7 +16,10 @@
 //! `parameter.bind` that rewrote the table and every type of its categories is undone at once. A
 //! run of `element.move` entries of one element, with no other entry of that person in that
 //! document between, is one step: a drag sends a move every few milliseconds after the claim it
-//! starts with, and the claim of the next drag ends the run.
+//! starts with, and the claim of the next drag ends the run. So is a site's import: a
+//! `site.create` and the `site.points` and `site.breaklines` entries of that site after it, with
+//! no other entry of that person in that document between (the page sends a survey of more than
+//! 50,000 points or segments in parts, one entry each), so one undo takes the whole import back.
 //!
 //! **Order.** Each person has their own. Ordinary steps and redos go on their undo order, and
 //! an undo takes the last off; undos go on their redo order, a redo takes the last off, and an
@@ -84,6 +87,10 @@ pub const CANNOT: &str = "That can't be undone: ";
 
 /// The move command, whose runs are one step.
 const MOVE: &str = "element.move";
+/// The command that makes a site, which begins an import's run.
+const SITE_CREATE: &str = "site.create";
+/// The commands that send an import's further parts, each joining the run of its site.
+const SITE_PARTS: [&str; 2] = ["site.points", "site.breaklines"];
 /// How many log entries are read at a time, going back.
 const WINDOW: u64 = 128;
 
@@ -149,17 +156,65 @@ pub enum Which {
 /// The entries to reverse, and who last changed each piece after them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
-    /// The step's entries, in log order: one, or a run of moves.
+    /// The step's entries, in log order: one, a run of moves, or a site's import.
     pub entries: Vec<Entry>,
     /// For each piece, the author of the newest later entry by someone else that changed it.
     pub changed_by: BTreeMap<Id, Id>,
 }
 
-/// A run of moves of one element, open while reading back.
+/// What a run of entries that is one step is of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Of {
+    /// Moves of one element.
+    Moves(Id),
+    /// An import's parts of one site, read back to the `site.create` that began it.
+    Import(Id),
+}
+
+/// A run of entries that is one step, open while reading back.
 struct Run {
-    element: Id,
+    of: Of,
     /// Whether the run is the step being looked for, or one an undo has already taken.
     wanted: bool,
+}
+
+/// The site an import entry names, and whether it begins the import (`site.create`) or sends a
+/// further part of it.
+fn imported(entry: &Entry) -> Option<(Id, bool)> {
+    let begins = entry.cmd == SITE_CREATE;
+    if !begins && !SITE_PARTS.contains(&entry.cmd.as_str()) {
+        return None;
+    }
+    let site = entry
+        .args
+        .get("element")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|text| Id::parse(text).ok())?;
+    Some((site, begins))
+}
+
+/// The run an entry opens when read back: moves of the element it moved, or the import of the
+/// site it sent a further part of. A `site.create` read first is a step of its own.
+fn opens(entry: &Entry) -> Option<Of> {
+    if let Some(element) = moved(entry) {
+        return Some(Of::Moves(element.clone()));
+    }
+    match imported(entry) {
+        Some((site, false)) => Some(Of::Import(site)),
+        _ => None,
+    }
+}
+
+/// Whether an entry, read back, joins the open run `of`, and whether it is the run's first entry
+/// (a `site.create`, before which the run reads nothing more).
+fn joins(entry: &Entry, of: &Of) -> Option<bool> {
+    match of {
+        Of::Moves(element) => (moved(entry) == Some(element)).then_some(false),
+        Of::Import(site) => match imported(entry) {
+            Some((named, begins)) if named == *site => Some(begins),
+            _ => None,
+        },
+    }
 }
 
 /// Whether an entry is a change at all: an undo or a redo always is, so each person's orders stay
@@ -218,9 +273,19 @@ pub async fn find<R: Reader>(
                 continue;
             }
             if let Some(open) = &run {
-                if moved(&entry) == Some(&open.element) {
-                    if open.wanted {
+                if let Some(first) = joins(&entry, &open.of) {
+                    let wanted = open.wanted;
+                    if wanted {
                         taken.insert(0, entry);
+                    }
+                    if first {
+                        if wanted {
+                            return Ok(Some(Found {
+                                entries: taken,
+                                changed_by,
+                            }));
+                        }
+                        run = None;
                     }
                     continue;
                 }
@@ -239,19 +304,13 @@ pub async fn find<R: Reader>(
                 (Which::Undo, UNDO) | (Which::Redo, REDO) => depth = depth.saturating_add(1),
                 (Which::Redo, UNDO) | (Which::Undo, _) if depth > 0 => {
                     depth = depth.saturating_sub(1);
-                    if let Some(element) = moved(&entry) {
-                        run = Some(Run {
-                            element: element.clone(),
-                            wanted: false,
-                        });
+                    if let Some(of) = opens(&entry) {
+                        run = Some(Run { of, wanted: false });
                     }
                 }
                 (Which::Redo, UNDO) | (Which::Undo, _) => {
-                    if let Some(element) = moved(&entry) {
-                        run = Some(Run {
-                            element: element.clone(),
-                            wanted: true,
-                        });
+                    if let Some(of) = opens(&entry) {
+                        run = Some(Run { of, wanted: true });
                         taken.push(entry);
                     } else {
                         return Ok(Some(Found {

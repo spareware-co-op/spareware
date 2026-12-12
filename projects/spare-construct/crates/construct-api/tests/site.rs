@@ -2094,3 +2094,54 @@ async fn a_new_cell_size_keeps_the_breaklines() {
             .contains_key("breaks")
     );
 }
+
+/// A site's import is one step: the `site.create` and the `site.points` and `site.breaklines`
+/// parts of that site sent right after it are taken back by one undo and put back by one redo. An
+/// entry of the same person between them ends the run: the parts after it are a step of their own.
+#[tokio::test]
+async fn an_import_sent_in_parts_is_undone_in_one_step() {
+    let stack = Stack::new().await;
+    let before = stack.rows("piece").await;
+    let made = json!({ "element": "S-1", "name": "Site", "points": hill() });
+    stack.edit("site.create", made.clone()).await.unwrap();
+    let more = json!({ "element": "S-1", "points": [at(1000, 1000, 250), at(9000, 3000, 100)] });
+    stack.edit("site.points", more.clone()).await.unwrap();
+    let kerb = json!({ "element": "S-1", "lines": [[corner(6000, 0), corner(3000, 3000)]] });
+    stack.edit("site.breaklines", kerb.clone()).await.unwrap();
+    let after = stack.rows("piece").await;
+    assert_eq!(
+        stack.state("anna").await.undo.map(|step| step.cmd),
+        Some("site.breaklines".to_owned())
+    );
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(
+        stack.rows("piece").await,
+        before,
+        "one undo takes the import back"
+    );
+    // What is left to undo is the document's own making: its levels.
+    assert_eq!(
+        stack.state("anna").await.undo.map(|step| step.cmd),
+        Some("level.create".to_owned())
+    );
+    stack.edit("edit.redo", json!({})).await.unwrap();
+    assert_eq!(stack.rows("piece").await, after, "one redo puts it back");
+
+    // Another site's parts, or another entry of the same person, end the run.
+    let stack = Stack::new().await;
+    stack.edit("site.create", made).await.unwrap();
+    let made = stack.rows("piece").await;
+    let args = json!({ "level": "L-2", "name": "Second", "elevation": "6 m" });
+    stack.edit("level.create", args).await.unwrap();
+    let levelled = stack.rows("piece").await;
+    stack.edit("site.points", more).await.unwrap();
+    stack.edit("site.breaklines", kerb).await.unwrap();
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(
+        stack.rows("piece").await,
+        levelled,
+        "the parts after the level are one step"
+    );
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(stack.rows("piece").await, made, "then the level");
+}
