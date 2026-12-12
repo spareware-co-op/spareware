@@ -25,8 +25,18 @@ await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector(wallTypeField);
 await anna.locator(wallTypeField).selectOption({ label: 'Concrete 200' });
+// The corner wall starts on the first wall's end, snapped onto it as the pointer comes to it (the
+// first wall's free first click put it a part of a millimetre off a round number): the two ends are
+// one point, exactly, as a later drag of that end needs.
 const cornerStart = await onPlan(anna, 5000, 9500);
 const cornerEnd = await onPlan(anna, 5000, 10300);
+await anna.mouse.move(cornerStart.x + 4, cornerStart.y + 4);
+await anna.mouse.move(cornerStart.x, cornerStart.y, { steps: 3 });
+await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+const cornerMark = await anna.evaluate(() => {
+  const mark = document.querySelector('#pv-canvas g.snap-mark');
+  return mark ? `${mark.dataset.snap} at ${mark.dataset.at}` : 'no snap mark';
+});
 await anna.mouse.click(cornerStart.x, cornerStart.y);
 await anna.mouse.click(cornerEnd.x, cornerEnd.y);
 await anna.keyboard.press('Escape');
@@ -34,6 +44,11 @@ const secondWall = (first) =>
   [...window.spare.elements.values()].find((p) => p.el.props['@type'] === 'wall-concrete-200' && p.el.id !== first)?.el.id;
 await ben.waitForFunction(secondWall, layeredId);
 const cornerId = await ben.evaluate(secondWall, layeredId);
+const [firstEnd, cornerFirst] = await ben.evaluate(
+  ([a, b]) => [JSON.stringify(window.spare.elements.get(a).el.recipe.args.end), JSON.stringify(window.spare.elements.get(b).el.recipe.args.start)],
+  [layeredId, cornerId],
+);
+check(firstEnd === cornerFirst, `the corner wall starts exactly on the first wall's end, ${firstEnd} (${cornerMark}; it starts at ${cornerFirst})`);
 await until(
   async () => await filledByServer(layeredId),
   (text) => text !== freeEnd,

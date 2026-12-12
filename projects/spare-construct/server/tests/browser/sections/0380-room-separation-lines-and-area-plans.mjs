@@ -157,11 +157,29 @@ for (const page of [anna, ben]) {
 
 // Anna draws three boundary lines of a 10 m by 6 m rectangle inside the building's footprint.
 const boundaryLines = () => [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line').length;
+// The area is enclosed only when the lines meet exactly, and a free click lands where the pointer is:
+// each corner is clicked on a crossing of grid lines the server puts there, as the pointer comes to
+// it (the snap marked first), and the grid lines go once the four lines are drawn.
+const abGrids = [
+  ['G-ab0', 'AB0', [1000, 0], [1000, 8000]],
+  ['G-ab1', 'AB1', [11000, 0], [11000, 8000]],
+  ['G-ab2', 'AB2', [0, 1000], [12000, 1000]],
+  ['G-ab3', 'AB3', [0, 7000], [12000, 7000]],
+];
+await anna.evaluate((grids) => {
+  for (const [grid, name, [x0, y0], [x1, y1]] of grids) window.spare.edit('grid.create', { grid, name, x0: `${x0} mm`, y0: `${y0} mm`, x1: `${x1} mm`, y1: `${y1} mm` });
+}, abGrids);
+for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), abGrids);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const abClick = async (page, x, y) => {
+  const at = await onPlan(page, x, y);
+  await page.mouse.move(at.x, at.y, { steps: 3 });
+  await page.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+  await page.mouse.click(at.x, at.y);
+};
 const drawBoundary = async (page, from, to, count) => {
-  const a = await onPlan(page, ...from);
-  await page.mouse.click(a.x, a.y);
-  const b = await onPlan(page, ...to);
-  await page.mouse.click(b.x, b.y);
+  await abClick(page, ...from);
+  await abClick(page, ...to);
   await anna.waitForFunction((n) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line').length === n, count);
   await ben.waitForFunction((n) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line').length === n, count);
 };
@@ -176,6 +194,10 @@ await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="archit
 await ben.waitForSelector('#pv-side [data-line-sketch="empty"]');
 await drawBoundary(ben, [1000, 7000], [1000, 1000], 4);
 await ben.keyboard.press('Escape');
+await anna.evaluate((grids) => {
+  for (const [grid] of grids) window.spare.edit('grid.delete', { grid });
+}, abGrids);
+for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => !document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), abGrids);
 const areaLineIds = await ben.evaluate(() => [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line').map((p) => p.el.id));
 for (const page of [anna, ben]) {
   check((await page.locator('#pv-canvas line.area-line').count()) === 4, 'the area plan draws the four boundary lines');

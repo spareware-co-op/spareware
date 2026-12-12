@@ -189,9 +189,7 @@ fn a_record_that_is_not_as_written_is_refused_never_repaired() {
     refused(read_changed(|r| r.kind = "level".to_owned()));
     refused(read_changed(|r| r.recipe.op_version = 2));
     refused(read_changed(|r| r.level = 3));
-    refused(read_changed(|r| {
-        r.placement = Placement { x: 1, y: 0, z: 0 }
-    }));
+    refused(read_changed(|r| r.placement = Placement::from_mm(1, 0, 0)));
     refused(read_changed(|r| {
         r.references.push(Reference {
             doc: None,

@@ -7,7 +7,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, clearProblems, manage, plural, problem } from '../../core/problems.js';
-import { queueDraw, snap, toModel } from '../../core/plan.js';
+import { queueDraw, toModel } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 
 // --- A slab's shape edits, written once ---
 // A selected floor's, ceiling's or flat roof's palette edits its top face: a point clicked in the
@@ -171,7 +173,7 @@ export function slabShape(config) {
   function click(event) {
     const pick = PICK.now;
     const at = toModel(event);
-    const point = [snap(at.x), snap(at.y)].map((v) => `${v} mm`);
+    const point = snapped(at).map(typedMm);
     if (pick.what === 'point') {
       PICK.now = null;
       manage(cmd('point'), { element: pick.element, at: point, height: tool.height }, topKey);

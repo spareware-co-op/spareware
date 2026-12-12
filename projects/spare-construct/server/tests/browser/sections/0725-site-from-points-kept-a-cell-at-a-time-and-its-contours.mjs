@@ -53,12 +53,13 @@ const stAgrees = (page, id, want) =>
   );
 // The server's tiles of the site, by their kind.
 const stServerTiles = async (site) => Object.keys((await asAnna('kind/site.tile')).pieces).filter((id) => id.startsWith(`${site}.t.`));
-// The row of the selected tile's cell that holds the point at x, y (millimetres), once the palette lists it.
+// The row of the selected tile's cell that holds the point at x, y (millimetres, to within half of
+// one: the server keeps lengths in its own steps), once the palette lists it.
 const stRow = (x, y) =>
   anna.waitForFunction(
     ([px, py]) => {
       const points = window.spare.sitePanel.points;
-      const k = points?.findIndex(([a, b]) => a === px * 6400 && b === py * 6400) ?? -1;
+      const k = points?.findIndex(([a, b]) => Math.abs(a / 6400 - px) < 0.5 && Math.abs(b / 6400 - py) < 0.5) ?? -1;
       return k >= 0 && document.querySelector(`#pv-side input[data-key="site-point:${k}:elevation"]`) ? k : false;
     },
     [x, y],
@@ -105,6 +106,11 @@ for (const [x, y] of stCorners) await clickModel(anna, x, y);
 await stType('site-tool-elevation', '3 m');
 await clickModel(anna, stX, stY);
 await anna.waitForFunction(() => window.spare.siteTool.picks.length === 5);
+// The middle point as the tool took it: clicked after the last corner, it is held by the snaps'
+// steps of length from that corner (4243 mm off on the slant), so it lies near the middle aimed at,
+// not on it; the rows and checks below follow the point taken.
+const stMid = await anna.evaluate(() => [window.spare.siteTool.picks[4].x, window.spare.siteTool.picks[4].y]);
+check(Math.hypot(stMid[0] - stX, stMid[1] - stY) <= 100, `the middle point is taken within 100 mm of the middle of the square (${stMid.join(', ')} for ${stX}, ${stY})`);
 // Each click is drawn on the next frame, so the points are waited for, not counted at once.
 await until(() => anna.locator('#pv-canvas circle.site-sketch').count(), (n) => n === 5, "Anna's five clicks are drawn as points before the site is made");
 pass("Anna's five clicks are drawn as points before the site is made");
@@ -171,12 +177,12 @@ pass(`Anna halves the contour interval: both pages draw the server's ${stHalf.al
 
 // The middle point lowered to 2 m: the tile's record is as it was, and both pages draw the
 // server's contours.
-const stMiddle = await stRow(stX, stY);
+const stMiddle = await stRow(...stMid);
 await stType(`site-point:${stMiddle}:elevation`, '2000 mm');
 const stLow = await until(() => stFilled(stTile), (got) => got.all.length < stHalf.all.length, 'the server fills the tile with its lower middle');
 await stAgrees(anna, stTile, stLow);
 await stAgrees(ben, stTile, stLow);
-await anna.waitForFunction(([px, py]) => window.spare.sitePanel.points?.some(([a, b, z]) => a === px * 6400 && b === py * 6400 && z === 2000 * 6400), [stX, stY]);
+await anna.waitForFunction(([px, py]) => window.spare.sitePanel.points?.some(([a, b, z]) => Math.abs(a / 6400 - px) < 0.5 && Math.abs(b / 6400 - py) < 0.5 && z === 2000 * 6400), stMid);
 pass("Anna lowers the middle point to 2 m: both pages draw the server's contours, and her palette holds it");
 
 // A point added in the palette's last row, and taken off again by its Delete.

@@ -782,7 +782,7 @@ fn bare(id: &Id, document: &Id, kind: &str, name: &str, recipe: Recipe) -> Eleme
         kind: kind.to_owned(),
         name: name.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe,
         props: BTreeMap::new(),
         references: Vec::new(),

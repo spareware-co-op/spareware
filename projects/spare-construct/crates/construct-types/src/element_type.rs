@@ -16,7 +16,7 @@ use kit_core::Id;
 use std::collections::BTreeSet;
 
 /// Where a type record sits: it has no shape, so nowhere.
-const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+const NO_PLACEMENT: Placement = Placement::ORIGIN;
 
 /// A type name as kept: trimmed, and never empty.
 pub(crate) fn clean_name(name: &str) -> Result<String, TypeError> {

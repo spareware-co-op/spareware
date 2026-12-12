@@ -41,6 +41,46 @@ await cwHome(ben);
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
 await anna.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
 await ben.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+// The section works on the ground right of the building, about x 11 to 16 m and y 0 to 9.5 m. Fitted,
+// the plan also shows what earlier sections drew tens of metres off, so a pixel is long and the
+// snaps' ten pixels reach over a metre: a click takes whatever point is there. Each page pans that
+// ground to the plan's middle (a middle drag) and zooms in with the wheel as far as it still fits.
+const mdGround = [[11000, -500], [16000, 9500]];
+const mdZoomTo = async (page) => {
+  await page.evaluate(() => document.activeElement?.blur());
+  const pane = await page.locator('#pv-canvas').boundingBox();
+  const middle = { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 };
+  const centre = [(mdGround[0][0] + mdGround[1][0]) / 2, (mdGround[0][1] + mdGround[1][1]) / 2];
+  for (let drags = 0; drags < 20; drags += 1) {
+    const at = await onPlan(page, ...centre);
+    const [dx, dy] = [at.x - middle.x, at.y - middle.y];
+    if (Math.abs(dx) < 20 && Math.abs(dy) < 20) break;
+    const step = Math.min(1, (0.4 * Math.min(pane.width, pane.height)) / Math.hypot(dx, dy));
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(middle.x - dx * step, middle.y - dy * step, { steps: 6 });
+    await page.mouse.up({ button: 'middle' });
+  }
+  const fits = async () => {
+    const [a, b] = [await onPlan(page, ...mdGround[0]), await onPlan(page, ...mdGround[1])];
+    const inside = (p) => p.x > pane.x + 30 && p.x < pane.x + pane.width - 30 && p.y > pane.y + 30 && p.y < pane.y + pane.height - 30;
+    return inside(a) && inside(b);
+  };
+  const scale = () => page.evaluate(() => Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a));
+  const there = await onPlan(page, ...centre);
+  await page.mouse.move(there.x, there.y);
+  for (let notches = 0; notches < 40 && (await fits()); notches += 1) {
+    const was = await scale();
+    await page.mouse.wheel(0, -100);
+    await page.waitForFunction((before) => Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) > before, was);
+  }
+  if (!(await fits())) {
+    const was = await scale();
+    await page.mouse.wheel(0, 100);
+    await page.waitForFunction((before) => Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) < before, was);
+  }
+};
+for (const page of [anna, ben]) await mdZoomTo(page);
 const mdCanvas = await boxOf(anna.locator('#pv-canvas svg'), 'the plan');
 const mdEdge = await onPlan(anna, 14000, 2000);
 check(mdEdge.x < mdCanvas.x + mdCanvas.width - 20 && mdEdge.x > mdCanvas.x, "the ground the section draws on is on Anna's plan");
@@ -48,11 +88,31 @@ const mdKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
-const mdFrom = await onPlan(anna, 12600, 2000);
-const mdTo = await onPlan(anna, 14400, 2000);
-await anna.mouse.click(mdFrom.x, mdFrom.y);
-await anna.mouse.click(mdTo.x, mdTo.y);
+// The section reads the wall exactly where it runs (12600, 2000 to 14400, 2000): a free click lands
+// where the pointer is, or on a snap in reach, so each end is clicked on a crossing of grid lines the
+// server puts there, as the pointer comes to it; the grid lines go once the wall is drawn.
+const mdGrids = [
+  ['G-md0', 'MD0', [12600, 1000], [12600, 3000]],
+  ['G-md1', 'MD1', [14400, 1000], [14400, 3000]],
+  ['G-md2', 'MD2', [12000, 2000], [15000, 2000]],
+];
+await anna.evaluate((grids) => {
+  for (const [grid, name, [x0, y0], [x1, y1]] of grids) window.spare.edit('grid.create', { grid, name, x0: `${x0} mm`, y0: `${y0} mm`, x1: `${x1} mm`, y1: `${y1} mm` });
+}, mdGrids);
+for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), mdGrids);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+for (const [x, y] of [[12600, 2000], [14400, 2000]]) {
+  const at = await onPlan(anna, x, y);
+  await anna.mouse.move(at.x, at.y, { steps: 3 });
+  await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+  await anna.mouse.click(at.x, at.y);
+}
 await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+await anna.evaluate((grids) => {
+  for (const [grid] of grids) window.spare.edit('grid.delete', { grid });
+}, mdGrids);
+for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => !document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), mdGrids);
 
 // A wall's line in the model, in millimetres, from the recipe the server filled for it.
 const mdLine = (page, id) =>
@@ -236,8 +296,11 @@ pass('one redo puts the whole ring back, and a second undo takes it away again, 
 // Copy: a base point and a target, 3 m down the plan; the copy brings its own door.
 await mdPick(anna, mdWall);
 await mdTool(anna, 'copy');
-await mdClick(anna, 12000, 2600);
-await mdClick(anna, 12000, 5600);
+// On bare ground (x 15 m, clear of the seed's wall W-104, whose face at x 12025 a click at x 12000
+// snapped to): the target is a step of the length increments straight down from the base, 3 m
+// exactly, wherever the base lands.
+await mdClick(anna, 15000, 2600);
+await mdClick(anna, 15000, 5600);
 const mdCopyLine = [mdTurned[0], mdTurned[1] + 3000, mdTurned[2], mdTurned[3] + 3000];
 const mdCopy = await mdWallAt(ben, mdKnownTurn, mdCopyLine);
 const mdCopyDoor = await mdDoorOn(ben, mdCopy);
@@ -290,13 +353,26 @@ await mdTool(anna, 'mirror');
 await anna.locator(mdField('axis')).selectOption('draw');
 await anna.locator(mdField('keep')).uncheck();
 const mdCount = await ben.evaluate(() => window.spare.elements.size);
-await mdClick(anna, 12100, 3000);
-await mdClick(anna, 12100, 4000);
+// The axis is x 12100 exactly (the check flips about it), 75 mm off the seed wall W-104's face: a
+// grid line the server puts along it holds both clicks on it (each takes the nearest point of the
+// line under it), and it goes once the mirror is done.
+await anna.evaluate(() => window.spare.edit('grid.create', { grid: 'G-mdx', name: 'MDX', x0: '12100 mm', y0: '2000 mm', x1: '12100 mm', y1: '5000 mm' }));
+for (const page of [anna, ben]) await page.waitForSelector('#pv-canvas g.datum[data-datum="G-mdx"]');
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+// Each axis click zoomed in about it (a pixel 3 mm or less): at the ground's zoom the pointer 75 mm
+// off W-104 still hovers the wall, and the hovered element's points come first, so its face would
+// take the click. Then back to the zoom fitted to the section's ground.
+for (const end of [[12100, 3000], [12100, 4000]]) await cwClickZoomed(end);
+await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForTimeout(300);
+await mdZoomTo(anna);
 const mdFlip = ([x, y]) => [24200 - x, y];
 const mdFlippedLine = [...mdFlip([mdMirroredLine[0], mdMirroredLine[1]]), ...mdFlip([mdMirroredLine[2], mdMirroredLine[3]])];
 await mdLineIs(mdMirror, mdFlippedLine, 'the wall mirrored in place');
 check((await ben.evaluate(() => window.spare.elements.size)) === mdCount, 'a mirror that does not keep the original makes nothing new');
 await mdBodiesMatch([mdMirror, mdMirrorDoor], 'after the mirror in place');
+await anna.evaluate(() => window.spare.edit('grid.delete', { grid: 'G-mdx' }));
+for (const page of [anna, ben]) await page.waitForSelector('#pv-canvas g.datum[data-datum="G-mdx"]', { state: 'detached' });
 
 // Move, by a typed distance and angle: 500 mm straight up the plan.
 await mdPick(anna, mdMirror, 0.92);
@@ -313,8 +389,12 @@ await mdPick(anna, mdMirror, 0.92);
 await mdTool(anna, 'array');
 await anna.locator(mdField('mode')).selectOption('linear');
 await anna.locator(mdField('count')).fill('3');
-await mdClick(anna, 12000, 8800);
-await mdClick(anna, 12000, 8200);
+// On bare ground (clear of the seed's walls W-102 and W-104), each pick zoomed in about it (so no snap
+// is in reach): the second is a step of the increments straight down from the first, 600 mm exactly.
+for (const pick of [[15000, 8800], [15000, 8200]]) await cwClickZoomed(pick);
+await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForTimeout(300);
+await mdZoomTo(anna);
 const mdRowLines = [1, 2].map((k) => [mdMovedLine[0], mdMovedLine[1] - 600 * k, mdMovedLine[2], mdMovedLine[3] - 600 * k]);
 const mdKnownAll = [...mdKnownCopy, mdMirror, mdMirrorDoor];
 const mdRowWalls = [];
@@ -330,3 +410,7 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, the moved, copied, turned, mirrored and arrayed walls' and doors' included, matches the server's`);
 }
 await shot(ben, 'ben-modify-done');
+// Both plans go back to the zoom fitted to the whole plan, as the section found them, so the next
+// section's points are on the plan.
+for (const page of [anna, ben]) await page.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForTimeout(300);

@@ -3,7 +3,9 @@
 import { register } from '../../core/registry.js';
 import { C, say } from '../../core/state.js';
 import { canEdit, manage, newId } from '../../core/problems.js';
-import { queueDraw, snap, toModel } from '../../core/plan.js';
+import { queueDraw, toModel } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { around } from '../../core/shapes.js';
 import { lined, viewing } from './sectionview.js';
 
@@ -68,7 +70,7 @@ function place(at) {
     say('Open a model in your team’s WIP to add to it.');
     return;
   }
-  const point = [snap(at.x), snap(at.y)];
+  const point = snapped(at, { from: S.pend });
   if (!S.pend) {
     S.pend = point;
     T.preview = point;
@@ -93,8 +95,8 @@ function place(at) {
       name: nextName('Section'),
       look: T.look,
       depth,
-      from: { x: `${a[0]} mm`, y: `${a[1]} mm` },
-      to: { x: `${b[0]} mm`, y: `${b[1]} mm` },
+      from: { x: typedMm(a[0]), y: typedMm(a[1]) },
+      to: { x: typedMm(b[0]), y: typedMm(b[1]) },
     },
     'new-section',
   );
@@ -103,7 +105,7 @@ function place(at) {
 window.addEventListener('pointermove', (event) => {
   if (S.tool !== 'section' || !S.pend || !$('#pv-canvas svg')) return;
   const at = toModel(event);
-  T.preview = [snap(at.x), snap(at.y)];
+  T.preview = snapped(at, { from: S.pend });
   queueDraw();
 });
 

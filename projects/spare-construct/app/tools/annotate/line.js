@@ -6,7 +6,8 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
-import { heldClaim, hint, queueDraw, snap } from '../../core/plan.js';
+import { heldClaim, hint, queueDraw } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
 import { typedLength } from '../architecture/grid.js';
 import { DL, annotateButton, band, pointOf, registerKind, registerSketch, styleSelect, typedPoint } from './detail.js';
 
@@ -58,7 +59,7 @@ function placeLine(at) {
     say('Open a plan view in the project browser first: a detail line belongs to one view.');
     return;
   }
-  LN.picks.push([snap(at.x), snap(at.y)]);
+  LN.picks.push(snapped(at, { from: LN.picks.at(-1) }));
   if (LN.picks.length === need()) {
     const [a, b, c] = LN.picks;
     const curve = LN.shape === 'arc' ? { kind: 'arc', centre: typedPoint(a), start: typedPoint(b), end: typedPoint(c) } : { kind: 'straight', start: typedPoint(a), end: typedPoint(b) };
@@ -84,7 +85,7 @@ function lineSketch(s) {
   for (const [i, [x, y]] of LN.picks.entries()) svg += `<circle class="apf detail-sketch" data-detail-pick="${i}" cx="${n0(x)}" cy="${n0(y)}" r="${n0(60 * s)}"/>`;
   return svg;
 }
-registerSketch(sketching);
+registerSketch(sketching, () => LN.picks.at(-1) ?? null);
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !sketching()) return;

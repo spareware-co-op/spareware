@@ -122,12 +122,29 @@ const oeDraw = async (y, height, known) => {
   await anna.waitForSelector('#pv-side input[data-key="wall-height"]');
   await anna.locator('#pv-side input[data-key="wall-height"]').fill(height);
   await anna.locator('#pv-side input[data-key="wall-height"]').press('Enter');
-  const from = await onPlan(anna, oeX, y);
-  const to = await onPlan(anna, oeX + 3000, y);
-  await anna.mouse.click(from.x, from.y);
-  await anna.mouse.click(to.x, to.y);
+  // Each end clicked with the plan zoomed in about it (a pixel 3 mm or less): on the plan fitted to
+  // the whole level a pixel is many millimetres, and the snaps' reach of a few pixels took the end
+  // to something drawn some 50 mm off.
+  // The wall runs between the points the wall tool took (a point of something drawn within the snaps'
+  // reach can hold a click a few millimetres off the one aimed at): the first as the tool holds it
+  // after the click (bare paper shows no snap mark), the second as its snap mark shows it, on one
+  // level line 3000 mm long, within the snaps' reach of the point aimed at (ten pixels of 3 mm or
+  // less, as it is clicked zoomed in: an apparent intersection 25 mm off has held it).
+  const marks = [await cwClickZoomed([oeX, y])];
+  const held = await anna.evaluate(() => S.pend);
+  marks.push(await cwClickZoomed([oeX + 3000, y]));
   await anna.keyboard.press('Escape');
-  const want = [oeX, y, oeX + 3000, y];
+  marks.push(`first point held at ${held?.join(' ')}`);
+  const ats = [held, marks[1].match(/ at (-?[\d.]+) (-?[\d.]+)$/)?.slice(1).map(Number) ?? null];
+  check(
+    ats.every(Boolean) &&
+      Math.abs(ats[0][1] - ats[1][1]) < 0.01 &&
+      Math.abs(ats[1][0] - ats[0][0] - 3000) < 0.01 &&
+      Math.abs(ats[0][0] - oeX) <= 30 &&
+      Math.abs(ats[0][1] - y) <= 30,
+    `the wall ${height} high is drawn on one level line 3000 mm long, where Anna aimed (${JSON.stringify(marks)})`,
+  );
+  const want = [...ats[0], ...ats[1]];
   const wall = await oeWallAlong(anna, 'Anna', known, want);
   check((await oeWallAlong(ben, 'Ben', known, want)) === wall, `the wall Anna drew ${height} high is in Ben's page`);
   return wall;

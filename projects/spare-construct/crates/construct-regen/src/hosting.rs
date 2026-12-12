@@ -366,13 +366,7 @@ pub fn seat(
     let too_big = || refuse("TooBig", "it is too far from its host".to_owned());
     let (along, up, face) = match hosting {
         Hosting::ByPosition { .. } => {
-            let less = |a: i64, b: i64| a.checked_sub(b).ok_or_else(too_big);
-            let (own, host) = (hosted.placement, host.placement);
-            let at = Placement {
-                x: less(own.x, host.x)?,
-                y: less(own.y, host.y)?,
-                z: less(own.z, host.z)?,
-            };
+            let at = hosted.placement.less(host.placement).ok_or_else(too_big)?;
             return Ok((at, hosted_recipe.clone()));
         }
         Hosting::InPlan { .. } => {
@@ -385,7 +379,7 @@ pub fn seat(
                     ),
                 ));
             }
-            return Ok((Placement { x: 0, y: 0, z: 0 }, hosted_recipe.clone()));
+            return Ok((Placement::ORIGIN, hosted_recipe.clone()));
         }
         Hosting::OnFace {
             along, up, face, ..
@@ -501,17 +495,9 @@ pub fn seat(
         _ => flush,
     };
     let at = if along_y {
-        Placement {
-            x: across,
-            y: along,
-            z: up,
-        }
+        Placement::from_mm(across, along, up)
     } else {
-        Placement {
-            x: along,
-            y: across,
-            z: up,
-        }
+        Placement::from_mm(along, across, up)
     };
     Ok((at, hosted_recipe.clone()))
 }
@@ -578,7 +564,7 @@ fn curtain_on_layered(
     let end = along.checked_add(own).ok_or_else(too_big)?;
     let seated = construct_curtain::with_line(hosted_recipe, at(along.steps())?, at(end.steps())?)
         .map_err(|e| refuse("BadCurtain", e.to_string()))?;
-    Ok((Placement { x: 0, y: 0, z }, seated))
+    Ok((Placement::from_mm(0, 0, z), seated))
 }
 
 /// Where a curtain system on a face of a layered wall (its filled recipe) stands (CON-A4-F6-P2,
@@ -636,7 +622,7 @@ fn system_on_layered(
         Length::from_steps(wall.height),
     )
     .map_err(|e| refuse("BadCurtain", e.to_string()))?;
-    Ok((Placement { x: 0, y: 0, z: 0 }, seated))
+    Ok((Placement::ORIGIN, seated))
 }
 
 /// Whether `recipe` is one its host is handed nothing of: a curtain system on its face cuts
@@ -779,7 +765,7 @@ fn family_on_layered(
         *slot = wall_plan::nearest_mm(point).0;
     }
     let [x, y] = origin;
-    Ok((Placement { x, y, z: up }, turn))
+    Ok((Placement::from_mm(x, y, up), turn))
 }
 
 /// Where an element sits on the side `role` of a layered wall (its filled recipe `wall`), `along`
@@ -851,26 +837,21 @@ fn on_layered(
         }
     }
     let [x, y] = plan;
-    Ok(Placement { x, y, z: up })
+    Ok(Placement::from_mm(x, y, up))
 }
 
 /// Where an element at `at` in the frame of a host placed at `host` sits in the model.
 ///
 /// # Errors
 ///
-/// `TooBig` when that is beyond a 64-bit number of millimetres.
+/// `TooBig` when that is beyond a 64-bit number of grid steps (far past the kernel's grid).
 pub fn in_model(host: Placement, at: Placement) -> Result<Placement, GeometryError> {
-    let add = |a: i64, b: i64| {
-        a.checked_add(b).ok_or_else(|| GeometryError {
+    host.plus(at)
+        .filter(|placed| placed.steps().is_some())
+        .ok_or_else(|| GeometryError {
             code: "TooBig".to_owned(),
             message: "a hosted element is beyond the model's reach".to_owned(),
         })
-    };
-    Ok(Placement {
-        x: add(host.x, at.x)?,
-        y: add(host.y, at.y)?,
-        z: add(host.z, at.z)?,
-    })
 }
 
 #[cfg(test)]
@@ -898,11 +879,7 @@ mod tests {
             kind: "door".to_owned(),
             name: id.to_owned(),
             level: 1,
-            placement: Placement {
-                x: at[0],
-                y: at[1],
-                z: at[2],
-            },
+            placement: Placement::from_mm(at[0], at[1], at[2]),
             recipe: Recipe::construct(op, serde_json::from_value(args).unwrap()),
             props: BTreeMap::new(),
             references: Vec::new(),
@@ -1019,23 +996,23 @@ mod tests {
             write(&mut d, &host.id, &face(role), along, up);
             let hosting = read(&d).unwrap().unwrap();
             let got = at(&edition, &host, &host.recipe, &d, &d.recipe, &hosting).unwrap();
-            assert_eq!([got.x, got.y, got.z], expected, "{axis} {role}");
+            assert_eq!(got.whole_mm(), Some(expected), "{axis} {role}");
             let placed = in_model(host.placement, got).unwrap();
-            assert_eq!([placed.x - got.x, placed.y - got.y], [1000, 2000]);
+            assert_eq!(placed.less(got), Some(host.placement));
+            assert_eq!(
+                host.placement.whole_mm().map(|[x, y, _]| [x, y]),
+                Some([1000, 2000])
+            );
         }
         let host = wall("x");
         let mut old = door();
-        old.placement = Placement {
-            x: 2500,
-            y: 1950,
-            z: 0,
-        };
+        old.placement = Placement::from_mm(2500, 1950, 0);
         let hosting = Hosting::ByPosition {
             host: host.id.clone(),
             face: "box.exterior".to_owned(),
         };
         let got = at(&edition, &host, &host.recipe, &old, &old.recipe, &hosting).unwrap();
-        assert_eq!([got.x, got.y, got.z], [1500, -50, 0]);
+        assert_eq!(got.whole_mm(), Some([1500, -50, 0]));
     }
 
     fn q0(steps: i64) -> String {
@@ -1133,8 +1110,8 @@ mod tests {
             let hosting = read(&d).unwrap().unwrap();
             let got = at(&edition, &host, &host.recipe, &d, &d.recipe, &hosting).unwrap();
             assert_eq!(
-                [got.x, got.y, got.z],
-                expected,
+                got.whole_mm(),
+                Some(expected),
                 "{start:?} {end:?} {exterior} {side} {role}"
             );
         }
@@ -1168,7 +1145,7 @@ mod tests {
         let hosting = read(&d).unwrap().unwrap();
         let (got, seated) =
             seat(&edition, &angled, &angled.recipe, &d, &d.recipe, &hosting).unwrap();
-        assert_eq!([got.x, got.y, got.z], [766, 926, 300]);
+        assert_eq!(got.whole_mm(), Some([766, 926, 300]));
         assert_eq!(
             seated.args[SEAT_ARG],
             json!({
@@ -1270,11 +1247,7 @@ mod tests {
             &read(&whole).unwrap().unwrap(),
         );
         assert_eq!(named.unwrap_err().code, "NotASide");
-        let far = Placement {
-            x: i64::MAX,
-            y: 0,
-            z: 0,
-        };
+        let far = Placement::from_mm(i64::MAX, 0, 0);
         assert_eq!(in_model(far, far).unwrap_err().code, "TooBig");
     }
 }

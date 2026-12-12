@@ -50,6 +50,17 @@ const KINDS = {
     req: { id: 's', owns: 'f' },
     opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's', everyPlan: 's', near: 'f' },
   },
+  // What the object snaps find in the plan (core/snaps.js): `items(piece)` an element's own items
+  // (construct-snap's JSON, in grid steps of the model; the first answer, else its outline, its wall
+  // line or arc, or the point it stands at), and `more()` items that are not elements (grid lines,
+  // reference planes), every answer; `from()` where the running tool picks from, for the mark shown
+  // as the pointer moves before a click (`{ from, before, first }` in model millimetres, as
+  // `snapped` takes them; the first answer, else none).
+  snapItems: { req: { id: 's' }, opt: { order: 'n', items: 'f', more: 'f', from: 'f' } },
+  // A tool that places an element in a wall, for the temporary dimensions drawn while it places
+  // (core/tempdims.js): `hosted()` the width in millimetres of the one a click would place, while it
+  // is the tool (the first answer, else none).
+  placing: { req: { id: 's', hosted: 'f' }, opt: { order: 'n' } },
   // A kind of element's boundary handles (plan job 25.5, tools/modify/boundary-grips.js): the first
   // answer of `outline(el)` for the selected element, `{ loops }` (its loops as they stand, the outer
   // first, each a list of corners `{ id, at: [x, y] }` in the model's grid steps, `id` the edge from

@@ -23,10 +23,18 @@ await anna.locator(floorTypeField).selectOption({ label: 'Concrete 150, 50 scree
 await anna.waitForSelector('#pv-side [data-floor-layers="floor-concrete-150-screed-50"]');
 const fsCorners = [[7000, -2300], [10000, -2300], [10000, -500], [7000, -500]];
 const fsKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
-await floorClicks(anna, [...fsCorners, fsCorners[0]]);
-await anna.waitForSelector('#pv-side [data-floor-sketch="closed"]');
-await anna.keyboard.press('Enter');
-await anna.waitForSelector('#pv-side [data-floor-sketch="empty"]');
+// Made by the command the floor tool sends, at its corners exactly: the volumes and heights below are
+// exact only for a floor exactly 3 m by 1.8 m, and drawing a floor by clicks is section 0190's.
+await anna.evaluate(
+  ([corners]) =>
+    window.spare.edit('floor.create', {
+      element: 'F-fs',
+      level: window.spare.level,
+      type: 'floor-concrete-150-screed-50',
+      boundary: { outer: corners.map(([x, y]) => ({ at: [`${x} mm`, `${y} mm`] })), holes: [] },
+    }),
+  [fsCorners],
+);
 const fsOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'floor' && !known.includes(p.el.id))?.el.id;
 await ben.waitForFunction(fsOf, fsKnown);
 const fsId = await ben.evaluate(fsOf, fsKnown);

@@ -93,10 +93,14 @@ await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 const warnWallAt = async (page, from, to) => {
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await page.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
-  const a = await onPlan(page, from[0], from[1]);
-  const b = await onPlan(page, to[0], to[1]);
-  await page.mouse.click(a.x, a.y);
-  await page.mouse.click(b.x, b.y);
+  // Each point clicked as the pointer comes to it, once the page marks the snap there: the second
+  // wall's start then takes the first wall's own point, on its line.
+  for (const [x, y] of [from, to]) {
+    const at = await onPlan(page, x, y);
+    await page.mouse.move(at.x, at.y, { steps: 3 });
+    await page.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+    await page.mouse.click(at.x, at.y);
+  }
   await page.keyboard.press('Escape');
 };
 const lengthwiseY = gap.height > gap.width;
@@ -130,15 +134,26 @@ const newWallAfter = async (known) => {
   }
   throw new Error('FAILED: the wall Ben drew never came');
 };
-await warnWallAt(ben, [6000, 9750], [9000, 9750]);
+// The two walls along one line are made by the command the wall tool sends, on y 9750 exactly: the
+// warning is about walls that overlap, and drawing a wall by clicks is the walls sections'.
+const warnDraw = (from, to) =>
+  ben.evaluate(
+    ([a, b]) =>
+      window.spare.edit('wall.draw', { element: `W-w${Math.random().toString(36).slice(2, 8)}`, type: 'wall-concrete-200', level: window.spare.level, start: a.map((v) => `${v} mm`), end: b.map((v) => `${v} mm`), height: '2700 mm' }),
+    [from, to],
+  );
+await warnDraw([6000, 9750], [9000, 9750]);
 const warnFirst = await newWallAfter(warnBefore);
 for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.element[data-id="${warnFirst}"]`);
 for (const page of [anna, ben]) await warnCount(page, 0);
 pass('one new wall alone gives no warning');
-await warnWallAt(ben, [7500, 9750], [10500, 9750]);
+await warnDraw([7500, 9750], [10500, 9750]);
 const warnSecond = await newWallAfter([...warnBefore, warnFirst]);
 for (const page of [anna, ben]) {
-  await warnCount(page, 1);
+  await warnCount(page, 1).catch(async () => {
+    const lines = await ben.evaluate((ids) => ids.map((id) => JSON.stringify(window.spare.elements.get(id)?.el.recipe.args ?? null)), [warnFirst, warnSecond]);
+    check(false, `the two walls along one line give the overlap warning (first ${lines[0]}, second ${lines[1]}; the server's warnings ${JSON.stringify(await serverWarnings())})`);
+  });
   await warnRowsAre(page, 'wall.overlap', 1);
 }
 const [overlap] = await serverWarnings();

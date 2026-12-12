@@ -1073,7 +1073,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         // On no level by number: the tie in `props` is its level.
         level: 0,
         // Its line is in the model's plan, so its frame is the model's.
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: drawn_recipe((start, end), arc.as_ref(), height, is_stack),
         props,
         references: Vec::new(),

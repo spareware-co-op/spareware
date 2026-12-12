@@ -39,7 +39,7 @@ pub const SPACING_RANGE: (u16, u16) = (50, 300);
 /// The line spacing of a new style, in percent.
 pub const DEFAULT_SPACING: u16 = 100;
 
-const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+const NO_PLACEMENT: Placement = Placement::ORIGIN;
 
 /// The recipe of a style record: Spare Construct's own operation `text-style`, version 1, with no
 /// arguments. It builds no shape.

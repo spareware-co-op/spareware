@@ -307,7 +307,7 @@ pub fn column_of(record: &Element) -> Result<Column, ColumnError> {
             record.name, record.kind
         )));
     }
-    if record.level != 0 || record.placement != (Placement { x: 0, y: 0, z: 0 }) {
+    if record.level != 0 || record.placement != (Placement::ORIGIN) {
         return Err(ColumnError::NotAColumn(
             "it has a level or a placement of its own".to_owned(),
         ));
@@ -371,7 +371,7 @@ pub fn column_record(
         kind: COLUMN_KIND.to_owned(),
         name: name.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: column_recipe(column),
         props,
         references: Vec::new(),

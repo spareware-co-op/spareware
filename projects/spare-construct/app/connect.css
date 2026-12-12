@@ -217,6 +217,29 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .sched-table td.editing input { width: 100%; min-width: 80px; }
 .sched-table td.sched-count { text-align: right; }
 .stack-sched svg.sched-sheet { width: 100%; max-height: 260px; margin: 4px 0 8px; border: 1px solid var(--hairline); color: var(--ink, currentColor); }
+/* An object snap (core/snaps.js): its mark at the snapped point, its name beside it, and the
+   tracking line it lies on, drawn over the plan at the same size whatever the zoom, never picked. */
+.dw .snap-mark { pointer-events: none; }
+.dw .snap-glyph * { fill: none; stroke: var(--app-strong); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.dw .snap-name { fill: var(--ink); stroke: var(--paper, #fff); stroke-width: 3px; paint-order: stroke; vector-effect: non-scaling-stroke; }
+.dw .snap-guide { stroke: var(--app-strong); stroke-width: 1px; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+/* The listening dimension while a tool picks from a last point (core/listening.js), and the
+   temporary dimensions of what is selected or being placed (core/tempdims.js): drawn as dimensions
+   are; a distance's value is pressed to type a new one, a witness handle to step or drag it, the
+   small mark to keep the distance as a dimension. */
+.dw .listening .dim-line, .dw .tempdim .dim-line { stroke: var(--app-strong); }
+/* Only a value, a witness handle and the keep mark take a press: the lines and the rest pass it to
+   what is under them (a wall's flip arrows sit off the middle of its face). */
+.dw .listening, .dw .tempdim { pointer-events: none; }
+.dw .listening-arc { fill: none; }
+.dw .tempdim-value { pointer-events: auto; cursor: text; fill: var(--app-strong); }
+.dw .tempdim-witness { pointer-events: auto; cursor: pointer; fill: var(--paper, #fff); stroke: var(--app-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.dw .tempdim-keep { pointer-events: auto; cursor: pointer; }
+.dw .tempdim-keep rect { fill: var(--paper, #fff); stroke: var(--app-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.dw .tempdim-keep line { stroke: var(--app-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.listening-boxes .inp { font-size: 12px; }
+.stack-snaps fieldset { margin: 8px 0; }
+.stack-snaps label { display: block; margin: 2px 0; }
 /* Zoom in region (ZR, core/nav2d.js): the view shows a crosshair over everything in it, whatever
    pointer its own parts show, while the box to zoom to is chosen; the box is drawn over the view. */
 .nav2d-region, .nav2d-region * { cursor: crosshair !important; }

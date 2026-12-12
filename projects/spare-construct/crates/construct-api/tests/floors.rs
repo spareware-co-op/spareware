@@ -499,10 +499,7 @@ async fn a_floor_is_drawn_from_a_closed_boundary_with_holes() {
     assert_eq!(floor.kind, "floor");
     assert_eq!(floor.name, "First floor");
     assert_eq!(floor.level, 0);
-    assert_eq!(
-        [floor.placement.x, floor.placement.y, floor.placement.z],
-        [0, 0, 0]
-    );
+    assert_eq!(floor.placement.whole_mm().unwrap(), [0, 0, 0]);
     assert_eq!(floor.recipe.op, "floor");
     assert_eq!(floor.recipe.args["layers"], json!({ "type": "layers" }));
     let boundary = boundary_of(&floor.recipe).unwrap();

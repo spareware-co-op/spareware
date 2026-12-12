@@ -38,7 +38,7 @@ fn old_wall(key: &str, n: i32) -> Element {
         kind: "wall".to_owned(),
         name: key.to_owned(),
         level: n,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: Recipe::construct("wall.straight", BTreeMap::new()),
         props: BTreeMap::new(),
         references: Vec::new(),

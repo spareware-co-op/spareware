@@ -82,7 +82,7 @@ impl Geometry for Cutter {
         let mut built = Boxes.build(host)?;
         let cuts: Vec<Value> = hosted
             .iter()
-            .map(|h| json!({ "key": h.key, "at": [h.at.x, h.at.y, h.at.z] }))
+            .map(|h| json!({ "key": h.key, "at": h.at.whole_mm() }))
             .collect();
         built.body = serde_json::to_vec(&json!({ "cut": cuts })).unwrap();
         Ok(built)
@@ -465,10 +465,7 @@ async fn a_wall_is_drawn_between_two_points_of_a_chosen_type() {
     let wall = stack.record("W-1").await.unwrap();
     assert_eq!(wall.kind, "wall");
     assert_eq!(wall.level, 0);
-    assert_eq!(
-        [wall.placement.x, wall.placement.y, wall.placement.z],
-        [0, 0, 0]
-    );
+    assert_eq!(wall.placement.whole_mm().unwrap(), [0, 0, 0]);
     assert_eq!(wall.recipe.op, "wall.layered");
     assert_eq!(
         serde_json::to_value(&wall.recipe.args).unwrap(),
@@ -1283,7 +1280,7 @@ async fn a_walls_handles_move_its_ends_and_flip_it() {
         [("D-1".to_owned(), [1200, -43, 0])]
     );
     let door = stack.record("D-1").await.unwrap().placement;
-    assert_eq!([door.x, door.y, door.z], [1200, -43, 0]);
+    assert_eq!(door.whole_mm(), Some([1200, -43, 0]));
     let refused = stack
         .edit_as("ben", "wall.flip", json!({ "element": "W-1" }))
         .await

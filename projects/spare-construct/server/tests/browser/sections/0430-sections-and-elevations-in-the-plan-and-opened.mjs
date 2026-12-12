@@ -59,10 +59,16 @@ check(svDoorAt > 7500 && svDoorAt < 12500, `Anna's door stands in her wall, its 
 await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
 await anna.click('#ribbon [data-rb-body="view"] [data-act="dtool"][data-a="architecture:section"]');
 await anna.waitForSelector('#pv-side select[data-key="section-new-look"]');
-const svA = await onPlan(anna, svDoorAt, 10200);
-const svB = await onPlan(anna, svDoorAt, 8400);
-await anna.mouse.click(svA.x, svA.y);
-await anna.mouse.click(svB.x, svB.y);
+// Each pick as the pointer comes to it: the snap the page marks there, if one is in reach, is where
+// the line's end goes; with none, where the pointer is.
+const svMarks = [];
+for (const [x, y] of [[svDoorAt, 10200], [svDoorAt, 8400]]) {
+  const at = await onPlan(anna, x, y);
+  await anna.mouse.move(at.x, at.y, { steps: 3 });
+  await anna.waitForTimeout(50);
+  svMarks.push(await anna.evaluate(() => document.querySelector('#pv-canvas g.snap-mark')?.dataset.at?.split(' ').map(Number) ?? null));
+  await anna.mouse.click(at.x, at.y);
+}
 await anna.keyboard.press('Escape');
 const svMark = 'g.secmark[data-kind="section"]';
 for (const page of [anna, ben]) await page.waitForSelector(svMark);
@@ -70,9 +76,15 @@ const svId = await ben.locator(svMark).first().getAttribute('data-section');
 const svListed = async (id) =>
   (await asAnna('views')).find((v) => v.id === id);
 const svRecord = await svListed(svId);
+// A free click lands where the pointer is, to a part of a pixel (no rounding on the page, piece
+// A157): the line's ends are within a pixel of where she aimed.
+const svPixel = 1000 / Math.abs((await onPlan(anna, 1000, 0)).x - (await onPlan(anna, 0, 0)).x);
+// On the snap marked, exactly, when one was; else within a pixel of the aim.
+const svNear = (value, aim, mark) =>
+  mark === null ? Math.abs(Number.parseFloat(value) - aim) <= svPixel : Math.round(Number.parseFloat(value) * 6400) === Math.round(mark * 6400);
 check(
-  svRecord?.kind === 'section' && svRecord.line.look === 'left' && Number.parseFloat(svRecord.line.from.x) === svDoorAt && Number.parseFloat(svRecord.line.to.y) === 8400,
-  "Anna's section is a view of the model with her line, looking to the left of it, and is in the server's list",
+  svRecord?.kind === 'section' && svRecord.line.look === 'left' && svNear(svRecord.line.from.x, svDoorAt, svMarks[0]?.[0] ?? null) && svNear(svRecord.line.to.y, 8400, svMarks[1]?.[1] ?? null),
+  `Anna's section is a view of the model with her line, looking to the left of it, and is in the server's list (from ${svRecord?.line.from.x} across, to ${svRecord?.line.to.y} up; snaps marked ${JSON.stringify(svMarks)}; a pixel is ${svPixel.toFixed(1)} mm)`,
 );
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mark = page.locator(`g.secmark[data-section="${svId}"]`);

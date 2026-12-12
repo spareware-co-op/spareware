@@ -21,7 +21,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
-import { hint, snap } from '../../core/plan.js';
+import { hint } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { typedLength } from '../architecture/grid.js';
 import { LAYERED, STEPS_PER_MM, lineOf } from '../../core/shapes.js';
 import { selected } from '../../core/selection.js';
@@ -90,11 +92,15 @@ function choose(event) {
   return true;
 }
 
-/** A click's point in the plan, on the grid the plan snaps to. */
-const pointOf = (at) => [snap(at.x), snap(at.y)];
+/** A click's point in the plan, where the snaps put it (core/snaps.js), from the base point picked before it. */
+const pointOf = (at) => snapped(at, { from: S.pend?.[0] ?? null });
 
-/** A length of whole millimetres as typed: `1200 mm`. */
-const mm = (value) => `${Math.round(value)} mm`;
+// Move and Copy pick their target from the base point: the snap mark and the listening dimension
+// (core/listening.js) read it from here as the pointer moves, so a length typed then is the move's.
+register.snapItems({ id: 'modify', order: 40, from: () => (['move', 'copy'].includes(S.tool) && S.pend?.length ? { from: S.pend[0] } : undefined) });
+
+/** A length in millimetres as typed, exact to a grid step: `1200.5 mm` (core/placement.js). */
+const mm = (value) => typedMm(value);
 
 /** A length given in grid steps (1/6400 mm) as typed, exact in eight places (as the grid tool writes one). */
 function stepsText(steps) {
@@ -124,10 +130,14 @@ function degreesOf(text) {
  */
 const serverAngle = (degrees) => (Math.abs(degrees) === 360 ? '360°' : `${degrees === 0 ? 0 : -degrees}°`);
 
-/** The displacement a typed distance and angle (counter-clockwise on the plan) make, in whole millimetres. */
+/**
+ * The displacement a typed distance and angle (counter-clockwise on the plan) make, in millimetres
+ * on whole grid steps: exact along the plan's axes, otherwise the nearest step to the true point.
+ */
 function displacement(distance, degrees) {
   const radians = (degrees * Math.PI) / 180;
-  return [Math.round(distance * Math.cos(radians)), Math.round(-distance * Math.sin(radians))];
+  const onStep = (mm) => Math.round(mm * STEPS_PER_MM) / STEPS_PER_MM;
+  return [onStep(distance * Math.cos(radians)), onStep(-distance * Math.sin(radians))];
 }
 
 /** Ends the tool, as Esc does: back to selecting, the element still chosen. */

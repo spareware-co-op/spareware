@@ -8,17 +8,17 @@
 //!   what the settings dialog lists and the glyphs drawn, in the order of the kinds' ranks (a
 //!   kind's keys `null` when it has none); the keys no kind may take; the default ladders; and how
 //!   long on screen an increment may be.
-//! - [`find_json`]: `{"items": [item], "pointer": [x, y], "reach": n, "from": [x, y], "first":
-//!   [x, y], "tracks": [track], "paused": [..], "hovered": "element", "turn": n, "increment": n,
-//!   "links_off": [..], "kinds": [ids]}` (all but the items, the pointer, the reach and the kinds
-//!   optional) gives `{"snaps": [{"kind", "name", "also": [ids], "point": [x, y], "class": "point"
-//!   | "along", "items": [..], "tracks": [..], "links": [..], "hovered": bool}]}`, best first. An
-//!   item is `{"of": "element" | "grid" | "level" | "reference-plane" | a pack's own, "shape":
-//!   {"<shape>": ...}, "element": "id" (optional), "link": {"id", "turn", "by": [x, y]}
-//!   (optional)}`, each shape read by its own file under `shapes/` (`{"point": [x, y]}`,
+//! - [`find_json`]: `{"items": [item], "pointer": [x, y], "reach": n, "pixel": n, "from": [x, y],
+//!   "first": [x, y], "tracks": [track], "paused": [..], "hovered": "element", "turn": n,
+//!   "increment": n, "links_off": [..], "kinds": [ids]}` (all but the items, the pointer, the reach
+//!   and the kinds optional) gives `{"snaps": [{"kind", "name", "also": [ids], "point": [x, y],
+//!   "class": "point" | "along", "items": [..], "tracks": [..], "links": [..], "hovered": bool}]}`,
+//!   best first. An item is `{"of": "element" | "grid" | "level" | "reference-plane" | a pack's
+//!   own, "shape": {"<shape>": ...}, "element": "id" (optional), "link": {"id", "turn", "by": [x,
+//!   y]} (optional)}`, each shape read by its own file under `shapes/` (`{"point": [x, y]}`,
 //!   `{"segment": [[x, y], [x, y]]}`, `{"line": {"through", "direction"}}`, `{"arc": {"centre",
-//!   "radius", "start", "end", "sweep", "frame"}}`, `{"circle": {"centre", "radius", "frame"}}`);
-//!   a track is `{"through": [x, y], "direction": [dx, dy]}` or `{"through": [x, y], "turn": n}`.
+//!   "radius", "start", "end", "sweep", "frame"}}`, `{"circle": {"centre", "radius", "frame"}}`); a
+//!   track is `{"through": [x, y], "direction": [dx, dy]}` or `{"through": [x, y], "turn": n}`.
 //!   [`scene_json`] and [`ask_json`] split the same question in two, so a view's items are read
 //!   once and asked many times.
 //! - [`increment_json`]: `{"from": [x, y], "before": [x, y], "turn": n, "pointer": [x, y],
@@ -136,6 +136,8 @@ struct AskJson {
     pointer: [i64; 2],
     reach: i64,
     #[serde(default)]
+    pixel: Option<i64>,
+    #[serde(default)]
     from: Option<[i64; 2]>,
     #[serde(default)]
     first: Option<[i64; 2]>,
@@ -164,6 +166,7 @@ impl AskJson {
         Ok(Ask {
             pointer: point(self.pointer),
             reach: Length::from_steps(self.reach),
+            pixel: self.pixel.map(Length::from_steps),
             from: self.from.map(point),
             first: self.first.map(point),
             tracks,

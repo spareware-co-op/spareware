@@ -57,9 +57,18 @@ check((await dtList(dtView1)).regions.length === 0, 'the first view holds no det
 await dtTool(anna, 'detail-region');
 await anna.waitForFunction(() => document.querySelector('#pv-side select[data-key="detail-region-pattern"] option'));
 await anna.locator('#pv-side select[data-key="detail-region-pattern"]').selectOption('timber');
-for (const [x, y] of [[7000, 9000], [9000, 9000], [9000, 10000], [7000, 10000]]) await clickModel(anna, x, y);
+// Each corner clicked zoomed in about it (the curtain walls section's helper): at the plan's zoom the
+// wall the openings section left along y 9000 is within the snaps' reach of the corners and its
+// faces took them. Zoomed in, the first two land on that wall's end and middle (7000, 9000 and
+// 9000, 9000 exactly) and the others a step of the increments from the one before; then zoom to fit.
+for (const corner of [[7000, 9000], [9000, 9000], [9000, 10000], [7000, 10000]]) await cwClickZoomed(corner);
 await anna.waitForSelector('#pv-side [data-detail-corners]:has-text("4 picked")');
 await anna.keyboard.press('Enter');
+// Zoom to fit only now: the button keeps the keyboard once clicked, and an Enter before this would
+// press it in place of making the region.
+await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.evaluate(() => document.activeElement?.blur());
+await anna.waitForTimeout(300);
 await dtHeld(anna, '(l) => l.regions.length === 1');
 await dtHeld(ben, '(l) => l.regions.length === 1');
 await ben.waitForSelector(dtGroup('region'));

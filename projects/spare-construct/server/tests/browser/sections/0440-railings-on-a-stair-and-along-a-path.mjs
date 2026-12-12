@@ -121,8 +121,13 @@ await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="archi
 await anna.waitForSelector('#pv-side [data-railing-sketch="empty"]');
 const rlSketchKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const rlPoints = [[10000, 6000], [11500, 6000], [11500, 7200]];
+// Each point as the pointer comes to it: the snap the page marks there, if one is in reach.
+const rlMarks = [];
 for (const [x, y] of rlPoints) {
   const at = await onPlan(anna, x, y);
+  await anna.mouse.move(at.x, at.y, { steps: 3 });
+  await anna.waitForTimeout(50);
+  rlMarks.push(await anna.evaluate(() => document.querySelector('#pv-canvas g.snap-mark')?.dataset.at?.split(' ').map(Number) ?? null));
   await anna.mouse.click(at.x, at.y);
 }
 await anna.waitForSelector('#pv-side [data-railing-sketch="ready"]');
@@ -139,7 +144,25 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 const rlPoint = async (id) =>
   ben.evaluate((element) => window.spare.elements.get(element).el.recipe.args.path.points.map(([x, y]) => [x, y].map((v) => Number(v.split(':').pop()) / 6400)), id);
-check(JSON.stringify(await rlPoint(rlSketched)) === JSON.stringify(rlPoints), "the railing in Ben's browser follows the points Anna clicked");
+// A free click lands where the pointer is, to a part of a pixel (no rounding on the page, piece
+// A157): each point is within a pixel of where she aimed.
+const rlPixel = 1000 / Math.abs((await onPlan(anna, 1000, 0)).x - (await onPlan(anna, 0, 0)).x);
+const rlClicked = await rlPoint(rlSketched);
+// Each point is on the snap her page marked for its click, exactly; with none marked, the first is
+// within a pixel of her aim and each after it the step she aimed from the one before, exactly (the
+// length and angle increments step it from the last point).
+const rlSteps = (v) => Math.round(v * 6400);
+const rlFollows = rlClicked.length === rlPoints.length && rlClicked.every(([x, y], i) => {
+  const mark = rlMarks[i];
+  if (mark) return rlSteps(x) === rlSteps(mark[0]) && rlSteps(y) === rlSteps(mark[1]);
+  if (i === 0) return Math.abs(x - rlPoints[0][0]) <= rlPixel && Math.abs(y - rlPoints[0][1]) <= rlPixel;
+  const [px, py] = rlClicked[i - 1];
+  return rlSteps(x - px) === rlSteps(rlPoints[i][0] - rlPoints[i - 1][0]) && rlSteps(y - py) === rlSteps(rlPoints[i][1] - rlPoints[i - 1][1]);
+});
+check(
+  rlFollows,
+  `the railing in Ben's browser follows the points Anna clicked (${JSON.stringify(rlClicked)}; snaps marked ${JSON.stringify(rlMarks)}; a pixel is ${rlPixel.toFixed(1)} mm)`,
+);
 
 // She picks it by its rail and edits the path from the palette: the last point goes up to 8200.
 const rlRailMiddle = (id) => {
@@ -166,14 +189,15 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   await page.waitForFunction(rlParts, [rlSketched, 'baluster', rlEdited.laid.balusters]);
   pass(`${name}'s plan draws the balusters laid out again for the new path`);
 }
-check(JSON.stringify((await rlPoint(rlSketched)).at(-1)) === JSON.stringify([11500, 8200]), "the new point is in Ben's browser");
+check(JSON.stringify((await rlPoint(rlSketched)).at(-1)) === JSON.stringify([rlClicked[2][0], 8200]), "the new point is in Ben's browser: as clicked across, 8200 mm as typed");
 
-// A point that leaves a segment no length is refused in the server's words, beside the path.
-await rlLast.fill('6000 mm');
+// A point that leaves a segment no length is refused in the server's words, beside the path: the
+// last point put on the y of the one before it (where her clicks put it, not the round number aimed).
+await rlLast.fill(`${rlClicked[1][1]} mm`);
 await rlLast.press('Enter');
 await anna.waitForSelector('#pv-side [data-problem="railing-edit"]');
 check(
-  (await anna.locator('#pv-side [data-problem="railing-edit"]').textContent()).length > 10 && JSON.stringify((await rlPoint(rlSketched)).at(-1)) === JSON.stringify([11500, 8200]),
+  (await anna.locator('#pv-side [data-problem="railing-edit"]').textContent()).length > 10 && JSON.stringify((await rlPoint(rlSketched)).at(-1)) === JSON.stringify([rlClicked[2][0], 8200]),
   "a point that leaves a segment no length is turned back in the server's words, and the path keeps its point",
 );
 

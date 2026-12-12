@@ -386,7 +386,7 @@ fn element(id: &str, kind: &str, recipe: Recipe) -> Element {
         kind: kind.to_owned(),
         name: id.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe,
         props: BTreeMap::new(),
         references: Vec::new(),
@@ -414,7 +414,7 @@ fn a_curtain_system_stands_on_its_hosts_face() {
     // The partition is 115 mm thick, its faces 57.5 mm either side of its line; along +x its
     // exterior (on the right) is at y = -57.5 mm.
     let (at, seated) = on("exterior");
-    assert_eq!(at, Placement { x: 0, y: 0, z: 0 });
+    assert_eq!(at, Placement::ORIGIN);
     let plan = CurtainPlan::of(&seated).unwrap();
     assert_eq!(plan.line.start(), [0, -368_000]);
     assert_eq!(plan.line.end(), [6000 * MM, -368_000]);

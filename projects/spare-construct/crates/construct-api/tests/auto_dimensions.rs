@@ -348,9 +348,9 @@ async fn one_step_dimensions_a_walls_openings_and_ends_and_follows_them() {
     );
     // The wall moves 500 along x and 300 along y, its door with it: the witness lines of its ends
     // follow it, the record untouched and the values the same.
-    let placed = stack.record("W-1").await.placement;
+    let [x, y, z] = stack.record("W-1").await.placement.whole_mm().unwrap();
     let moved = json!({ "element": "W-1",
-        "placement": { "x": placed.x + 500, "y": placed.y + 300, "z": placed.z } });
+        "placement": { "x": x + 500, "y": y + 300, "z": z } });
     stack.edit("element.move", moved).await.unwrap();
     assert_eq!(stack.record("DA-1").await, record);
     let followed = stack.shown("DA-1").await;

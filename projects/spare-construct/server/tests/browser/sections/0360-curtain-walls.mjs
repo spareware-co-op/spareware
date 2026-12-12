@@ -38,18 +38,100 @@ await anna.locator(cwTypeField).selectOption({ label: 'Storefront' });
 await anna.locator('#pv-side select[data-key="curtain-top"]').selectOption({ label: 'A height' });
 await anna.locator('#pv-side input[data-key="curtain-height"]').fill('2200 mm');
 await anna.locator('#pv-side input[data-key="curtain-height"]').press('Enter');
+// The wall must be 6000 mm long exactly (Storefront makes the fewest equal panels none wider than
+// 1.2 m, and the panel swapped below starts at 1200 mm): a free click lands where the pointer is, so
+// she draws it from one crossing of grid lines the server puts there to the next, 6000 mm apart,
+// each end snapped onto a crossing, as an architect would (a point on a lone grid line is not a
+// snap without a last point: Nearest is off by default); the grid lines go again once it is drawn.
+const cwGrids = [
+  ['G-cw0', 'CW0', [0, 8000], [0, 12000]],
+  ['G-cw6', 'CW6', [6000, 8000], [6000, 12000]],
+  ['G-cwa', 'CWA', [-2000, 10000], [8000, 10000]],
+];
+await anna.evaluate((grids) => {
+  for (const [grid, name, [x0, y0], [x1, y1]] of grids) window.spare.edit('grid.create', { grid, name, x0: `${x0} mm`, y0: `${y0} mm`, x1: `${x1} mm`, y1: `${y1} mm` });
+}, cwGrids);
+await anna.waitForFunction((grids) => window.spare.pending.length === 0 && grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), cwGrids);
+const cwMark = (page = anna) =>
+  page.evaluate(() => {
+    const mark = document.querySelector('#pv-canvas g.snap-mark');
+    return mark ? `${mark.dataset.snap} at ${mark.dataset.at}` : 'no snap mark';
+  });
 const cwFrom = await onPlan(anna, 0, 10000);
 const cwTo = await onPlan(anna, 6000, 10000);
-await anna.mouse.click(cwFrom.x, cwFrom.y);
-await anna.mouse.click(cwTo.x, cwTo.y);
+// Each end is clicked zoomed in about it (a pixel 3 mm or less), so the snaps' reach, ten pixels,
+// holds the crossing and nothing else: at the plan's zoom a point of whatever is under the pointer
+// (the hovered element's points come first) can be within reach of it. The pan brings the point to
+// the pane's middle first, so zooming in keeps it on the plan; zoom and pan are undone after.
+const cwPixel = (page = anna) => page.evaluate(() => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a));
+const cwMiddleDrag = async (from, to, page = anna) => {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up({ button: 'middle' });
+};
+const cwClickZoomed = async ([x, y], page = anna) => {
+  // Off the field typed in last (the height), as a person's move to the plan is.
+  await page.evaluate(() => document.activeElement?.blur());
+  const pane = await page.locator('#pv-canvas').boundingBox();
+  const middle = { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 };
+  const from = await onPlan(page, x, y);
+  await cwMiddleDrag(from, middle, page);
+  let at = await onPlan(page, x, y);
+  await page.mouse.move(at.x, at.y);
+  let notches = 0;
+  while ((await cwPixel(page)) > 3 && notches < 40) {
+    const was = await cwPixel(page);
+    await page.mouse.wheel(0, -100);
+    await page.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) < before, was);
+    notches += 1;
+  }
+  at = await onPlan(page, x, y);
+  await page.mouse.move(at.x + 3, at.y + 3);
+  await page.mouse.move(at.x, at.y, { steps: 3 });
+  await page.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+  const mark = await cwMark(page);
+  await page.mouse.click(at.x, at.y);
+  cwSaid.push(
+    await page.evaluate(
+      ([m]) => `snap ${m}; after the click tool ${S.tool}, first point ${JSON.stringify(S.pend)}, notice "${document.getElementById('toast-m')?.textContent ?? ''}"`,
+      [mark],
+    ),
+  );
+  for (let i = 0; i < notches; i += 1) {
+    const was = await cwPixel(page);
+    await page.mouse.wheel(0, 100);
+    await page.waitForFunction((before) => 1 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a) > before, was);
+  }
+  await cwMiddleDrag(middle, from, page);
+  return mark;
+};
+const cwSaid = [];
+const cwMarkFrom = await cwClickZoomed([0, 10000]);
+const cwMarkTo = await cwClickZoomed([6000, 10000]);
 const cwOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'curtain' && !known.includes(p.el.id))?.el.id;
-await ben.waitForFunction(cwOf, cwKnown);
+await ben.waitForFunction(cwOf, cwKnown).catch(async () => {
+  const held = await anna.evaluate((known) => ({
+    refusal: document.querySelector('#pv-side [data-problem="curtain-draw"]')?.textContent ?? '',
+    pending: window.spare.pending.map((e) => e.cmd),
+    annaHas: [...window.spare.elements.values()].some((p) => p.el.kind === 'curtain' && !known.includes(p.el.id)),
+    step: window.spare.steps.undo?.cmd ?? null,
+  }), cwKnown);
+  check(false, `the curtain wall Anna draws is in Ben's browser (${cwSaid.join(' | ')}; Anna's page: ${JSON.stringify(held)})`);
+});
 const cwId = await ben.evaluate(cwOf, cwKnown);
 await anna.keyboard.press('Escape');
+await anna.evaluate((grids) => {
+  for (const [grid] of grids) window.spare.edit('grid.delete', { grid });
+}, cwGrids);
+await ben.waitForFunction((grids) => grids.every(([grid]) => !document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), cwGrids);
 const cwParts = ([id, what, count]) =>
   document.querySelectorAll(`g.element[data-id="${id}"] polygon.part[data-function${what}]`).length === count;
 const cwGlazed = (id, count) => [id, '="panel.glazed"', count];
 const cwPanels = async () => Number.parseInt((await asAnna(`parameters/${cwId}`)).parameters.find((p) => p.id === 'curtain.panels')?.shown, 10);
+// What the clicks snapped to and the line the server stores, said before the count is read.
+const cwLine = await ben.evaluate((id) => JSON.stringify(window.spare.elements.get(id).el.recipe.args).slice(0, 400), cwId);
+console.log(`      the first click showed ${cwMarkFrom}, the second ${cwMarkTo}; the curtain wall's stored arguments: ${cwLine}`);
 await until(cwPanels, (count) => count === 5, 'the server counts five panels in the curtain wall');
 for (const page of [anna, ben]) await page.waitForFunction(cwParts, cwGlazed(cwId, 5));
 const cwRecord = await ben.evaluate((id) => window.spare.elements.get(id).el, cwId);
@@ -204,13 +286,32 @@ await ben.waitForFunction((id) => !window.spare.claims.has(id), cwId);
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const cwWallKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
-const cwWallFrom = await onPlan(anna, 7000, 10300);
-const cwWallTo = await onPlan(anna, 11000, 10300);
-await anna.mouse.click(cwWallFrom.x, cwWallFrom.y);
-await anna.mouse.click(cwWallTo.x, cwWallTo.y);
+// Each point clicked as the pointer comes to it, once the page marks the snap there; what each click
+// did is said if the wall does not come.
+// The zoomed clicks above leave the plan where the last pan put it: zoom to fit first, by the plan's
+// own button, so every point this part clicks is on the plan.
+await anna.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForTimeout(300);
+const cwWallSaid = [];
+for (const [x, y] of [[7000, 10300], [11000, 10300]]) {
+  const at = await onPlan(anna, x, y);
+  await anna.mouse.move(at.x, at.y, { steps: 3 });
+  await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+  const mark = await cwMark();
+  await anna.mouse.click(at.x, at.y);
+  cwWallSaid.push(await anna.evaluate(([m]) => `snap ${m}; tool ${S.tool}, first point ${JSON.stringify(S.pend)}`, [mark]));
+}
 const cwWallOf = (known) =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !known.includes(p.el.id))?.el.id;
-await ben.waitForFunction(cwWallOf, cwWallKnown);
+await ben.waitForFunction(cwWallOf, cwWallKnown).catch(async () => {
+  const held = await anna.evaluate(() => ({
+    refusal: document.querySelector('#pv-side [data-problem]')?.textContent ?? '',
+    notice: document.getElementById('toast-m')?.textContent ?? '',
+    pending: window.spare.pending.map((e) => e.cmd),
+    step: window.spare.steps.undo?.cmd ?? null,
+  }));
+  check(false, `Anna's wall reaches Ben's browser (${cwWallSaid.join(' | ')}; her page: ${JSON.stringify(held)})`);
+});
 const cwWall = await ben.evaluate(cwWallOf, cwWallKnown);
 await anna.keyboard.press('Escape');
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:curtain"]');

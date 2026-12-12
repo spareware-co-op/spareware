@@ -14,7 +14,8 @@ import { C, say } from '../../core/state.js';
 import { edit } from '../../core/channel.js';
 import { STEPS_PER_MM } from '../../core/shapes.js';
 import { canEdit, manage, problem } from '../../core/problems.js';
-import { claimedByOther, queueDraw, snap, toModel } from '../../core/plan.js';
+import { claimedByOther, queueDraw, toModel } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
 import { many } from '../../core/selection.js';
 import { late } from '../../core/late.js';
 
@@ -72,16 +73,21 @@ function dragged(drag, at, loops) {
   const moved = loops.map((loop) => loop.map((corner) => ({ ...corner, at: [...corner.at] })));
   const loop = moved[drag.loop];
   if (drag.corner !== undefined) {
-    loop[drag.corner].at = [snap(at.x), snap(at.y)].map((v) => Math.round(v * STEPS_PER_MM));
+    // From where the corner was: by whole increments, as a point drawn from one moves (core/snaps.js).
+    const was = loops[drag.loop][drag.corner].at.map((v) => v / STEPS_PER_MM);
+    loop[drag.corner].at = snapped(at, { from: was, skip: drag.id }).map((v) => Math.round(v * STEPS_PER_MM));
     return moved;
   }
   const next = (drag.edge + 1) % loop.length;
   const [a, b] = [loop[drag.edge].at, loop[next].at];
   const run = Math.hypot(b[0] - a[0], b[1] - a[1]);
   if (!run) return moved;
-  // Square to the edge, by whole snap steps of the pointer's travel that way.
+  // Square to the edge, by the pointer's travel that way, where the snaps put it from where the edge
+  // was grabbed (core/snaps.js: a snap in reach, else whole length increments).
   const n = [-(b[1] - a[1]) / run, (b[0] - a[0]) / run];
-  const by = snap((at.x - drag.from.x) * n[0] + (at.y - drag.from.y) * n[1]);
+  const travel = (at.x - drag.from.x) * n[0] + (at.y - drag.from.y) * n[1];
+  const to = snapped({ x: drag.from.x + n[0] * travel, y: drag.from.y + n[1] * travel }, { from: [drag.from.x, drag.from.y], skip: drag.id });
+  const by = (to[0] - drag.from.x) * n[0] + (to[1] - drag.from.y) * n[1];
   const step = n.map((v) => Math.round(v * by * STEPS_PER_MM));
   for (const k of [drag.edge, next]) loop[k].at = loop[k].at.map((v, axis) => v + step[axis]);
   return moved;

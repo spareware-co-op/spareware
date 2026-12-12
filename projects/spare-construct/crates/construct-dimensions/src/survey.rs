@@ -216,7 +216,7 @@ impl SurveyPoint {
             kind: SURVEY_KIND.to_owned(),
             name: SURVEY_NAME.to_owned(),
             level: 0,
-            placement: Placement { x: 0, y: 0, z: 0 },
+            placement: Placement::ORIGIN,
             recipe: survey_recipe(),
             props,
             references: Vec::new(),

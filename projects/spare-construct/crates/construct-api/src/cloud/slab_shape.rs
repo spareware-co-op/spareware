@@ -393,8 +393,8 @@ async fn support<T: Txn, K: Slab>(
     };
     // The line is in the wall's frame: the model's plan less its placement (whole millimetres).
     let (Some(px), Some(py)) = (
-        Length::checked_from_mm(wall.placement.x),
-        Length::checked_from_mm(wall.placement.y),
+        wall.placement.x().map(Length::from_steps),
+        wall.placement.y().map(Length::from_steps),
     ) else {
         return Ok(Err("the wall's place is beyond the grid".to_owned()));
     };

@@ -8,7 +8,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, capital, manage, newId, plural, problem } from '../../core/problems.js';
-import { heldClaim, hint, snap } from '../../core/plan.js';
+import { heldClaim, hint } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { materialName, onWall, wallTop } from './wall.js';
 import { readOnlyTable } from './floor.js';
@@ -210,7 +212,7 @@ async function placeCurtain(at) {
     await faceCurtain(at);
     return;
   }
-  const point = [snap(at.x), snap(at.y)];
+  const point = snapped(at, { from: S.pend });
   if (!S.pend) {
     S.pend = point;
     $('#hint').innerHTML = hint();
@@ -229,7 +231,7 @@ async function placeCurtain(at) {
     return;
   }
   if (!view) return; // the model was left while its types came: nothing is drawn in the one open now
-  const args = { element: newId('CW'), start: [`${ax} mm`, `${ay} mm`], end: [`${end[0]} mm`, `${end[1]} mm`], level: levelOf() };
+  const args = { element: newId('CW'), start: [typedMm(ax), typedMm(ay)], end: end.map(typedMm), level: levelOf() };
   const type = chosenCurtainType(view);
   if (type) args.type = type.id;
   const top = wallTop(modelLevels());
@@ -291,7 +293,7 @@ async function embedCurtain(at) {
     element: newId('CW'),
     host: wall.el.id,
     side: spot.exterior ? 'exterior' : 'interior',
-    along: `${spot.offset} mm`,
+    along: typedMm(spot.offset),
     up: C.curtainTool.up,
     length: `${width} mm`,
     height: C.curtainTool.embedHeight,
