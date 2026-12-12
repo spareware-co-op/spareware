@@ -38,6 +38,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast::error::RecvError;
 
+/// The command of the keeper's checkpoints in the log: they say what was built and change no record.
+pub const CHECKPOINT: &str = "document.checkpoint";
 /// How often a checkpoint goes out, and how many bodies make one go out sooner.
 const CHECKPOINT_EVERY: Duration = Duration::from_secs(1);
 const CHECKPOINT_BODIES: usize = 256;
@@ -108,7 +110,7 @@ impl<K: Kv, F: FileStore, C: Commands<K>> Keeper<K, F, C> {
                 counter,
                 base: 0,
                 target: document.clone(),
-                cmd: "document.checkpoint".to_owned(),
+                cmd: CHECKPOINT.to_owned(),
                 args,
                 author_ms: now,
             };
