@@ -201,6 +201,9 @@ pub(super) struct Cut {
     /// The opening's own foot and head up the wall, not cut back to its edges: where it cuts a
     /// layer that runs past the wall's base or top (job 28.35).
     rise: [i64; 2],
+    /// The opening's own start and end along the wall, not cut back to its ends: the hole it
+    /// makes in a joined wall's face as built, whose layers run on past an end (piece A259).
+    run: [i64; 2],
 }
 
 /// A refusal of the hosted element `key`, called `noun` (a door, an opening, a family).
@@ -694,6 +697,7 @@ fn cut_span(
         reach,
         stray: half_up(width).max(half_up(thickness)),
         rise: [foot, head],
+        run: [start, end],
     })
 }
 
@@ -757,6 +761,12 @@ impl Cut {
     /// to the wall's base and top.
     pub(super) fn rise(&self) -> [i64; 2] {
         self.rise
+    }
+
+    /// The opening's own start and end along its wall, in steps from the wall's start, not cut
+    /// back to the wall's ends.
+    pub(super) fn run(&self) -> [i64; 2] {
+        self.run
     }
 
     /// The cutter as the engine is asked for it: its plan at its foot, counter-clockwise from

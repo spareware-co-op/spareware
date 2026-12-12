@@ -477,6 +477,9 @@ async fn a_wall_is_drawn_between_two_points_of_a_chosen_type() {
             "end": ["length:q0:25600000", "length:q0:0"],
             "height": { "tie": "top" },
             "layers": { "wall": "type" },
+            // Both ends came in the log's fifth entry (piece A259: the wall there first runs
+            // through at a corner).
+            "joining": { "arrived": [5, 5] },
         })
     );
     assert_eq!(wall.props["@type"], PARTITION);
@@ -1014,7 +1017,18 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
             .unwrap();
     }
     stack.later();
-    let joining = |record: &Element| record.recipe.args.get("joining").cloned();
+    // Each end's arrival (piece A259) is read once here; the joining's choices are what this
+    // test is about.
+    assert_eq!(
+        stack.record("W-2").await.unwrap().recipe.args["joining"]["arrived"],
+        json!([6, 6])
+    );
+    let joining = |record: &Element| {
+        let mut value = record.recipe.args.get("joining").cloned()?;
+        let choices = value.as_object_mut()?;
+        choices.remove("arrived");
+        (!choices.is_empty()).then_some(value)
+    };
     // W-1 and W-2 meet at a corner; W-1 keeps the choice, whichever is named first.
     let butt = json!({ "element": "W-2", "with": "W-1", "kind": "butt", "first": "W-2" });
     undone_and_redone(&stack, "wall.join", butt.clone()).await;
@@ -1624,7 +1638,7 @@ async fn walls_are_trimmed_extended_and_split() {
     stack.edit("modify.split", gap).await.unwrap();
     assert_eq!(
         stack.record("W-4").await.unwrap().recipe.args["joining"],
-        json!({ "disallow": ["end"] })
+        json!({ "arrived": [13, 14], "disallow": ["end"] })
     );
     assert_eq!(
         stack.record("W-5").await.unwrap().recipe.args["joining"],

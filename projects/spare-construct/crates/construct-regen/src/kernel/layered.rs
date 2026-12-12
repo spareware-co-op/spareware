@@ -911,6 +911,8 @@ pub(super) fn opened(
             // which is the lower plan number when the wall runs the negative way.
             let at = |along: i64| add(origin, times(sign, along)?);
             let (a, b) = (at(from)?, at(to)?);
+            let [own_from, own_to] = cut.run();
+            let (c, d) = (at(own_from)?, at(own_to)?);
             Ok(Opened {
                 key: cut.key().to_owned(),
                 noun: cut.noun(),
@@ -919,6 +921,7 @@ pub(super) fn opened(
                 high: units.to_q0(a.max(b), true)?,
                 foot: units.to_q0(foot, false)?,
                 head: units.to_q0(head, true)?,
+                reach: [units.to_q0(c.min(d), false)?, units.to_q0(c.max(d), true)?],
             })
         })
         .collect()

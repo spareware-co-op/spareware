@@ -15,7 +15,9 @@ use construct_openings::wall_layer;
 use construct_params::{Area, Length, Value, Volume};
 use construct_regen::inserts::Insert;
 use construct_regen::joins;
-use construct_regen::wall_measure::{AREA, LENGTH, MeasureError, VOLUME, quantities, read_only};
+use construct_regen::wall_measure::{
+    AREA, LENGTH, MeasureError, VOLUME, face, quantities, read_only,
+};
 use construct_regen::wall_plan::{Joints, Layered, OP, Strip};
 use kit_core::Id;
 use serde_json::json;
@@ -60,6 +62,7 @@ fn insert(who: &str, axis: usize, low: i64, high: i64, foot: i64, head: i64) -> 
         high: steps(high),
         foot: steps(foot),
         head: steps(head),
+        reach: [steps(low), steps(high)],
     }
 }
 
@@ -187,8 +190,8 @@ fn a_joint_is_counted_the_abutting_wall_stops_at_the_through_wall() {
     // (+60 to -60), runs from (4000, 0), a point on W-1's line, to (4000, 5000). Both are one structure layer, so W-2 stops at W-1's
     // near face, which is 125 mm from the line: W-2's piece is 120 mm wide and 5000 - 125 = 4875
     // mm long = 585,000 mm2, and its volume is x 2700 = 1,579,500,000 mm3. Its line is still 5000 mm
-    // long and its face area 5000 x 2700 = 13,500,000 mm2. W-1 is whole: 8000 x 250 = 2,000,000
-    // mm2, x 2700 = 5,400,000,000 mm3.
+    // long; its face is as built, as the other program reads a T's leg (piece A259): 4875 x 2700
+    // = 13,162,500 mm2. W-1 is whole: 8000 x 250 = 2,000,000 mm2, x 2700 = 5,400,000,000 mm3.
     let first = wall([0, 0], [8000, 0], 2700, &[("structure", 125, -125)]);
     let second = wall([4000, 0], [4000, 5000], 2700, &[("structure", 60, -60)]);
     let joined = joins::among(&[("W-1", &first), ("W-2", &second)]);
@@ -197,11 +200,41 @@ fn a_joint_is_counted_the_abutting_wall_stops_at_the_through_wall() {
     assert!(w2.joined.is_some());
     let q2 = quantities(&w2, [0, 0], &[]).unwrap();
     assert_eq!(q2.length, Length::checked_from_mm(5000).unwrap());
-    assert_eq!(q2.area, mm2(13_500_000));
+    assert_eq!(q2.area, mm2(13_162_500));
     assert_eq!(q2.volume, mm3(1_579_500_000));
     let q1 = quantities(&w1, [0, 0], &[]).unwrap();
     assert_eq!(q1.area, mm2(8000 * 2700));
     assert_eq!(q1.volume, mm3(5_400_000_000));
+}
+
+/// A joined wall's area is its larger face as built less the hole each opening makes in that face
+/// (piece A259): an opening that runs past the wall's joined end takes out what it cuts of the
+/// layers that run on past the end, and no more.
+#[test]
+fn an_opening_past_a_joined_end_comes_off_the_face_it_cuts() {
+    // W-1 runs 0 to 8000 mm along x, 250 thick (+125 to -125), 2700 high, and is there first: at
+    // its corner with W-2 (from (8000, 0) to (8000, 5000)) one face runs through to x 8125 and the
+    // other stops at W-2's face at x 7875. A window from 7600 to 8300 mm along, 0 to 2100 up: the
+    // long face 8125 x 2700 = 21,937,500 less 525 x 2100 = 1,102,500 is 20,835,000 mm2; the short
+    // 7875 x 2700 = 21,262,500 less 275 x 2100 = 577,500 is 20,685,000; the larger is read.
+    let first = wall([0, 0], [8000, 0], 2700, &[("structure", 125, -125)]);
+    let second = wall([8000, 0], [8000, 5000], 2700, &[("structure", 125, -125)]);
+    let joined = joins::among(&[("W-1", &first), ("W-2", &second)]);
+    let w1 = Layered::of(&joined[0]).unwrap();
+    let mut window = insert("Wn-1", 0, 7600, 8000, 0, 2100);
+    window.reach = [steps(7600), steps(8300)];
+    let (_, area) = face(&w1, [0, 0], std::slice::from_ref(&window)).unwrap();
+    assert_eq!(area, mm2(20_835_000));
+    // Placed away from the model's origin, the window's places are taken from the wall's.
+    let mut moved = window.clone();
+    moved.reach = [steps(10_600), steps(11_300)];
+    let (_, area) = face(&w1, [steps(3000), 0], &[moved]).unwrap();
+    assert_eq!(area, mm2(20_835_000));
+    // A window wholly inside the line comes off whole: 400 x 2100 = 840,000.
+    let mut inside = window;
+    inside.reach = [steps(7000), steps(7400)];
+    let (_, area) = face(&w1, [0, 0], &[inside]).unwrap();
+    assert_eq!(area, mm2(21_937_500 - 840_000));
 }
 
 #[test]
