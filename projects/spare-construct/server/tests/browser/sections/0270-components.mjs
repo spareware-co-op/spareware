@@ -36,7 +36,11 @@ await anna.locator('#pv-side select[data-key="component-type"]').selectOption({ 
 await anna.locator('#pv-side select[data-key="component-turn"]').selectOption({ label: '180°' });
 
 // The desk goes on the clear side of her wall, its back toward it: the click is the middle of the desk.
+// Where the snaps put the click: the snap her page marks there as the pointer comes, null with none.
 const cmpDesk = await onPlan(anna, 9000, -700);
+await anna.mouse.move(cmpDesk.x, cmpDesk.y, { steps: 3 });
+await anna.waitForTimeout(50);
+const cmpMark = await anna.evaluate(() => document.querySelector('#pv-canvas g.snap-mark')?.dataset.at ?? null);
 await anna.mouse.click(cmpDesk.x, cmpDesk.y);
 const cmpOf = (known) =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'family.instance' && p.el.props['@category'] === '1700' && !known.includes(p.el.id))?.el.id;
@@ -48,9 +52,10 @@ check(
     cmpRecord.recipe.args.type === 'd1500x750' &&
     cmpRecord.props['@place.turn'] === 'angle:1620000000' &&
     (cmpRecord.references ?? []).length === 0 &&
-    Math.abs(cmpRecord.placement.x - 9000) <= 100 &&
-    Math.abs(cmpRecord.placement.y + 700) <= 100,
-  "the desk Anna places is in Ben's browser: furniture on no wall, at the point she clicked, turned half a turn",
+    (cmpMark === null
+      ? Math.abs(cmpRecord.placement.x - 9000) <= 100 && Math.abs(cmpRecord.placement.y + 700) <= 100
+      : cmpMark.split(' ').map(Number).every((v, i) => Math.round(v * 6400) === Math.round([cmpRecord.placement.x, cmpRecord.placement.y][i] * 6400))),
+  `the desk Anna places is in Ben's browser: furniture on no wall, at the point she clicked${cmpMark === null ? '' : `, on the snap her page marked (${cmpMark})`}, turned half a turn (at ${cmpRecord.placement.x}, ${cmpRecord.placement.y})`,
 );
 const cmpParts = ([id]) => document.querySelectorAll(`g.element[data-id="${id}"] polygon.part`).length > 0;
 await ben.waitForFunction(cmpParts, [cmpId]);

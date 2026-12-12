@@ -329,7 +329,7 @@ function watchThePlan() {
     // A floor opening and a shaft are moved by their outline in the palette, never dragged.
     // Where it was grabbed, to the grid step, so the snapped pointer less it is a grid point.
     const grab = (mm) => Math.round(mm * STEPS_PER_MM) / STEPS_PER_MM;
-    drag = entries('elements').some((entry) => entry.drags && entry.owns(el) && !entry.drags(el, hosted)) ? null : { id, dx: grab(at.x - placement.x), dy: grab(at.y - placement.y), hosted, sent: { x: placement.x, y: placement.y } };
+    drag = entries('elements').some((entry) => entry.drags && entry.owns(el) && !entry.drags(el, hosted)) ? null : { id, dx: grab(at.x - placement.x), dy: grab(at.y - placement.y), from: [grab(at.x), grab(at.y)], hosted, sent: { x: placement.x, y: placement.y } };
   });
 
   window.addEventListener('pointermove', (event) => {
@@ -337,8 +337,9 @@ function watchThePlan() {
     const piece = C.elements.get(drag.id);
     if (!piece || !$('#pv-canvas svg')) return;
     const at = toModel(event);
-    // The grabbed point goes where the snaps put the pointer, the element itself left out.
-    const [px, py] = snapped(at, { skip: drag.id });
+    // The grabbed point goes where the snaps put the pointer, the element itself left out, from where
+    // it was grabbed: by whole increments, and with Shift only across or up the plan (core/snaps.js).
+    const [px, py] = snapped(at, { from: drag.from, skip: drag.id });
     // In whole grid steps, as the server stores it and every other page reads it back, so the
     // number held here is the very one they hold (a difference of two step fractions is not).
     const onStep = (mm) => Math.round(mm * STEPS_PER_MM) / STEPS_PER_MM;

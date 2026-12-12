@@ -24,15 +24,35 @@ await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
+// The wall is 4000 mm long exactly (an opening 4000 mm along it lies wholly past its end, below): a
+// free click lands where the pointer is, or on whatever snap is in reach, so each end is clicked on
+// a crossing of grid lines the server puts there, and the grid lines go once the wall is drawn.
+const opWallGrids = [
+  ['G-opw0', 'OPW0', [7000, 8000], [7000, 10000]],
+  ['G-opw1', 'OPW1', [11000, 8000], [11000, 10000]],
+  ['G-opw2', 'OPW2', [6000, 9000], [12000, 9000]],
+];
+await anna.evaluate((grids) => {
+  for (const [grid, name, [x0, y0], [x1, y1]] of grids) window.spare.edit('grid.create', { grid, name, x0: `${x0} mm`, y0: `${y0} mm`, x1: `${x1} mm`, y1: `${y1} mm` });
+}, opWallGrids);
+for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), opWallGrids);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
 const opWallFrom = await onPlan(anna, 7000, 9000);
 const opWallTo = await onPlan(anna, 11000, 9000);
-await anna.mouse.click(opWallFrom.x, opWallFrom.y);
-await anna.mouse.click(opWallTo.x, opWallTo.y);
+for (const at of [opWallFrom, opWallTo]) {
+  await anna.mouse.move(at.x, at.y, { steps: 3 });
+  await anna.waitForFunction(() => document.querySelector('#pv-canvas g.snap-mark'), null, { timeout: 2000 }).catch(() => null);
+  await anna.mouse.click(at.x, at.y);
+}
 const opWallOf = (known) =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !known.includes(p.el.id))?.el.id;
 await ben.waitForFunction(opWallOf, opKnown);
 const opWall = await ben.evaluate(opWallOf, opKnown);
 await anna.keyboard.press('Escape');
+await anna.evaluate((grids) => {
+  for (const [grid] of grids) window.spare.edit('grid.delete', { grid });
+}, opWallGrids);
+for (const page of [anna, ben]) await page.waitForFunction((grids) => grids.every(([grid]) => !document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), opWallGrids);
 pass("Anna's wall for the opening appears in Ben's browser");
 
 // The opening tool: its size is typed in the palette, and the click is the middle of the opening.
@@ -283,7 +303,17 @@ await opPick(anna, opId, 'input[data-key="opening-along"]');
 const opAlong = '#pv-side input[data-key="opening-along"]';
 await anna.locator(opAlong).fill('4000 mm');
 await anna.locator(opAlong).press('Enter');
-await anna.waitForSelector(`#pv-side [data-problem="opening:${opId}"]`);
+await anna.waitForSelector(`#pv-side [data-problem="opening:${opId}"]`).catch(async () => {
+  const seen = await anna.evaluate(
+    ([o, w]) => ({
+      along: window.spare.elements.get(o)?.el.props['@host.along'],
+      wall: window.spare.elements.get(w)?.el.recipe.args,
+      toast: document.getElementById('toast-m')?.textContent ?? '',
+    }),
+    [opId, opWall],
+  );
+  check(false, `4000 mm along is refused under the field: no refusal came (${JSON.stringify(seen)})`);
+});
 const opWords = await anna.locator(`#pv-side [data-problem="opening:${opId}"]`).textContent();
 check(opWords === `opening ${opId}: it lies outside its wall: an opening is cut inside the wall that hosts it`, `the refusal reads: ${opWords}`);
 check(

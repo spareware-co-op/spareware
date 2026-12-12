@@ -268,7 +268,7 @@ async function wallTypesNow() {
  * is further along, as the plan draws walls, of the chosen type, from the plan's level to the
  * chosen top. What the server makes of it, or its reason for refusing, comes back through the log.
  */
-async function placeWall(at, anyAngle = false) {
+async function placeWall(at) {
   const point = snapped(at, S.pend ? { from: C.wallTool.points.at(-1), before: C.wallTool.points.at(-2) } : {});
   // A tool whose first point was let go of (Esc) starts again.
   if (!S.pend) C.wallTool.points = [];
@@ -300,9 +300,9 @@ async function placeWall(at, anyAngle = false) {
     [start, end] = points;
     curve.through = mm(points[2]);
   } else {
-    // A wall runs along x or y, whichever is nearer the pointer; with Shift held, to the point itself, at any angle.
-    const along = Math.abs(point[0] - ax) >= Math.abs(point[1] - ay);
-    end = anyAngle ? point : along ? [point[0], ay] : [ax, point[1]];
+    // A wall runs to the point the snaps gave (core/snaps.js), at any angle: the increments step
+    // its length and direction from the start, and Shift holds it across or up the plan.
+    end = point;
   }
   const level = levelOf();
   let view;
@@ -384,7 +384,7 @@ function wallRibbon(config) {
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.disciplines({ id: 'architecture', label: 'Architecture', order: 10 });
-register.tools({ id: 'wall', discipline: 'architecture', order: 10, place: (at, event) => placeWall(at, event.shiftKey) });
+register.tools({ id: 'wall', discipline: 'architecture', order: 10, place: (at) => placeWall(at) });
 // Where the next point is picked from, as placeWall asks, for the snap mark before the click.
 register.snapItems({
   id: 'wall',

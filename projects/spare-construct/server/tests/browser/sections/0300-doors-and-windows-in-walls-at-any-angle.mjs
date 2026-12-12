@@ -29,8 +29,19 @@ const angToAt = await onPlan(anna, 500, 10150);
 // No Shift: Shift holds the next point square to the last (construct-standard 01-the-page.md
 // section 7), which would lay the wall along an axis. Her second click is stepped by the angle
 // increments from the first, so the wall runs at a whole step of angle, 30 degrees.
-await anna.mouse.click(angFromAt.x, angFromAt.y);
-await anna.mouse.click(angToAt.x, angToAt.y);
+// What the snaps marked at each click, said if the wall is not where it should be.
+const angMarks = [];
+for (const at of [angFromAt, angToAt]) {
+  await anna.mouse.move(at.x, at.y, { steps: 3 });
+  await anna.waitForTimeout(50);
+  angMarks.push(
+    await anna.evaluate(() => {
+      const mark = document.querySelector('#pv-canvas g.snap-mark');
+      return { at: mark ? mark.dataset.at.split(' ').map(Number) : null, said: `${mark ? `${mark.dataset.snap} at ${mark.dataset.at}` : 'no mark'} (tool ${S.tool}, last point ${JSON.stringify(S.pend)})` };
+    }),
+  );
+  await anna.mouse.click(at.x, at.y);
+}
 await shot(anna, 'anna-angled-wall-drawn');
 const angWallOf = (known) =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !known.includes(p.el.id))?.el.id;
@@ -46,7 +57,17 @@ const angLine = await ben.evaluate((id) => {
   return { sx, sy, dx: ex - sx, dy: ey - sy };
 }, angWall);
 const angDegrees = (Math.atan2(angLine.dy, angLine.dx) * 180) / Math.PI;
-check(angDegrees > 29 && angDegrees < 31, `Anna's wall runs at ${angDegrees.toFixed(1)} degrees, along neither axis, and is in Ben's browser`);
+// Each click lands where the snaps put it (the mark her page showed), or, with no mark, a step of the
+// angle increments from the first: either way a wall along neither axis.
+const angSteps = (v) => Math.round(v * 6400);
+const angOnMarks = angMarks.every((m) => m.at !== null) &&
+  angSteps(angLine.sx) === angSteps(angMarks[0].at[0]) && angSteps(angLine.sy) === angSteps(angMarks[0].at[1]) &&
+  angSteps(angLine.sx + angLine.dx) === angSteps(angMarks[1].at[0]) && angSteps(angLine.sy + angLine.dy) === angSteps(angMarks[1].at[1]);
+const angOffAxes = angSteps(angLine.dx) !== 0 && angSteps(angLine.dy) !== 0;
+check(
+  angOffAxes && (angOnMarks || (angDegrees > 29 && angDegrees < 31)),
+  `Anna's wall runs at ${angDegrees.toFixed(1)} degrees, along neither axis, ${angOnMarks ? 'between the snaps her page marked' : 'on a step of the angle increments'}, and is in Ben's browser (line ${JSON.stringify(angLine)}; at the clicks: ${angMarks.map((m) => m.said).join('; ')})`,
+);
 const angLength = Math.hypot(angLine.dx, angLine.dy);
 const angPoint = (along) => [angLine.sx + (angLine.dx * along) / angLength, angLine.sy + (angLine.dy * along) / angLength];
 
