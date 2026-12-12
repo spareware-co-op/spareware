@@ -158,6 +158,10 @@ check(aoX !== null, `clear ground is found on Anna's plan (${aoX}, ${aoY})`);
 // The wall, along x 1 m into the ground, and the grids: one along it 1 m on, one across it.
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
+// Its own type, whatever an earlier section left chosen (the wall tool keeps the last type): a stud
+// partition, 12.5 mm board each side of a 90 mm core, so its faces, its core's faces and its centre
+// line are each a different line.
+await anna.selectOption('#pv-side select[data-key="wall-type"]', 'wall-partition-stud-90');
 // The align deck is the top level, so the wall is given a height, not a level above to reach: on
 // the options bar, where the wall tool's top and height are.
 await anna.selectOption('#optbar select[data-key="wall-top"]', '');
